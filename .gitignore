@@ -1,0 +1,51 @@
+# ============================================================
+# KK Go 桌面客户端 —— Git 忽略规则
+# 本仓库只跟踪源码（.cs / .ps1 / .js / .md / .json / .yml / .ico）。
+# 编译产物、运行时数据、凭据一律不入库。
+# ============================================================
+
+# ---------- 构建产物 ----------
+*.exe
+*.dll
+*.pdb
+*.ilk
+obj/
+bin/
+build/
+out/
+publish/
+
+# ---------- 运行时数据 / 凭据 ----------
+# service.log / desktop.log 含明文会话 token，绝不能提交
+*.log
+logs/
+.pid
+KK Go Data/
+.kkgo/
+.credentials.yaml
+.credentials.*.yaml
+*.token
+token
+token-lan
+
+# ---------- 环境变量 / 密钥 ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# ---------- 编辑器 / IDE ----------
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ---------- 操作系统 ----------
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
