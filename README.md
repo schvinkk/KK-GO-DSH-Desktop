@@ -1,7 +1,7 @@
 # KK Go 桌面版 — 打包工程
 
-> **中：** DSH 内核 Windows 桌面客户端打包工程，内置 Node.js 运行时与全部依赖，普通用户可直接安装使用。
-> **英：** DSH kernel Windows desktop client packaging project with built-in Node.js runtime and all dependencies; ready for regular users to install and use.
+> DSH 内核 Windows 桌面客户端打包工程，内置 Node.js 运行时与全部依赖，普通用户可直接安装使用。
+> DSH kernel Windows desktop client packaging project with built-in Node.js runtime and all dependencies; ready for regular users to install and use.
 
 ---
 
