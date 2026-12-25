@@ -21,7 +21,7 @@ $DIST = Join-Path $ROOT "dist"
 $DL   = Join-Path $ROOT "downloads"
 
 # ---------- 版本解析: 参数 > 环境变量 > build.config.json > 默认值 ----------
-$cfg = @{ version = "3.1.5"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
+$cfg = @{ version = "3.1.6"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
 $cfgPath = Join-Path $ROOT "build.config.json"
 if (Test-Path $cfgPath) {
     # 显式用 UTF-8 读取：PowerShell 5.1 的 Get-Content -Raw 默认按 ANSI(GBK) 解码，
@@ -32,7 +32,7 @@ if (Test-Path $cfgPath) {
 $VERSION = $Version
 if (-not $VERSION) { $VERSION = $env:APP_VERSION }
 if (-not $VERSION) { $VERSION = $cfg.version }
-if (-not $VERSION) { $VERSION = "3.1.5" }
+if (-not $VERSION) { $VERSION = "3.1.6" }
 
 $DSH_VER = $DshVer
 if (-not $DSH_VER) { $DSH_VER = $env:DSH_VER }
@@ -263,7 +263,11 @@ if (-not ($wvDlls | Where-Object { Test-Path (Join-Path $APP $_) } | Select-Obje
 New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
 if (-not (Test-Path (Join-Path $APP "profiles\web\package.json"))) {
     New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles\web") | Out-Null
-    Set-Content -Path (Join-Path $APP "profiles\web\package.json") -Value '{"name":"dsh-profile-web","private":true,"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}' -Encoding utf8
+    # 注意：必须用无 BOM 的 UTF-8 写盘。PowerShell 5.1 的 -Encoding utf8 会带 BOM，
+    # 上游 JSON.parse 遇到 BOM 直接抛 Unexpected token '﻿'，服务起不来（3.1.5 线上事故根因）。
+    # pnpm.overrides 把 @deepseek-ai/cordis 锁到 4.1.0，避免解析到 4.2.1 造成双实例冲突。
+    $profileManifest = '{"name":"dsh-profile-web","private":true,"dependencies":{},"pnpm":{"overrides":{"@deepseek-ai/cordis":"4.1.0"}},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}'
+    [System.IO.File]::WriteAllText((Join-Path $APP "profiles\web\package.json"), $profileManifest, (New-Object System.Text.UTF8Encoding $false))
 }
 # ---------- 4.0 版本注入：把本次构建的真实版本写进桌面壳 Launcher.cs ----------
 # 壳 exe 的「关于 KK Go」「检查更新」显示的是 Launcher.cs 里编译期常量 AppVersion /

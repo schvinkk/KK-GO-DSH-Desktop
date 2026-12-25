@@ -1,0 +1,2 @@
+# 内置 pnpm 捆绑包：保持原始字节，关闭换行符/编码自动转换，避免 shell shim 与原生模块被改写
+runtime/tools/pnpm/** -text

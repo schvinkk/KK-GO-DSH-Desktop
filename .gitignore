@@ -49,3 +49,11 @@ id_ed25519*
 Thumbs.db
 ehthumbs.db
 desktop.ini
+
+# ---------- 内置 pnpm 运行时（必须入库，覆盖上面的 bin/、*.exe 通用忽略） ----------
+# 插件安装依赖随包自带 pnpm 10.34.10，用户机器上无需另装 Node/包管理器。
+!runtime/tools/pnpm/
+!runtime/tools/pnpm/**
+!runtime/tools/pnpm/bin/
+!runtime/tools/pnpm/bin/**
+!runtime/tools/pnpm/**/*.exe

@@ -221,6 +221,15 @@ namespace DshGo
                 try { Environment.SetEnvironmentVariable("DSH_HOME", dshHome, EnvironmentVariableTarget.Process); }
                 catch { }
             }
+            // 内置 pnpm：插件管理器默认调用随包自带的 tools\pnpm，用户机器无需另装
+            // 包管理器。路径按安装目录解析（不写死盘符），文件缺失时回退系统 pnpm。
+            string bundledPnpm = Path.Combine(workingDirectory, "tools", "pnpm", "pnpm.cmd");
+            if (File.Exists(bundledPnpm))
+            {
+                merged["KKGO_PNPM_CMD"] = bundledPnpm;
+                try { Environment.SetEnvironmentVariable("KKGO_PNPM_CMD", bundledPnpm, EnvironmentVariableTarget.Process); }
+                catch { }
+            }
             // Node 在 Windows 上需要 SystemRoot 才能定位系统目录
             if (!merged.ContainsKey("SystemRoot"))
             {

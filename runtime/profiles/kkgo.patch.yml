@@ -1,13 +1,54 @@
-# KK Go 品牌覆盖层
+# KK Go 品牌覆盖层 + 性能/遥测裁剪
 #
 # 通过 `dsh --patch <此文件>` 叠加在 profile 层之后（dsh CLI 的 --patch 参数）。
-# 目的：把侧边栏品牌从上游的 "deepseek HARNESS" 换成 KK Go 自有标识。
 #
+# 品牌：
 #   · ui-brand-official —— 上游官方品牌插件，禁用掉，避免与 KK Go 字样并存
 #   · ui-brand-kkgo     —— KK Go 自有品牌插件，注册 sidebar.brand.* 两个插槽
 #
+# 性能/遥测裁剪（id 均来自 0.2.2-rc.5 内核实际装载清单，核对 dump-config 确认）：
+#   · hmr / client-hmr            —— 开发热更，桌面版不需要
+#   · harness-dev-context         —— 开发调试上下文
+#   · experimental-inspector / session-inspector —— 调试检查器
+#   · otel / session-telemetry-otel /
+#     desktop-product-telemetry / product-analytics —— 遥测/埋点上报，默认关闭
+#   · creation-recommendations / plugin-recommendations 及对应客户端 UI —— 远端推荐
+#
 # 注意：这是覆盖层，不写进用户的 ~/.dsh/profiles，因此用户自己的 profile 改动不会被污染。
+
 - id: ui-brand-official
+  disabled: true
+
+# ---- 关闭开发热更 / 调试上下文 / 检查器 ----
+- id: hmr
+  disabled: true
+- id: client-hmr
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+- id: experimental-inspector
+  disabled: true
+- id: session-inspector
+  disabled: true
+
+# ---- 关闭遥测 / 埋点上报 ----
+- id: otel
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: product-analytics
+  disabled: true
+
+# ---- 关闭远端推荐 / 创意建议 ----
+- id: creation-recommendations
+  disabled: true
+- id: client-ui-creation-recommendations
+  disabled: true
+- id: plugin-recommendations
+  disabled: true
+- id: client-ui-plugin-recommendations
   disabled: true
 
 - insert:
