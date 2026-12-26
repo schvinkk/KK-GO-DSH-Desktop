@@ -21,7 +21,7 @@ $DIST = Join-Path $ROOT "dist"
 $DL   = Join-Path $ROOT "downloads"
 
 # ---------- 版本解析: 参数 > 环境变量 > build.config.json > 默认值 ----------
-$cfg = @{ version = "3.1.7"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
+$cfg = @{ version = "3.1.8"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
 $cfgPath = Join-Path $ROOT "build.config.json"
 if (Test-Path $cfgPath) {
     # 显式用 UTF-8 读取：PowerShell 5.1 的 Get-Content -Raw 默认按 ANSI(GBK) 解码，
@@ -32,7 +32,7 @@ if (Test-Path $cfgPath) {
 $VERSION = $Version
 if (-not $VERSION) { $VERSION = $env:APP_VERSION }
 if (-not $VERSION) { $VERSION = $cfg.version }
-if (-not $VERSION) { $VERSION = "3.1.7" }
+if (-not $VERSION) { $VERSION = "3.1.8" }
 
 $DSH_VER = $DshVer
 if (-not $DSH_VER) { $DSH_VER = $env:DSH_VER }

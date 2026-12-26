@@ -98,7 +98,7 @@ Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.1.7.exe` | **最新正式安装包**（约 156MB，内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.1.8.exe` | **最新正式安装包**（约 156MB，内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `start-dsh-3080.bat` | 命令行/PWA 版启动脚本：用**全局 `dsh web`** 启动 3080 端口，避免 `npx` 导致的 profile bundle 解析失败 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |
@@ -196,7 +196,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版版本 **3.1.7**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 10个内置插件 + KK Go 品牌插件），Node 运行时 **v24.22.1**
+- 桌面版版本 **3.1.8**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 10个内置插件 + KK Go 品牌插件），Node 运行时 **v24.22.1**
+  - **v3.1.8 修复**：补齐代码签名脚本 `sign.ps1`（自签证书 `CN=KK Go Code Signing`，打包前签 `KK Go.exe`、出包后签安装包，本机受信任、签名状态 Valid）；功能与 v3.1.7 相同（插件市场兼容性 + pnpm store / cordis 自愈）。
   - **v3.1.7 修复**：① 插件市场「拒绝安装/更新」根因 —— pp\dsh\package.json 的 version 曾被写成 KK Go 应用版本（3.1.5），被市场当成宿主内核版本拒绝所有 ngines.dsh <0.3.0 的插件；现改为保持内核版本 0.2.2-rc.5 并校验；② 启动器自愈：ERR_PNPM_UNEXPECTED_STORE 自动对齐 .npmrc store-dir 到 
 ode_modules 已用 store；老 profile 自动补 pnpm.overrides（cordis 4.1.0）；③ 构建脚本图标/Inno 下载容错与版本同步。
   - **v3.1.6 修复**：① 根治 UTF-8 BOM 导致的 `Unexpected token '﻿'` 启动崩溃——入口/worker 引导脚本与清单解析全部做 BOM 容错，profile 模板改为无 BOM 写盘；② 随包自带 pnpm 10.34.10（`tools\pnpm`），不再依赖用户机器另装包管理器；③ 锁定 `@deepseek-ai/cordis` 4.1.0，避免解析到 4.2.1 造成双实例冲突；④ 关闭 HMR/调试上下文与遥测埋点，减少占用；⑤ 内核不再硬锁定，可按需要自行升级。
