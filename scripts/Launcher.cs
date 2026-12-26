@@ -27,14 +27,23 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.1.6";
+        internal const string AppVersion = "3.1.7";
         internal const string KernelVersion = "0.2.2-rc.5";
         internal const string RepoLatestUrl = "https://api.github.com/repos/schvinkk/KK-GO-DSH-Desktop/releases/latest";
         internal const string RepoReleasesUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest";
         // 单实例名与端口解耦：早期版本把端口号写进 Mutex 名，导致 DSH_PORT 一变
         // 就变成"多实例"，两个进程抢同一个端口，第二个的 webserver 插件起不来
         // （dsh: startup failed: required plugins did not activate）。
-        internal const string MutexName = @"Local\KKGo-SingleInstance";
+        // 单实例互斥名。构建期冒烟测试会设置 KKGO_MUTEX_SUFFIX 使用独立互斥名，
+        // 避免用户已经开着 KK Go 时冒烟进程被单实例逻辑当成"重复启动"直接退出。
+        internal static string MutexName
+        {
+            get
+            {
+                string suffix = Environment.GetEnvironmentVariable("KKGO_MUTEX_SUFFIX");
+                return @"Local\KKGo-SingleInstance" + (suffix ?? string.Empty);
+            }
+        }
         internal const int DefaultPort = 18632;
         // 注意：build.ps1 用 .NET Framework 4.0 自带的 csc.exe（C# 5），
         // 不支持 C# 6 表达式体属性（=>），故一律写成传统 get 访问器。
@@ -259,6 +268,7 @@ namespace DshGo
                 try { Directory.CreateDirectory(CfgDir); } catch { }
                 Directory.CreateDirectory(DataDir);
                 EnsureProfileTemplate();
+                RepairProfileForPlugins();
                 Log("启动 " + AppName + " port=" + Port + " args=" + string.Join(",", args));
 
                 var tray = new TrayApp(args);
@@ -363,6 +373,69 @@ namespace DshGo
                 File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
             foreach (var d in Directory.GetDirectories(src))
                 CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+        }
+
+        // 插件安装/更新自愈（每次启动幂等执行，只修用户 profile，不动程序文件）：
+        //  1) 老 profile 缺 pnpm.overrides(@deepseek-ai/cordis=4.1.0) 时补上，避免解析到 4.2.x 双实例；
+        //  2) ERR_PNPM_UNEXPECTED_STORE：node_modules/.modules.yaml 记录的 pnpm store 与 profile .npmrc 的
+        //     store-dir 不一致时（装了旧版 pnpm / 手工改过 store），把 .npmrc 的 store-dir 对齐到 node_modules
+        //     已经链接的 store，插件安装/更新不会再报 Unexpected store location。
+        internal static void RepairProfileForPlugins()
+        {
+            try
+            {
+                string profileDir = Path.Combine(DataDir, "profiles", "web");
+                if (!Directory.Exists(profileDir)) return;
+                RepairCordisOverride(profileDir);
+                RepairPnpmStore(profileDir);
+            }
+            catch (Exception ex) { Log("profile 自愈失败（非致命）: " + ex.Message); }
+        }
+
+        static void RepairCordisOverride(string profileDir)
+        {
+            string pkg = Path.Combine(profileDir, "package.json");
+            if (!File.Exists(pkg)) return;
+            string text = File.ReadAllText(pkg, new UTF8Encoding(false));
+            var existing = Regex.Match(text, "\"@deepseek-ai/cordis\"\\s*:\\s*\"([^\"]*)\"");
+            if (existing.Success && existing.Groups[1].Value == "4.1.0") return;
+            var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var root = ser.Deserialize<Dictionary<string, object>>(text);
+            if (root == null) return;
+            object pnpmObj;
+            Dictionary<string, object> pnpm = root.TryGetValue("pnpm", out pnpmObj) ? pnpmObj as Dictionary<string, object> : null;
+            if (pnpm == null) { pnpm = new Dictionary<string, object>(); root["pnpm"] = pnpm; }
+            object ovObj;
+            Dictionary<string, object> overrides = pnpm.TryGetValue("overrides", out ovObj) ? ovObj as Dictionary<string, object> : null;
+            if (overrides == null) { overrides = new Dictionary<string, object>(); pnpm["overrides"] = overrides; }
+            overrides["@deepseek-ai/cordis"] = "4.1.0";
+            File.WriteAllText(pkg, ser.Serialize(root), new UTF8Encoding(false));
+            Program.Log("profile 自愈: 写入 pnpm.overrides @deepseek-ai/cordis=4.1.0");
+        }
+
+        static void RepairPnpmStore(string profileDir)
+        {
+            string modulesYaml = Path.Combine(profileDir, "node_modules", ".modules.yaml");
+            if (!File.Exists(modulesYaml)) return;
+            string npmrc = Path.Combine(profileDir, ".npmrc");
+            if (!File.Exists(npmrc)) return;
+            string yml = File.ReadAllText(modulesYaml, new UTF8Encoding(false));
+            var m = Regex.Match(yml, "\"storeDir\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            if (!m.Success) return;
+            string recorded = Regex.Unescape(m.Groups[1].Value).Replace('/', '\\').TrimEnd('\\');
+            if (recorded.Length == 0) return;
+            string rc = File.ReadAllText(npmrc, new UTF8Encoding(false));
+            var cm = Regex.Match(rc, "(?im)^\\s*store-dir\\s*=\\s*(.+?)\\s*$");
+            if (!cm.Success) return;
+            string configured = cm.Groups[1].Value.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+            string expected = configured.EndsWith("\\v10", StringComparison.OrdinalIgnoreCase)
+                ? configured : Path.Combine(configured, "v10");
+            if (string.Equals(recorded, expected, StringComparison.OrdinalIgnoreCase)) return;
+            string fixedStore = Path.GetFileName(recorded).StartsWith("v", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(recorded) != null
+                ? Path.GetDirectoryName(recorded) : recorded;
+            string updated = Regex.Replace(rc, "(?im)^\\s*store-dir\\s*=\\s*.+?\\s*$", "store-dir=" + fixedStore.Replace("$", "$$"));
+            File.WriteAllText(npmrc, updated, new UTF8Encoding(false));
+            Program.Log("profile 自愈: pnpm store-dir 对齐现有 node_modules -> " + fixedStore);
         }
 
         // 日志轮转：超过 1MB 归档为 desktop.log.1（最多保留 3 份）
@@ -595,6 +668,7 @@ namespace DshGo
 
         void StartService()
         {
+            Program.RepairProfileForPlugins();
             if (IsPortOpen()) { Program.Log("端口已有服务，接管"); return; }
             string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
             string bin = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");

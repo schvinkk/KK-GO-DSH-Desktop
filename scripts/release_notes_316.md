@@ -29,10 +29,9 @@
 
 ### 4. 裁剪开发态、遥测与推荐占用
 
-- 关闭 HMR、client-hmr、开发调试上下文、调试检查器；
-- 关闭 otel、会话遥测、桌面产品埋点、产品分析上报；
-- 关闭创意建议、插件推荐及其对应客户端 UI；
-- 这些 id 均对照内核实际装载清单（`--dump-config`）核对，关闭项确定存在。
+- 关闭 HMR、client-hmr、开发调试上下文（`hmr` / `client-hmr` / `harness-dev-context`）；
+- 关闭 otel、会话遥测、桌面产品埋点、产品分析上报（`otel` / `session-telemetry-otel` / `desktop-product-telemetry` / `product-analytics`）；
+- 说明：`experimental-inspector` / `session-inspector` 与创意建议、插件推荐系列插件不在 web profile 默认装载清单里，覆盖层写不存在的 id 会让 `--patch` 直接报 `entry not found`，故不列入（发布前已从 patch 中移除并注明原因）。
 
 ### 5. 内核不再硬锁定
 
@@ -55,6 +54,11 @@
 
 > 想确认是不是新版：托盘图标右键 → **关于 KK Go**，版本号应显示 `3.1.6`。
 
+### 6. 构建链修复（发布前补齐）
+
+- `build.ps1`：品牌层安装（原 5.5 步）前移到冒烟闸门（6.5 步）之前 —— 全新克隆构建时 `app/profiles/kkgo.patch.yml` 尚未落盘，旧顺序必然失败；品牌层脚本本身幂等。
+- `runtime/profiles/kkgo.patch.yml`：移除未装载条目的 id（见上）。
+- 发布包实测通过：manifest 校验 → 真实启动 `--startup` 冒烟 → 品牌层闸门 A/B（`ui-brand-kkgo` 生效、`ui-brand-official` 禁用、页面标题 `KK Go`）→ Inno 编译。
 ## 📦 内置功能/插件清单
 
 - **内核**：DeepSeek Harness（dsh）`0.2.2-rc.5` + 便携 Node `v24.22.1` + 内置 pnpm `10.34.10`，随包自带，无需另装开发环境。

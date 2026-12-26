@@ -1,10 +1,10 @@
-; KK Go 桌面版 — Inno Setup 安装脚本 (6.7+)
+﻿; KK Go 桌面版 — Inno Setup 安装脚本 (6.7+)
 ; 与手机端同属一套「KK Go」品牌；内核版本可自由指定/升级（见 build.config.json / build.ps1 -DshVer）
 ; 特性：中文向导、自定义目录（默认用户目录，无需管理员）、开机自启选项、
 ;       卸载清理快捷方式与自启项，但保留 %USERPROFILE%\.dsh 用户数据。
 
 #define MyAppName "KK Go"
-#define MyAppVersion "3.1.6"
+#define MyAppVersion "3.1.7"
 #define MyAppPublisher "KK Go"
 #define MyAppExeName "KK Go.exe"
 #define MyAppId "{7B4E2C91-3F6A-4D28-9E15-A8C3B07D6F42}"

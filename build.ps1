@@ -21,7 +21,7 @@ $DIST = Join-Path $ROOT "dist"
 $DL   = Join-Path $ROOT "downloads"
 
 # ---------- 版本解析: 参数 > 环境变量 > build.config.json > 默认值 ----------
-$cfg = @{ version = "3.1.6"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
+$cfg = @{ version = "3.1.7"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
 $cfgPath = Join-Path $ROOT "build.config.json"
 if (Test-Path $cfgPath) {
     # 显式用 UTF-8 读取：PowerShell 5.1 的 Get-Content -Raw 默认按 ANSI(GBK) 解码，
@@ -32,7 +32,7 @@ if (Test-Path $cfgPath) {
 $VERSION = $Version
 if (-not $VERSION) { $VERSION = $env:APP_VERSION }
 if (-not $VERSION) { $VERSION = $cfg.version }
-if (-not $VERSION) { $VERSION = "3.1.6" }
+if (-not $VERSION) { $VERSION = "3.1.7" }
 
 $DSH_VER = $DshVer
 if (-not $DSH_VER) { $DSH_VER = $env:DSH_VER }
@@ -65,19 +65,25 @@ function Read-SharedText($path) {
 }
 
 # ---------- 1. Icon ----------
-# 主路径：Pillow 从官方 DeepSeek Harness 图标源生成正确的 7 尺寸 ICO（纯官方像素，
-#         之前手绘的"简约鲸鱼"小尺寸下形似 QQ、辨识度差，已弃用为主路径）。
-# 兜底：  Pillow / 官方源不可用时回退到零依赖手绘（scripts\make-icon.cjs），保证 build 不中断。
-Step "1/8 Generate whale icon (official source, Pillow preferred)"
+# 图标来源优先级：
+#   1) 仓库自带的 icon\whale.ico：存在就直接用，不再重画（避免全新克隆构建时被兜底手绘覆盖）；
+#   2) 本机放了官方源 icon\official-whale-512.png 且 scripts\make-icon-from-official.py 存在时，用 Pillow 生成 7 尺寸 ICO；
+#   3) 兜底：零依赖手绘（scripts\make-icon.cjs），保证 build 不中断。
+Step "1/8 Prepare whale icon"
 $env:NODE_PATH = Join-Path $DSH_SRC "node_modules"
-$iconSrc = Join-Path $ROOT "icon\official-whale-512.png"
+$icoPath = Join-Path $ROOT "icon\whale.ico"
 $iconOk = $false
-if (Test-Path $iconSrc) {
+if ((Test-Path $icoPath) -and ((Get-Item $icoPath).Length -ge 1000)) {
+    Write-Host "    Using committed whale icon ($((Get-Item $icoPath).Length) bytes)" -ForegroundColor DarkGray
+    $iconOk = $true
+}
+$iconSrc = Join-Path $ROOT "icon\official-whale-512.png"
+$iconPy = Join-Path $ROOT "scripts\make-icon-from-official.py"
+if (-not $iconOk -and (Test-Path $iconSrc) -and (Test-Path $iconPy)) {
     foreach ($py in @("python", "py", "python3")) {
         $cmd = Get-Command $py -ErrorAction SilentlyContinue
         if (-not $cmd) { continue }
-        & $cmd.Source (Join-Path $ROOT "scripts\make-icon-from-official.py") 2>&1
-        $icoPath = Join-Path $ROOT "icon\whale.ico"
+        & $cmd.Source $iconPy 2>&1
         # Pillow 产物是 7 尺寸正确缩放（~59KB）；手绘兜底约 3KB。用体积区分是否官方生成成功。
         if ($LASTEXITCODE -eq 0 -and (Test-Path $icoPath) -and ((Get-Item $icoPath).Length -ge 10000)) {
             Write-Host "    Official whale ICO via $py ($((Get-Item $icoPath).Length) bytes)" -ForegroundColor DarkGray
@@ -200,11 +206,17 @@ if ($found -lt 5) {
 $appPkg = Join-Path $APP "dsh\package.json"
 $appManifest = Get-Content $appPkg -Raw | ConvertFrom-Json
 $manifestChanged = $false
-if ($appManifest.version -ne $VERSION) {
-    $appManifest.version = $VERSION
+# ⚠ 绝不能把 KK Go 的应用版本号 ($VERSION) 写进 @deepseek-ai/dsh 的 package.json！
+# dsh 生态（dshmarket 的宿主兼容检查、插件管理器、`dsh --version`）都把这个字段当"内核版本"读。
+# 3.1.5 曾把这里戳成 3.1.5，导致所有声明 engines.dsh ">=0.1.5-rc.1 <0.3.0" 的插件在插件市场里
+# 被 "this host is 3.1.5 — refused before installing" 拒绝安装/更新。
+# 这里只做校验与纠偏：内核版本必须等于 build.config 的 dshVer。
+if ($appManifest.version -ne $DSH_VER) {
+    Write-Host "    Fixing dsh kernel version: $($appManifest.version) -> $DSH_VER" -ForegroundColor Yellow
+    $appManifest.version = $DSH_VER
     $manifestChanged = $true
-    Write-Host "    Stamped app version to $VERSION"
 }
+Write-Host "    dsh kernel version kept: $($appManifest.version)" -ForegroundColor DarkGray
 # 清理历史遗留的虚构依赖，避免旧安装包升级后仍带崩溃源。
 if ($appManifest.dependencies.PSObject.Properties.Name -contains "@deepseek-ai/dsh-plugin-suite") {
     $appManifest.dependencies.PSObject.Properties.Remove("@deepseek-ai/dsh-plugin-suite")
@@ -419,7 +431,9 @@ $env:DSH_NO_OPEN = "1"
 $env:DSH_PORT = "$smokePort"
 $smokeProc = $null
 try {
-    $smokeProc = Start-Process -FilePath $smokeExe -ArgumentList "--startup" -PassThru -ErrorAction Stop
+    # 使用独立单实例互斥名：用户机器上已开着 KK Go 时，冒烟进程也不会被单实例逻辑直接退出
+$env:KKGO_MUTEX_SUFFIX = "-smoke-" + $PID
+$smokeProc = Start-Process -FilePath $smokeExe -ArgumentList "--startup" -PassThru -ErrorAction Stop
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
@@ -453,6 +467,7 @@ try {
         try { Stop-Process -Id $smokeProc.Id -Force -ErrorAction SilentlyContinue } catch { }
     }
     Remove-Item Env:\DSH_NO_OPEN -ErrorAction SilentlyContinue
+    Remove-Item Env:\KKGO_MUTEX_SUFFIX -ErrorAction SilentlyContinue
     Remove-Item Env:\DSH_PORT -ErrorAction SilentlyContinue
     # service.log 里含明文会话 token，绝不能留在 app 目录里被打包
     Start-Sleep -Milliseconds 500
@@ -480,8 +495,26 @@ Step "7/8 Prepare Inno Setup compiler"
 $innoDir = Join-Path $DL "inno"
 if (-not (Test-Path (Join-Path $innoDir "ISCC.exe"))) {
     $innoExe = Join-Path $DL "innosetup-6.7.3.exe"
-    if (-not (Test-Path $innoExe)) {
-        curl.exe -L -o $innoExe "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe"
+    if (-not (Test-Path $innoExe) -or (Get-Item $innoExe).Length -lt 5000000) {
+        # 直链优先；github.com 被网络重置时退回 GitHub API 的 release asset 端点（走 release-assets 域名，更稳定）。
+        $innoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe"
+        for ($try = 1; $try -le 3; $try++) {
+            curl.exe -sSL --retry 2 --max-time 180 -o $innoExe $innoUrl
+            if ((Test-Path $innoExe) -and (Get-Item $innoExe).Length -ge 5000000) { break }
+            Start-Sleep -Seconds 2
+        }
+        if (-not (Test-Path $innoExe) -or (Get-Item $innoExe).Length -lt 5000000) {
+            try {
+                $relMeta = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases/tags/is-6_7_3" -Headers @{"User-Agent"="dsh-go-build"} -TimeoutSec 30
+                $asset = $relMeta.assets | Where-Object { $_.name -eq "innosetup-6.7.3.exe" } | Select-Object -First 1
+                if ($asset) {
+                    curl.exe -sSL --retry 2 --max-time 240 -H "Accept: application/octet-stream" -o $innoExe $asset.url
+                }
+            } catch { Write-Host "    WARN: Inno API fallback failed: $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
+        if (-not (Test-Path $innoExe) -or (Get-Item $innoExe).Length -lt 5000000) {
+            throw "Inno Setup installer download failed; put innosetup-6.7.3.exe into downloads\ manually and re-run."
+        }
     }
     New-Item -ItemType Directory -Force -Path $innoDir | Out-Null
     # /CURRENTUSER: 规避系统 Temp 为 NTFS 重解析点时 Inno 的 Error 448（无法遍历不受信任装入点）
