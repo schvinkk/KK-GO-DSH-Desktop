@@ -9,26 +9,22 @@
 # 性能/遥测裁剪（id 均来自 0.2.2-rc.5 内核实际装载清单，核对 dump-config 确认）：
 #   · hmr / client-hmr            —— 开发热更，桌面版不需要
 #   · harness-dev-context         —— 开发调试上下文
-#   · experimental-inspector / session-inspector —— 调试检查器
+#   （experimental-inspector / session-inspector 与 recommendations 系列插件不在 web profile
+#    默认装载清单里，patch 写不存在的 id 会报 entry not found，故不列）
 #   · otel / session-telemetry-otel /
 #     desktop-product-telemetry / product-analytics —— 遥测/埋点上报，默认关闭
-#   · creation-recommendations / plugin-recommendations 及对应客户端 UI —— 远端推荐
 #
 # 注意：这是覆盖层，不写进用户的 ~/.dsh/profiles，因此用户自己的 profile 改动不会被污染。
 
 - id: ui-brand-official
   disabled: true
 
-# ---- 关闭开发热更 / 调试上下文 / 检查器 ----
+# ---- 关闭开发热更 / 调试上下文 ----
 - id: hmr
   disabled: true
 - id: client-hmr
   disabled: true
 - id: harness-dev-context
-  disabled: true
-- id: experimental-inspector
-  disabled: true
-- id: session-inspector
   disabled: true
 
 # ---- 关闭遥测 / 埋点上报 ----
@@ -41,15 +37,6 @@
 - id: product-analytics
   disabled: true
 
-# ---- 关闭远端推荐 / 创意建议 ----
-- id: creation-recommendations
-  disabled: true
-- id: client-ui-creation-recommendations
-  disabled: true
-- id: plugin-recommendations
-  disabled: true
-- id: client-ui-plugin-recommendations
-  disabled: true
 
 - insert:
     - id: ui-brand-kkgo

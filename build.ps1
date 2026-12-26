@@ -316,6 +316,72 @@ $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     (Join-Path $ROOT "scripts\Launcher.cs") (Join-Path $ROOT "scripts\DshClient.cs") (Join-Path $ROOT "scripts\NativeLauncher.cs")
 if ($LASTEXITCODE -ne 0) { throw "Launcher compile failed" }
 
+# ---------- 5.5 KK Go 品牌层 ----------
+# 目的：把 web 界面侧边栏的上游 "deepseek HARNESS" 品牌换成 KK Go 自有标识。
+# 机制：dsh 的 client-ui 插件通过 package.json 的 exports["./client"] 下发到前端，
+# 再用 profile 的 --patch 覆盖层接管 sidebar.brand.mark / sidebar.brand.name 两个插槽，
+# 同时禁用上游的 ui-brand-official，避免两套字样并存。
+Step "5.5/8 Install KK Go brand layer (plugin + profile overlay)"
+
+$brandSrc = Join-Path $ROOT "runtime\kkgo-brand"
+$brandDst = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-client-ui-brand-kkgo"
+if (-not (Test-Path (Join-Path $brandSrc "package.json"))) { throw "Missing KK Go brand plugin source: $brandSrc" }
+if (Test-Path $brandDst) { Remove-Item $brandDst -Recurse -Force }
+Copy-Item $brandSrc $brandDst -Recurse -Force
+New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
+Copy-Item (Join-Path $ROOT "runtime\profiles\kkgo.patch.yml") (Join-Path $APP "profiles\kkgo.patch.yml") -Force
+Write-Host "    Brand plugin installed: $brandDst"
+
+# 页面标题：上游 index.html 里写死 <title>DeepSeek Harness</title>，
+# 这是浏览器标签页 / 任务栏 / 窗口标题里用户唯一能看到的一行字，必须一起换掉。
+$indexHtml = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-web-frontend\dist\index.html"
+if (Test-Path $indexHtml) {
+    $htmlText = [System.IO.File]::ReadAllText($indexHtml)
+    $newHtml = $htmlText -replace '<title>DeepSeek Harness</title>', '<title>KK Go</title>'
+    $newHtml = $newHtml -replace '(<meta name="apple-mobile-web-app-title" content=")[^"]*(")', '${1}KK Go${2}'
+    if ($newHtml -ne $htmlText) {
+        $utf8NoBom2 = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($indexHtml, $newHtml, $utf8NoBom2)
+        Write-Host "    Rebranded frontend title -> KK Go"
+    } else {
+        Write-Host "    Frontend title already branded"
+    }
+} else {
+    throw "Frontend entry HTML not found: $indexHtml"
+}
+
+# 闸门 A（配置层）：用 dsh 自己的 --dump-config 验证覆盖层真的生效。
+# 覆盖层一旦失效（例如 --patch 参数顺序写错、或插件没被正确铺开），
+# 界面就会退回上游品牌字样 —— 这类问题在安装后极难发现，必须在构建期拦下。
+$env:NODE_PATH = Join-Path $APP "dsh\node_modules"
+$brandDump = & (Join-Path $APP "runtime\node.exe") (Join-Path $APP "dsh\lib\bin.js") --profile web `
+    --patch (Join-Path $APP "profiles\kkgo.patch.yml") --dump-config 2>&1
+if ($LASTEXITCODE -ne 0) { throw "Brand overlay dump-config failed: $brandDump" }
+$brandDumpText = ($brandDump | Out-String)
+if ($brandDumpText -notmatch "ui-brand-kkgo") {
+    throw "Brand overlay did not take effect: 'ui-brand-kkgo' not found in the composed profile tree."
+}
+if ($brandDumpText -notmatch "(?s)ui-brand-official.{0,200}?disabled:\s*true") {
+    throw "Brand overlay did not disable 'ui-brand-official': both brands would be rendered."
+}
+Write-Host "    Brand overlay OK: ui-brand-kkgo active, ui-brand-official disabled"
+
+# 闸门 B（运行时层）：--dump-config 只看配置树、根本不 import 插件，
+# 所以它挡不住「包解析不到」和「浏览器半边 exports 未定义」这两类真故障。
+# 这一闸门真起服务、盯 activation 失败、再抓真正下发给前端的 HTML 来断言。
+$pythonExe = $null
+foreach ($cand in @("python", "python3", "py")) {
+    $found = Get-Command $cand -ErrorAction SilentlyContinue
+    if ($found) { $pythonExe = $found.Source; break }
+}
+if (-not $pythonExe) { throw "python not found; the KK Go brand runtime gate cannot run." }
+$brandGatePort = 19851
+& $pythonExe (Join-Path $ROOT "scripts\verify_brand.py") $APP $brandGatePort
+if ($LASTEXITCODE -ne 0) {
+    throw "KK Go brand runtime gate failed — refusing to ship a build whose brand never reaches the UI."
+}
+
+
 # ---------- 4.1 Manifest + 真实启动闸门（防止 SxS 致命错误混进安装包） ----------
 # 背景：曾因 app.manifest 被写成 base64 文本，csc 把垃圾原样嵌成 manifest 资源，
 # Windows SxS 解析器读到非法 XML → 拒绝激活进程 → 用户看到"并行配置不正确"。
@@ -436,72 +502,6 @@ if (-not (Test-Path (Join-Path $innoDir "ISCC.exe"))) {
         }
     }
 }
-
-# ---------- 5.5 KK Go 品牌层 ----------
-# 目的：把 web 界面侧边栏的上游 "deepseek HARNESS" 品牌换成 KK Go 自有标识。
-# 机制：dsh 的 client-ui 插件通过 package.json 的 exports["./client"] 下发到前端，
-# 再用 profile 的 --patch 覆盖层接管 sidebar.brand.mark / sidebar.brand.name 两个插槽，
-# 同时禁用上游的 ui-brand-official，避免两套字样并存。
-Step "5.5/8 Install KK Go brand layer (plugin + profile overlay)"
-
-$brandSrc = Join-Path $ROOT "runtime\kkgo-brand"
-$brandDst = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-client-ui-brand-kkgo"
-if (-not (Test-Path (Join-Path $brandSrc "package.json"))) { throw "Missing KK Go brand plugin source: $brandSrc" }
-if (Test-Path $brandDst) { Remove-Item $brandDst -Recurse -Force }
-Copy-Item $brandSrc $brandDst -Recurse -Force
-New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
-Copy-Item (Join-Path $ROOT "runtime\profiles\kkgo.patch.yml") (Join-Path $APP "profiles\kkgo.patch.yml") -Force
-Write-Host "    Brand plugin installed: $brandDst"
-
-# 页面标题：上游 index.html 里写死 <title>DeepSeek Harness</title>，
-# 这是浏览器标签页 / 任务栏 / 窗口标题里用户唯一能看到的一行字，必须一起换掉。
-$indexHtml = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-web-frontend\dist\index.html"
-if (Test-Path $indexHtml) {
-    $htmlText = [System.IO.File]::ReadAllText($indexHtml)
-    $newHtml = $htmlText -replace '<title>DeepSeek Harness</title>', '<title>KK Go</title>'
-    $newHtml = $newHtml -replace '(<meta name="apple-mobile-web-app-title" content=")[^"]*(")', '${1}KK Go${2}'
-    if ($newHtml -ne $htmlText) {
-        $utf8NoBom2 = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($indexHtml, $newHtml, $utf8NoBom2)
-        Write-Host "    Rebranded frontend title -> KK Go"
-    } else {
-        Write-Host "    Frontend title already branded"
-    }
-} else {
-    throw "Frontend entry HTML not found: $indexHtml"
-}
-
-# 闸门 A（配置层）：用 dsh 自己的 --dump-config 验证覆盖层真的生效。
-# 覆盖层一旦失效（例如 --patch 参数顺序写错、或插件没被正确铺开），
-# 界面就会退回上游品牌字样 —— 这类问题在安装后极难发现，必须在构建期拦下。
-$env:NODE_PATH = Join-Path $APP "dsh\node_modules"
-$brandDump = & (Join-Path $APP "runtime\node.exe") (Join-Path $APP "dsh\lib\bin.js") --profile web `
-    --patch (Join-Path $APP "profiles\kkgo.patch.yml") --dump-config 2>&1
-if ($LASTEXITCODE -ne 0) { throw "Brand overlay dump-config failed: $brandDump" }
-$brandDumpText = ($brandDump | Out-String)
-if ($brandDumpText -notmatch "ui-brand-kkgo") {
-    throw "Brand overlay did not take effect: 'ui-brand-kkgo' not found in the composed profile tree."
-}
-if ($brandDumpText -notmatch "(?s)ui-brand-official.{0,200}?disabled:\s*true") {
-    throw "Brand overlay did not disable 'ui-brand-official': both brands would be rendered."
-}
-Write-Host "    Brand overlay OK: ui-brand-kkgo active, ui-brand-official disabled"
-
-# 闸门 B（运行时层）：--dump-config 只看配置树、根本不 import 插件，
-# 所以它挡不住「包解析不到」和「浏览器半边 exports 未定义」这两类真故障。
-# 这一闸门真起服务、盯 activation 失败、再抓真正下发给前端的 HTML 来断言。
-$pythonExe = $null
-foreach ($cand in @("python", "python3", "py")) {
-    $found = Get-Command $cand -ErrorAction SilentlyContinue
-    if ($found) { $pythonExe = $found.Source; break }
-}
-if (-not $pythonExe) { throw "python not found; the KK Go brand runtime gate cannot run." }
-$brandGatePort = 19851
-& $pythonExe (Join-Path $ROOT "scripts\verify_brand.py") $APP $brandGatePort
-if ($LASTEXITCODE -ne 0) {
-    throw "KK Go brand runtime gate failed — refusing to ship a build whose brand never reaches the UI."
-}
-
 
 # ---------- 6. Compile Installer ----------
 Step "8/8 Compile installer (may take a few minutes)"
