@@ -60,10 +60,10 @@ def rounded_mask(size, radius):
 def make_master(size=1024, margin_ratio=0.93, bg=True, radius_ratio=0.225):
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     if bg:
-        # 柔和的极光渐变底：上 #EEF4FF -> 中 #E6EFFF -> 下 #DDE9FF，带一圈高光
+        # HyperOS 清爽天光底：上 #F2F8FF -> 下 #D9EBFF，带一圈高光
         grad = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         gp = grad.load()
-        top = (240, 246, 255); bot = (214, 230, 255)
+        top = (242, 248, 255); bot = (217, 235, 255)
         for yy in range(size):
             t = yy / (size - 1)
             r = int(top[0] + (bot[0]-top[0]) * t)
@@ -75,12 +75,12 @@ def make_master(size=1024, margin_ratio=0.93, bg=True, radius_ratio=0.225):
         canvas.paste(grad, (0, 0), mask)
         # 内描边高光
         d = ImageDraw.Draw(canvas)
-        d.rounded_rectangle((6, 6, size-7, size-7), radius=int(size*radius_ratio), outline=(255, 255, 255, 200), width=max(2, size//160))
-        # 底部一点极光青紫光斑
+        d.rounded_rectangle((6, 6, size-7, size-7), radius=int(size*radius_ratio), outline=(255, 255, 255, 220), width=max(2, size//160))
+        # 底部一点晴空蓝光斑
         glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
-        gd.ellipse((-size*0.15, size*0.62, size*0.62, size*1.25), fill=(129, 140, 248, 60))
-        gd.ellipse((size*0.45, -size*0.18, size*1.25, size*0.55), fill=(56, 189, 248, 55))
+        gd.ellipse((-size*0.15, size*0.62, size*0.62, size*1.25), fill=(52, 130, 255, 44))
+        gd.ellipse((size*0.45, -size*0.18, size*1.25, size*0.55), fill=(120, 190, 255, 42))
         glow = glow.filter(ImageFilter.GaussianBlur(size*0.06))
         canvas = Image.alpha_composite(canvas, Image.composite(glow, Image.new("RGBA", (size, size), (0,0,0,0)), mask))
     # 人物放入画布：高度占 margin_ratio，底部留 4%
@@ -108,4 +108,24 @@ master.resize((180, 180), Image.LANCZOS).save(os.path.join(web_dir, "apple-touch
 # maskable：四边多留白（内容缩到 80%）
 m = make_master(512, margin_ratio=0.8, radius_ratio=0.5)
 m.save(os.path.join(web_dir, "icon-maskable-512.png"))
+
+# 小尺寸品牌徽标（用于 24-40px 的侧栏 / 原生标题栏）：裁到人物半身，任何尺寸都清晰可辨
+def make_brand_mark(size=256):
+    crop_h = int(ah * 0.68)
+    crop_w = min(aw, int(crop_h * 1.12))
+    left = (aw - crop_w) // 2
+    bust = art.crop((left, 0, left + crop_w, crop_h))
+    bg = Image.new("RGBA", (size, size), (235, 245, 255, 255))
+    scale = min((size * 0.96) / bust.width, (size * 0.96) / bust.height)
+    nw, nh = int(bust.width * scale), int(bust.height * scale)
+    b2 = bust.resize((nw, nh), Image.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mask = rounded_mask(size, int(size * 0.225))
+    canvas.paste(bg, (0, 0), mask)
+    canvas.alpha_composite(b2, ((size - nw) // 2, size - nh - max(1, size // 128)))
+    return canvas
+
+mark = make_brand_mark(256)
+mark.save(os.path.join(out_dir, "brand-mark.png"))
+mark.resize((128, 128), Image.LANCZOS).save(os.path.join(web_dir, "kkgo-mark.png"))
 print("icon sources:", aw, ah, "->", ico_sizes, "done")

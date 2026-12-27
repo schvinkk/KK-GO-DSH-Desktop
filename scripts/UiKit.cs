@@ -1,6 +1,6 @@
-// KK Go Aurora —— 原生界面绘制工具箱
-// 供 WebView2 窗口顶部工具条、更新中心窗口、托盘菜单共用：
-// 统一配色、圆角卡片、渐变按钮、深色菜单渲染、HTTP 小工具。C# 5 语法（csc 4.0）。
+// KK Go 桌面版 —— 原生界面绘制工具箱（HyperOS 清爽风格 v3.3.0）
+// 供 WebView2 窗口顶部工具条、更新中心 / 健康中心窗口、托盘菜单共用：
+// 统一浅色 HyperOS 配色、大圆角卡片、胶囊按钮、柔和描边。C# 5 语法（csc 4.0）。
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -15,30 +15,40 @@ namespace DshGo
 {
     internal static class Aurora
     {
-        internal static readonly Color BgDeep = Color.FromArgb(9, 13, 30);
-        internal static readonly Color BgPanel = Color.FromArgb(15, 22, 48);
-        internal static readonly Color BgPanel2 = Color.FromArgb(20, 29, 61);
-        internal static readonly Color BgCard = Color.FromArgb(24, 34, 70);
-        internal static readonly Color BgCardHover = Color.FromArgb(31, 44, 88);
-        internal static readonly Color Line = Color.FromArgb(46, 60, 108);
-        internal static readonly Color Text = Color.FromArgb(241, 245, 255);
-        internal static readonly Color SubText = Color.FromArgb(168, 181, 224);
-        internal static readonly Color Muted = Color.FromArgb(108, 123, 176);
-        internal static readonly Color Indigo = Color.FromArgb(99, 102, 241);
-        internal static readonly Color IndigoLight = Color.FromArgb(129, 140, 248);
-        internal static readonly Color Violet = Color.FromArgb(139, 92, 246);
-        internal static readonly Color Cyan = Color.FromArgb(34, 211, 238);
-        internal static readonly Color Green = Color.FromArgb(52, 211, 153);
-        internal static readonly Color Amber = Color.FromArgb(251, 191, 36);
-        internal static readonly Color Red = Color.FromArgb(248, 113, 113);
+        // HyperOS 清爽浅色体系：云灰底 + 纯白卡片 + 晴空蓝主色 + 少量状态色
+        internal static readonly Color BgDeep = Color.FromArgb(244, 246, 249);
+        internal static readonly Color BgPanel = Color.FromArgb(255, 255, 255);
+        internal static readonly Color BgPanel2 = Color.FromArgb(247, 249, 252);
+        internal static readonly Color BgCard = Color.FromArgb(255, 255, 255);
+        internal static readonly Color BgCardHover = Color.FromArgb(242, 247, 255);
+        internal static readonly Color SoftBlue = Color.FromArgb(234, 243, 255);
+        internal static readonly Color SoftGreen = Color.FromArgb(230, 248, 238);
+        internal static readonly Color SoftAmber = Color.FromArgb(255, 245, 224);
+        internal static readonly Color SoftRed = Color.FromArgb(255, 235, 233);
+        internal static readonly Color Line = Color.FromArgb(231, 234, 240);
+        internal static readonly Color LineStrong = Color.FromArgb(214, 219, 228);
+        internal static readonly Color Text = Color.FromArgb(29, 33, 41);
+        internal static readonly Color SubText = Color.FromArgb(94, 103, 118);
+        internal static readonly Color Muted = Color.FromArgb(148, 157, 172);
+        internal static readonly Color Accent = Color.FromArgb(52, 130, 255);
+        internal static readonly Color AccentHover = Color.FromArgb(31, 111, 235);
+        internal static readonly Color AccentDeep = Color.FromArgb(25, 88, 200);
+        // 兼容旧字段名（UpdateCenter 等旧代码还在引用）
+        internal static readonly Color Indigo = Accent;
+        internal static readonly Color IndigoLight = Color.FromArgb(92, 158, 255);
+        internal static readonly Color Violet = Color.FromArgb(70, 120, 230);
+        internal static readonly Color Cyan = Color.FromArgb(0, 168, 196);
+        internal static readonly Color Green = Color.FromArgb(32, 178, 92);
+        internal static readonly Color Amber = Color.FromArgb(245, 146, 0);
+        internal static readonly Color Red = Color.FromArgb(228, 62, 52);
 
         internal const string UiFont = "Microsoft YaHei UI";
         internal static readonly Font FontBase = new Font(UiFont, 9.2F);
         internal static readonly Font FontBold = new Font(UiFont, 9.2F, FontStyle.Bold);
         internal static readonly Font FontSmall = new Font(UiFont, 8.4F);
         internal static readonly Font FontTiny = new Font(UiFont, 7.6F);
-        internal static readonly Font FontH1 = new Font(UiFont, 13F, FontStyle.Bold);
-        internal static readonly Font FontTitle = new Font(UiFont, 18F, FontStyle.Bold);
+        internal static readonly Font FontH1 = new Font(UiFont, 14F, FontStyle.Bold);
+        internal static readonly Font FontTitle = new Font(UiFont, 17F, FontStyle.Bold);
         internal static readonly Font FontMono = new Font("Consolas", 9F);
 
         internal static GraphicsPath Round(Rectangle r, int radius)
@@ -107,7 +117,7 @@ namespace DshGo
 
         internal static void StyleTextBox(TextBox tb, bool multiline)
         {
-            tb.BackColor = BgDeep;
+            tb.BackColor = BgPanel;
             tb.ForeColor = Text;
             tb.BorderStyle = BorderStyle.FixedSingle;
             tb.Font = FontBase;
@@ -115,7 +125,7 @@ namespace DshGo
 
         internal static void StyleListBox(ListBox lb)
         {
-            lb.BackColor = BgDeep;
+            lb.BackColor = BgPanel;
             lb.ForeColor = Text;
             lb.BorderStyle = BorderStyle.None;
             lb.Font = FontBase;
@@ -135,14 +145,56 @@ namespace DshGo
             catch { return SystemIcons.Application; }
         }
 
+        // 清晰的二次元半身品牌徽标（由 scripts/make-icon.py 生成 brand-mark.png）。
+        // 直接绘制 256 源图再高质量缩放到目标尺寸，避免 ico 小帧放大产生噪点。
+        internal static Bitmap LoadBrandBitmap(int size)
+        {
+            try
+            {
+                string p = Path.Combine(Program.AppDir, "brand", "brand-mark.png");
+                if (!File.Exists(p))
+                {
+                    string ico = Path.Combine(Program.AppDir, "whale.ico");
+                    if (File.Exists(ico)) return new Icon(ico).ToBitmap();
+                    return null;
+                }
+                using (var src = Image.FromFile(p))
+                {
+                    var bmp = new Bitmap(size, size);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.Clear(Color.Transparent);
+                        using (var path = Round(new Rectangle(0, 0, size, size), Math.Max(4, size / 5)))
+                        {
+                            g.SetClip(path);
+                            g.DrawImage(src, new Rectangle(0, 0, size, size));
+                        }
+                    }
+                    return bmp;
+                }
+            }
+            catch { return null; }
+        }
+
         /// <summary>HTTP GET：自动解 gzip、带 UA，返回 UTF-8 文本。失败抛异常由调用方处理。</summary>
         internal static string HttpGet(string url, int timeoutMs, string accept, string bearer)
         {
+            // .NET Framework 4.x 默认可能不启用 TLS 1.2，直连 api.github.com 会报
+            // “未能创建 SSL/TLS 安全通道”。这里强制启用 TLS 1.2/1.3。
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; // Tls13
+            }
+            catch { }
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "GET";
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
-            req.UserAgent = "KKGo-Aurora/3.2";
+            req.UserAgent = "KKGo-HyperOS/" + Program.AppVersion;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             if (!string.IsNullOrEmpty(accept)) req.Accept = accept;
             if (!string.IsNullOrEmpty(bearer)) req.Headers["Authorization"] = "Bearer " + bearer;
@@ -166,9 +218,29 @@ namespace DshGo
         {
             try { System.Diagnostics.Process.Start(url); } catch { }
         }
+
+        // Windows 11 圆角 + 浅色标题栏（Win10 自动忽略）；修复旧代码把标题栏强制成深色的问题
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        internal static void ApplyHyperChrome(IntPtr hwnd)
+        {
+            try
+            {
+                int zero = 0;
+                DwmSetWindowAttribute(hwnd, 20, ref zero, 4);            // 关闭深色标题栏
+                int round = 2;
+                DwmSetWindowAttribute(hwnd, 33, ref round, 4);           // 圆角窗口
+                int cap = 0x00FAF8F7;                                    // 标题栏 #F7F8FA (BGR)
+                DwmSetWindowAttribute(hwnd, 35, ref cap, 4);
+                int txt = 0x0029211D;                                    // 标题文字 #1D2129 (BGR)
+                DwmSetWindowAttribute(hwnd, 36, ref txt, 4);
+            }
+            catch { }
+        }
     }
 
-    /// <summary>自绘圆角渐变按钮。Kind: primary / secondary / ghost / danger / accent。</summary>
+    /// <summary>自绘胶囊按钮（HyperOS）。Kind: primary / secondary / ghost / danger / accent / soft。</summary>
     internal sealed class AuroraButton : Control
     {
         internal string Kind = "secondary";
@@ -183,7 +255,7 @@ namespace DshGo
             Cursor = Cursors.Hand;
             Font = Aurora.FontBold;
             TabStop = false;
-            Size = new Size(112, 32);
+            Size = new Size(112, 34);
         }
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -197,52 +269,58 @@ namespace DshGo
         {
             var g = e.Graphics;
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color c1, c2, textColor = Color.White, border = Color.Transparent;
+            Color c1, c2, textColor = Aurora.Text, border = Color.Transparent;
             if (Kind == "primary")
             {
-                c1 = _down ? Color.FromArgb(49, 46, 129) : (_hover ? Color.FromArgb(109, 112, 255) : Color.FromArgb(79, 70, 229));
-                c2 = _down ? Color.FromArgb(67, 56, 202) : (_hover ? Color.FromArgb(139, 92, 246) : Color.FromArgb(109, 64, 230));
+                c1 = _down ? Aurora.AccentDeep : (_hover ? Aurora.IndigoLight : Aurora.Accent);
+                c2 = _down ? Color.FromArgb(21, 78, 182) : (_hover ? Color.FromArgb(58, 138, 255) : Aurora.AccentHover);
                 textColor = Color.White;
             }
             else if (Kind == "accent")
             {
-                c1 = _down ? Color.FromArgb(8, 110, 140) : (_hover ? Color.FromArgb(14, 165, 233) : Color.FromArgb(8, 145, 178));
-                c2 = _down ? Color.FromArgb(67, 56, 202) : (_hover ? Color.FromArgb(34, 211, 238) : Color.FromArgb(34, 170, 210));
+                c1 = _down ? Color.FromArgb(0, 128, 152) : (_hover ? Color.FromArgb(0, 180, 210) : Aurora.Cyan);
+                c2 = c1;
                 textColor = Color.White;
             }
             else if (Kind == "danger")
             {
-                c1 = _down ? Color.FromArgb(127, 29, 29) : (_hover ? Color.FromArgb(185, 28, 28) : Color.FromArgb(127, 40, 48));
-                c2 = c1; textColor = Color.FromArgb(254, 226, 226);
+                c1 = _down ? Color.FromArgb(190, 44, 36) : (_hover ? Color.FromArgb(228, 62, 52) : Color.FromArgb(214, 54, 44));
+                c2 = c1; textColor = Color.White;
             }
             else if (Kind == "ghost")
             {
-                c1 = _hover ? Color.FromArgb(44, 58, 104) : Color.Transparent;
-                c2 = c1; textColor = _hover ? Color.White : Aurora.SubText;
+                c1 = _hover ? Aurora.SoftBlue : Color.Transparent;
+                c2 = c1; textColor = _hover ? Aurora.Accent : Aurora.SubText;
+            }
+            else if (Kind == "soft")
+            {
+                c1 = _down ? Color.FromArgb(218, 232, 255) : (_hover ? Color.FromArgb(225, 238, 255) : Aurora.SoftBlue);
+                c2 = c1; textColor = Aurora.AccentDeep;
             }
             else
             {
-                c1 = _down ? Color.FromArgb(38, 51, 96) : (_hover ? Aurora.BgCardHover : Aurora.BgCard);
-                c2 = c1; textColor = Aurora.Text; border = _hover ? Aurora.IndigoLight : Aurora.Line;
+                c1 = _down ? Color.FromArgb(232, 237, 245) : (_hover ? Aurora.BgCardHover : Aurora.BgPanel);
+                c2 = c1; textColor = Aurora.Text;
+                border = _hover ? Color.FromArgb(170, 200, 250) : Aurora.LineStrong;
             }
             if (!Enabled)
             {
-                c1 = Color.FromArgb(26, 34, 62); c2 = c1; textColor = Aurora.Muted; border = Aurora.Line;
+                c1 = Color.FromArgb(243, 245, 248); c2 = c1; textColor = Aurora.Muted; border = Aurora.Line;
             }
             if (c1 != Color.Transparent)
             {
-                if (c1 == c2) Aurora.FillRound(g, r, 9, c1);
-                else Aurora.FillRoundGradient(g, r, 9, c1, c2, 0f);
+                if (c1 == c2) Aurora.FillRound(g, r, 11, c1);
+                else Aurora.FillRoundGradient(g, r, 11, c1, c2, 0f);
             }
-            if (border != Color.Transparent) Aurora.DrawRound(g, r, 9, border, 1f);
+            if (border != Color.Transparent) Aurora.DrawRound(g, r, 11, border, 1f);
             Aurora.DrawText(g, Text, Font, textColor, new Rectangle(6, 0, Width - 12, Height), StringAlignment.Center, StringAlignment.Center);
         }
     }
 
-    /// <summary>深色托盘菜单渲染器（Aurora 配色）。</summary>
+    /// <summary>浅色 HyperOS 风格托盘菜单渲染器。</summary>
     internal sealed class AuroraMenuRenderer : ToolStripProfessionalRenderer
     {
-        internal AuroraMenuRenderer() : base(new AuroraColorTable()) { RoundedEdges = false; }
+        internal AuroraMenuRenderer() : base(new AuroraColorTable()) { RoundedEdges = true; }
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
@@ -261,21 +339,16 @@ namespace DshGo
         {
             var item = e.Item as ToolStripMenuItem;
             if (item == null) return;
-            var r = new Rectangle(3, 0, e.Item.Width - 6, e.Item.Height - 1);
+            var r = new Rectangle(3, 1, Math.Max(1, e.Item.Width - 6), Math.Max(1, e.Item.Height - 2));
             if (item.Selected && item.Enabled)
-            {
-                using (var path = Aurora.Round(r, 7))
-                using (var b = new LinearGradientBrush(new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2),
-                    Color.FromArgb(79, 70, 229), Color.FromArgb(109, 64, 230), 0f))
-                    e.Graphics.FillPath(b, path);
-            }
+                Aurora.FillRound(e.Graphics, r, 8, Aurora.SoftBlue);
             else if (item.Pressed)
-                Aurora.FillRound(e.Graphics, r, 7, Color.FromArgb(38, 51, 96));
+                Aurora.FillRound(e.Graphics, r, 8, Color.FromArgb(222, 236, 255));
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = !e.Item.Enabled ? Aurora.Muted : (e.Item.Selected ? Color.White : Aurora.Text);
+            e.TextColor = !e.Item.Enabled ? Aurora.Muted : (e.Item.Selected ? Aurora.AccentDeep : Aurora.Text);
             e.TextFont = e.Item.Font;
             base.OnRenderItemText(e);
         }
@@ -292,12 +365,32 @@ namespace DshGo
 
     internal sealed class AuroraColorTable : ProfessionalColorTable
     {
-        public override Color MenuItemSelected { get { return Aurora.Indigo; } }
-        public override Color MenuItemBorder { get { return Aurora.Indigo; } }
+        public override Color MenuItemSelected { get { return Aurora.SoftBlue; } }
+        public override Color MenuItemBorder { get { return Aurora.SoftBlue; } }
         public override Color ToolStripDropDownBackground { get { return Aurora.BgPanel; } }
         public override Color ImageMarginGradientBegin { get { return Aurora.BgPanel; } }
         public override Color ImageMarginGradientMiddle { get { return Aurora.BgPanel; } }
         public override Color ImageMarginGradientEnd { get { return Aurora.BgPanel; } }
         public override Color MenuBorder { get { return Aurora.Line; } }
+    }
+
+    /// <summary>通知 Windows 资源管理器刷新快捷方式/开始菜单/任务栏图标缓存。</summary>
+    internal static class ShellRefresh
+    {
+        [System.Runtime.InteropServices.DllImport("shell32.dll")]
+        static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+        internal static void Notify()
+        {
+            try { SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); } catch { }
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("ie4uinit.exe", "-show");
+                psi.CreateNoWindow = true; psi.UseShellExecute = false;
+                psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                System.Diagnostics.Process.Start(psi);
+            }
+            catch { }
+        }
     }
 }

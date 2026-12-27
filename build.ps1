@@ -300,13 +300,17 @@ if (-not ($wvDlls | Where-Object { Test-Path (Join-Path $APP $_) } | Select-Obje
     Copy-Item (Join-Path $wvEx "runtimes\win-x64\native\WebView2Loader.dll") $APP -Force
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles\web") | Out-Null
 if (-not (Test-Path (Join-Path $APP "profiles\web\package.json"))) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles\web") | Out-Null
     # 注意：必须用无 BOM 的 UTF-8 写盘。PowerShell 5.1 的 -Encoding utf8 会带 BOM，
     # 上游 JSON.parse 遇到 BOM 直接抛 Unexpected token '﻿'，服务起不来（3.1.5 线上事故根因）。
-    # pnpm.overrides 把 @deepseek-ai/cordis 锁到 4.1.0，避免解析到 4.2.1 造成双实例冲突。
-    $profileManifest = '{"name":"dsh-profile-web","private":true,"dependencies":{},"pnpm":{"overrides":{"@deepseek-ai/cordis":"4.1.0"}},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}'
+    # pnpm 11 已忽略 package.json 的 pnpm.overrides，cordis=4.1.0 改写到 pnpm-workspace.yaml。
+    $profileManifest = '{"name":"dsh-profile-web","private":true,"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}'
     [System.IO.File]::WriteAllText((Join-Path $APP "profiles\web\package.json"), $profileManifest, (New-Object System.Text.UTF8Encoding $false))
+}
+if (-not (Test-Path (Join-Path $APP "profiles\web\pnpm-workspace.yaml"))) {
+    $wsManifest = "packages:`n  - .`n`noverrides:`n  '@deepseek-ai/cordis': '4.1.0'`n"
+    [System.IO.File]::WriteAllText((Join-Path $APP "profiles\web\pnpm-workspace.yaml"), $wsManifest, (New-Object System.Text.UTF8Encoding $false))
 }
 # ---------- 4.0 版本注入：把本次构建的真实版本写进桌面壳 Launcher.cs ----------
 # 壳 exe 的「关于 KK Go」「检查更新」显示的是 Launcher.cs 里编译期常量 AppVersion /
@@ -406,7 +410,7 @@ if (Test-Path $manifestPath) {
     $mf = [regex]::Replace($mf, '"short_name"\s*:\s*"[^"]*"', '"short_name":"KK Go"')
     [System.IO.File]::WriteAllText($manifestPath, $mf, (New-Object System.Text.UTF8Encoding($false)))
 }
-Write-Host "    Frontend icons / manifest rebranded -> KK Go (Aurora)"
+Write-Host "    Frontend icons / manifest rebranded -> KK Go (HyperOS)"
 
 # 闸门 A（配置层）：用 dsh 自己的 --dump-config 验证覆盖层真的生效。
 # 覆盖层一旦失效（例如 --patch 参数顺序写错、或插件没被正确铺开），

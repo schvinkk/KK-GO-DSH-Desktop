@@ -43,6 +43,13 @@ namespace DshGo
             "NODE_REPL_EXTERNAL_MODULE",
             "ELECTRON_RUN_AS_NODE",
             "NODE_ICU_DATA",
+            // 用户机器上残留的全局 pnpm store 设置（例如早年装 dsh 时写进系统环境变量的
+            // npm_config_store_dir=D:\dsh-home\pnpm\store）会压过 profile 自己的 .npmrc，
+            // 导致插件管理器用随包 pnpm 安装时直接报 ERR_PNPM_UNEXPECTED_STORE。
+            // 这里先一律剥掉，下面再按 profile/node_modules/.modules.yaml 的
+            // 真实 store（并解析目录 junction）统一注入。
+            "npm_config_store_dir",
+            "pnpm_config_store_dir",
         };
 
         [StructLayout(LayoutKind.Sequential)]
@@ -220,6 +227,27 @@ namespace DshGo
                 merged["DSH_HOME"] = dshHome;
                 try { Environment.SetEnvironmentVariable("DSH_HOME", dshHome, EnvironmentVariableTarget.Process); }
                 catch { }
+            }
+            // pnpm store 对齐：pnpm 11 读取 pnpm_config_store_dir（同时兼容 npm_config_store_dir），
+            // 且系统环境变量优先级高于 profile\.npmrc。插件安装/卸载/更新必须和
+            // node_modules\.modules.yaml 里记录的 store 完全一致，否则 ERR_PNPM_UNEXPECTED_STORE。
+            // 这里从 profile 读取真实 store、解析 junction（如 C:\...\pnpm\store -> D:\pnpm-store），
+            // 再注入到子进程环境和当前进程环境（供插件管理器派生的 pnpm.cmd 继承）。
+            if (!string.IsNullOrEmpty(dshHome))
+            {
+                string profileDir = Path.Combine(dshHome, "profiles", "web");
+                string realStoreBase = Program.GetProfileRealStoreBase(profileDir);
+                if (realStoreBase.Length > 0)
+                {
+                    merged["npm_config_store_dir"] = realStoreBase;
+                    merged["pnpm_config_store_dir"] = realStoreBase;
+                    try
+                    {
+                        Environment.SetEnvironmentVariable("npm_config_store_dir", realStoreBase, EnvironmentVariableTarget.Process);
+                        Environment.SetEnvironmentVariable("pnpm_config_store_dir", realStoreBase, EnvironmentVariableTarget.Process);
+                    }
+                    catch { }
+                }
             }
             // 内置 pnpm：插件管理器默认调用随包自带的 tools\pnpm，用户机器无需另装
             // 包管理器。路径按安装目录解析（不写死盘符），文件缺失时回退系统 pnpm。

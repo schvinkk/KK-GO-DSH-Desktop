@@ -487,7 +487,7 @@ namespace DshGo
                     if (Directory.Exists(newBrand)) Directory.Delete(newBrand, true);
                     CopyDir(oldBrand, newBrand, false);
                 }
-                string brandVer = "3.2.0";
+                string brandVer = "3.3.0";
                 string brandPkg = Path.Combine(newBrand, "package.json");
                 if (File.Exists(brandPkg))
                 {
@@ -612,8 +612,8 @@ namespace DshGo
     {
         static UpdateCenterForm _instance;
 
-        readonly string[] _tabKeys = new string[] { "software", "kernel", "projects", "plugins", "changelog" };
-        readonly string[] _tabLabels = new string[] { "✦  软件更新", "⚡  内核升级", "▣  我的项目库", "❖  精选插件", "☰  更新记录" };
+        readonly string[] _tabKeys = new string[] { "software", "kernel", "projects", "plugins", "changelog", "health" };
+        readonly string[] _tabLabels = new string[] { "软件更新", "内核升级", "我的项目库", "精选插件", "更新记录", "健康中心" };
         Panel _content;
         AuroraButton[] _nav;
         int _currentTab = -1;
@@ -653,9 +653,15 @@ namespace DshGo
         TextBox _txtChangelog;
         bool _changelogLoaded;
 
+        // 健康中心页
+        TextBox _txtHealth;
+        AuroraButton _btnHealthFix, _btnHealthCheck;
+        bool _healthBusy;
+        bool _healthAutoChecked;
+
         internal UpdateCenterForm()
         {
-            Text = "KK Go 更新中心 · Aurora";
+            Text = "KK Go 更新中心 · HyperOS";
             Icon = Aurora.LoadAppIcon();
             BackColor = Aurora.BgDeep;
             ForeColor = Aurora.Text;
@@ -686,11 +692,7 @@ namespace DshGo
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try
-            {
-                int one = 1;
-                NativeMethods.DwmSetWindowAttribute(Handle, 20, ref one, sizeof(int));
-            }
+            try { Aurora.ApplyHyperChrome(Handle); }
             catch { }
         }
 
@@ -702,31 +704,26 @@ namespace DshGo
             header.Paint += delegate (object s, PaintEventArgs e)
             {
                 var g = e.Graphics;
-                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, header.Width, header.Height + 1),
-                    Color.FromArgb(14, 20, 50), Color.FromArgb(45, 32, 110), 0f))
+                using (var bg = new SolidBrush(Color.White))
                     g.FillRectangle(bg, 0, 0, header.Width, header.Height);
-                using (var line = new Pen(Color.FromArgb(80, 120, 140, 240)))
+                using (var line = new Pen(Aurora.Line))
                     g.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
                 try
                 {
-                    using (var ico = Aurora.LoadAppIcon())
-                    using (var bmp = ico.ToBitmap())
+                    using (var bmp = Aurora.LoadBrandBitmap(44))
                     {
-                        var ir = new Rectangle(22, 17, 50, 50);
-                        using (var path = Aurora.Round(ir, 13)) g.SetClip(path);
-                        g.DrawImage(bmp, ir);
-                        g.ResetClip();
+                        if (bmp != null) g.DrawImage(bmp, 20, 17, 44, 44);
                     }
                 }
                 catch { }
-                Aurora.DrawText(g, "KK Go 更新中心", Aurora.FontTitle, Color.White, new Rectangle(86, 14, 520, 34), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(g, "AURORA 极光版 · 软件更新 / 内核升级 / 项目库 / 精选插件 / 更新记录", Aurora.FontSmall, Color.FromArgb(190, 205, 255),
-                    new Rectangle(86, 46, 700, 24), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawText(g, "KK Go 更新中心", Aurora.FontTitle, Aurora.Text, new Rectangle(78, 12, 520, 34), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawText(g, "HyperOS 清爽设计 · 软件更新 / 内核升级 / 项目库 / 精选插件 / 更新记录 / 健康中心", Aurora.FontSmall, Aurora.SubText,
+                    new Rectangle(80, 44, 780, 22), StringAlignment.Near, StringAlignment.Center);
                 string chip = "v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion;
-                var cr = new Rectangle(header.Width - 300, 26, 280, 32);
-                Aurora.FillRound(g, cr, 16, Color.FromArgb(70, 255, 255, 255));
-                Aurora.DrawRound(g, cr, 16, Color.FromArgb(110, 160, 175, 255), 1f);
-                Aurora.DrawText(g, chip, Aurora.FontBold, Color.White, cr, StringAlignment.Center, StringAlignment.Center);
+                var cr = new Rectangle(header.Width - 300, 24, 280, 32);
+                Aurora.FillRound(g, cr, 16, Aurora.SoftBlue);
+                Aurora.DrawRound(g, cr, 16, Color.FromArgb(190, 214, 250), 1f);
+                Aurora.DrawText(g, chip, Aurora.FontBold, Aurora.AccentDeep, cr, StringAlignment.Center, StringAlignment.Center);
             };
 
             var nav = new Panel();
@@ -768,6 +765,7 @@ namespace DshGo
             _content.Controls.Add(BuildProjectsPage());
             _content.Controls.Add(BuildPluginsPage());
             _content.Controls.Add(BuildChangelogPage());
+            _content.Controls.Add(BuildHealthPage());
         }
 
         void ShowKey(string tabKey)
@@ -792,6 +790,7 @@ namespace DshGo
             if (idx == 1 && !_kernelAutoLoaded) { _kernelAutoLoaded = true; LoadKernelCatalog(); }
             if (idx == 2 && !_projAutoLoaded) { _projAutoLoaded = true; LoadProjectLibrary(false); }
             if (idx == 3) ReloadPluginStates();
+            if (idx == 5 && !_healthAutoChecked) { _healthAutoChecked = true; RunHealthCheck(); }
         }
 
         // ---------- 小工具 ----------
@@ -842,27 +841,24 @@ namespace DshGo
             {
                 var g = e.Graphics;
                 var r = new Rectangle(0, 0, hero.Width - 1, hero.Height - 1);
-                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, r.Width), r.Height),
-                    Color.FromArgb(31, 27, 90), Color.FromArgb(14, 60, 92), 15f))
-                using (var path = Aurora.Round(r, 16)) g.FillPath(bg, path);
-                Aurora.DrawRound(g, r, 16, Color.FromArgb(100, 120, 140, 255), 1f);
-                // 装饰光斑
-                using (var glow = new SolidBrush(Color.FromArgb(42, 34, 211, 238)))
-                    g.FillEllipse(glow, hero.Width - 190, -60, 240, 190);
-                using (var glow = new SolidBrush(Color.FromArgb(46, 139, 92, 246)))
-                    g.FillEllipse(glow, hero.Width - 300, 60, 170, 150);
+                Aurora.DrawCard(g, r, 18);
+                // 清爽蓝渐变光斑（HyperOS 控制中心卡片质感）
+                using (var glow = new SolidBrush(Color.FromArgb(26, 52, 130, 255)))
+                    g.FillEllipse(glow, hero.Width - 240, -70, 280, 220);
+                using (var glow = new SolidBrush(Color.FromArgb(18, 43, 200, 165)))
+                    g.FillEllipse(glow, hero.Width - 380, 70, 180, 150);
             };
-            _lblSwCur = MakeLabel("KK Go 桌面版", Aurora.FontTitle, Color.White);
+            _lblSwCur = MakeLabel("KK Go 桌面版", Aurora.FontTitle, Aurora.Text);
             _lblSwCur.SetBounds(24, 16, 500, 36);
             _lblSwCur.BackColor = Color.Transparent;
             _lblSwCur.Parent = hero;
-            var lblSwSub = MakeLabel("当前版本 v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion + "  ·  Aurora 极光主题", Aurora.FontBase, Color.FromArgb(200, 214, 255));
+            var lblSwSub = MakeLabel("当前版本 v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion + "  ·  HyperOS 清爽主题", Aurora.FontBase, Aurora.SubText);
             lblSwSub.SetBounds(26, 54, 760, 24);
             lblSwSub.Parent = hero;
-            _lblSwLatest = MakeLabel("最新版本：等待检查…", Aurora.FontH1, Color.FromArgb(165, 243, 252));
+            _lblSwLatest = MakeLabel("最新版本：等待检查…", Aurora.FontH1, Aurora.AccentDeep);
             _lblSwLatest.SetBounds(26, 84, 760, 28);
             _lblSwLatest.Parent = hero;
-            _lblSwStatus = MakeLabel("点「检查更新」获取 GitHub 上的最新安装包。", Aurora.FontSmall, Color.FromArgb(190, 205, 255));
+            _lblSwStatus = MakeLabel("点「检查更新」获取 GitHub 上的最新安装包。", Aurora.FontSmall, Aurora.SubText);
             _lblSwStatus.SetBounds(26, 118, 860, 22);
             _lblSwStatus.Parent = hero;
 
@@ -1041,7 +1037,7 @@ namespace DshGo
         static void DownloadFile(string url, string dest, long expectedSize, Action<long, long> progress)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "KKGo-Aurora/3.2";
+            req.UserAgent = "KKGo-HyperOS/3.3";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
@@ -1081,16 +1077,13 @@ namespace DshGo
             top.Paint += delegate (object s, PaintEventArgs e)
             {
                 var r = new Rectangle(0, 0, top.Width - 1, top.Height - 1);
-                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, r.Width), r.Height),
-                    Color.FromArgb(36, 30, 92), Color.FromArgb(16, 48, 86), 12f))
-                using (var path = Aurora.Round(r, 16)) e.Graphics.FillPath(bg, path);
-                Aurora.DrawRound(e.Graphics, r, 16, Color.FromArgb(100, 120, 140, 255), 1f);
+                Aurora.DrawCard(e.Graphics, r, 18);
             };
-            _lblKernelCur = MakeLabel("内核 @deepseek-ai/dsh", Aurora.FontH1, Color.White);
+            _lblKernelCur = MakeLabel("内核 @deepseek-ai/dsh", Aurora.FontH1, Aurora.Text);
             _lblKernelCur.SetBounds(22, 14, 620, 28); _lblKernelCur.Parent = top;
-            var hint = MakeLabel("内核就是 KK Go 的「发动机」。这里可以直接升级到 npm 上的新版内核：自动下载 → 打 KK Go 补丁 → 切换 → 启动验证，失败自动回滚旧版。", Aurora.FontSmall, Color.FromArgb(196, 210, 255));
+            var hint = MakeLabel("内核就是 KK Go 的「发动机」。这里可以直接升级到 npm 上的新版内核：自动下载 → 打 KK Go 补丁 → 切换 → 启动验证，失败自动回滚旧版。", Aurora.FontSmall, Aurora.SubText);
             hint.SetBounds(22, 44, 880, 22); hint.Parent = top;
-            _lblKernelPick = MakeLabel("请从下方列表选择要升级到的版本。", Aurora.FontBold, Color.FromArgb(165, 243, 252));
+            _lblKernelPick = MakeLabel("请从下方列表选择要升级到的版本。", Aurora.FontBold, Aurora.AccentDeep);
             _lblKernelPick.SetBounds(22, 72, 900, 24); _lblKernelPick.Parent = top;
 
             _lbKernel = new ListBox();
@@ -1104,24 +1097,24 @@ namespace DshGo
                 var k = _lbKernel.Items[e.Index] as KernelChoice;
                 if (k == null) return;
                 bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-                using (var bg = new SolidBrush(sel ? Color.FromArgb(55, 48, 163) : Aurora.BgDeep))
+                using (var bg = new SolidBrush(sel ? Aurora.SoftBlue : Aurora.BgDeep))
                     e.Graphics.FillRectangle(bg, e.Bounds);
                 if (sel)
                 {
-                    using (var barBrush = new SolidBrush(Aurora.Cyan)) e.Graphics.FillRectangle(barBrush, e.Bounds.X, e.Bounds.Y + 6, 3, e.Bounds.Height - 12);
+                    using (var barBrush = new SolidBrush(Aurora.Accent)) e.Graphics.FillRectangle(barBrush, e.Bounds.X, e.Bounds.Y + 6, 3, e.Bounds.Height - 12);
                 }
                 bool isCur = string.Equals(k.Version, Program.CurrentKernelVersion, StringComparison.OrdinalIgnoreCase);
-                Aurora.DrawText(e.Graphics, k.Version, Aurora.FontBold, sel ? Color.White : Aurora.Text,
+                Aurora.DrawText(e.Graphics, k.Version, Aurora.FontBold, sel ? Aurora.AccentDeep : Aurora.Text,
                     new Rectangle(e.Bounds.X + 14, e.Bounds.Y, 160, e.Bounds.Height), StringAlignment.Near, StringAlignment.Center);
                 string tags = (k.Tags ?? "").Replace("/", " · ");
                 if (tags.Length > 0) tags = "「" + tags + "」";
-                Aurora.DrawText(e.Graphics, tags, Aurora.FontSmall, Color.FromArgb(125, 211, 252),
+                Aurora.DrawText(e.Graphics, tags, Aurora.FontSmall, Aurora.Accent,
                     new Rectangle(e.Bounds.X + 180, e.Bounds.Y, 200, e.Bounds.Height), StringAlignment.Near, StringAlignment.Center);
                 if (isCur)
                 {
                     var pr = new Rectangle(e.Bounds.Right - 88, e.Bounds.Y + 7, 72, 22);
-                    Aurora.FillRound(e.Graphics, pr, 11, Color.FromArgb(22, 101, 52));
-                    Aurora.DrawText(e.Graphics, "当前", Aurora.FontTiny, Color.FromArgb(187, 247, 208), pr, StringAlignment.Center, StringAlignment.Center);
+                    Aurora.FillRound(e.Graphics, pr, 11, Aurora.SoftGreen);
+                    Aurora.DrawText(e.Graphics, "当前", Aurora.FontTiny, Aurora.Green, pr, StringAlignment.Center, StringAlignment.Center);
                 }
             };
             _lbKernel.SelectedIndexChanged += delegate
@@ -1305,14 +1298,11 @@ namespace DshGo
             top.Paint += delegate (object s, PaintEventArgs e)
             {
                 var r = new Rectangle(0, 0, top.Width - 1, top.Height - 1);
-                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, r.Width), r.Height),
-                    Color.FromArgb(22, 40, 92), Color.FromArgb(58, 28, 92), 10f))
-                using (var path = Aurora.Round(r, 16)) e.Graphics.FillPath(bg, path);
-                Aurora.DrawRound(e.Graphics, r, 16, Color.FromArgb(100, 120, 140, 255), 1f);
+                Aurora.DrawCard(e.Graphics, r, 18);
             };
-            var t1 = MakeLabel("我的项目库  ·  GitHub @schvinkk", Aurora.FontH1, Color.White);
+            var t1 = MakeLabel("我的项目库  ·  GitHub @schvinkk", Aurora.FontH1, Aurora.Text);
             t1.SetBounds(20, 10, 600, 26); t1.Parent = top;
-            var t2 = MakeLabel("实时汇总各仓库最新的 Release / 新包：NEW = 你还没看过的新版本。双击条目快速打开下载。", Aurora.FontSmall, Color.FromArgb(196, 210, 255));
+            var t2 = MakeLabel("实时汇总各仓库最新的 Release / 新包：NEW = 你还没看过的新版本。双击条目快速打开下载。", Aurora.FontSmall, Aurora.SubText);
             t2.SetBounds(20, 38, 880, 22); t2.Parent = top;
 
             var bar = new Panel();
@@ -1341,19 +1331,19 @@ namespace DshGo
                 if (e.Index < 0 || e.Index >= _releaseRows.Count) return;
                 var r = _releaseRows[e.Index];
                 bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-                using (var bg = new SolidBrush(sel ? Color.FromArgb(55, 48, 163) : Aurora.BgDeep))
+                using (var bg = new SolidBrush(sel ? Aurora.SoftBlue : Aurora.BgDeep))
                     e.Graphics.FillRectangle(bg, e.Bounds);
                 int x = e.Bounds.X + 10;
                 if (r.IsNew)
                 {
                     var nr = new Rectangle(x, e.Bounds.Y + 13, 46, 20);
-                    Aurora.FillRound(e.Graphics, nr, 10, Color.FromArgb(190, 24, 93));
+                    Aurora.FillRound(e.Graphics, nr, 10, Aurora.Red);
                     Aurora.DrawText(e.Graphics, "NEW", Aurora.FontTiny, Color.White, nr, StringAlignment.Center, StringAlignment.Center);
                     x += 54;
                 }
-                Aurora.DrawText(e.Graphics, r.Repo, Aurora.FontBold, Color.White,
+                Aurora.DrawText(e.Graphics, r.Repo, Aurora.FontBold, sel ? Aurora.AccentDeep : Aurora.Text,
                     new Rectangle(x, e.Bounds.Y + 4, 330, 20), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(e.Graphics, r.Tag, Aurora.FontBold, Color.FromArgb(125, 211, 252),
+                Aurora.DrawText(e.Graphics, r.Tag, Aurora.FontBold, Aurora.Accent,
                     new Rectangle(x + 330, e.Bounds.Y + 4, 140, 20), StringAlignment.Near, StringAlignment.Center);
                 string sub = Aurora.FormatTime(r.PublishedAt) + "  ·  " + r.Assets.Count + " 个资产";
                 Aurora.DrawText(e.Graphics, sub, Aurora.FontSmall, Aurora.SubText,
@@ -1510,13 +1500,10 @@ namespace DshGo
             top.Paint += delegate (object s, PaintEventArgs e)
             {
                 var r = new Rectangle(0, 0, top.Width - 1, top.Height - 1);
-                using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, r.Width), r.Height),
-                    Color.FromArgb(18, 52, 78), Color.FromArgb(48, 30, 96), 10f))
-                using (var path = Aurora.Round(r, 16)) e.Graphics.FillPath(bg, path);
-                Aurora.DrawRound(e.Graphics, r, 16, Color.FromArgb(100, 120, 140, 255), 1f);
-                Aurora.DrawText(e.Graphics, "精选插件  ·  官方自带之外，这些第三方插件特别有用", Aurora.FontH1, Color.White,
+                Aurora.DrawCard(e.Graphics, r, 18);
+                Aurora.DrawText(e.Graphics, "精选插件  ·  官方自带之外，这些第三方插件特别有用", Aurora.FontH1, Aurora.Text,
                     new Rectangle(20, 8, 760, 28), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(e.Graphics, "勾选后点「安装所选插件」即可通过随包内置的 pnpm 装进当前 profile，装完自动重启服务生效。绿色 = 已安装。", Aurora.FontSmall, Color.FromArgb(196, 210, 255),
+                Aurora.DrawText(e.Graphics, "勾选后点「安装所选插件」即可通过随包内置的 pnpm 装进当前 profile，装完自动重启服务生效。绿色 = 已安装。", Aurora.FontSmall, Aurora.SubText,
                     new Rectangle(20, 40, 900, 24), StringAlignment.Near, StringAlignment.Center);
             };
 
@@ -1547,26 +1534,26 @@ namespace DshGo
                 var p = _clPlugins.Items[e.Index] as CuratedPlugin;
                 if (p == null) return;
                 bool sel = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-                using (var bg = new SolidBrush(sel ? Color.FromArgb(38, 51, 110) : Aurora.BgDeep))
+                using (var bg = new SolidBrush(sel ? Aurora.SoftBlue : Aurora.BgDeep))
                     e.Graphics.FillRectangle(bg, e.Bounds);
                 bool isChecked = _clPlugins.GetItemChecked(e.Index);
                 var cb = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + 13, 17, 17);
                 CheckBoxRenderer.DrawCheckBox(e.Graphics, cb.Location,
                     isChecked ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal);
-                Aurora.DrawText(e.Graphics, p.Name, Aurora.FontBold, Color.White,
+                Aurora.DrawText(e.Graphics, p.Name, Aurora.FontBold, sel ? Aurora.AccentDeep : Aurora.Text,
                     new Rectangle(e.Bounds.X + 32, e.Bounds.Y + 4, 460, 20), StringAlignment.Near, StringAlignment.Center);
                 Aurora.DrawText(e.Graphics, p.Desc, Aurora.FontSmall, Aurora.SubText,
                     new Rectangle(e.Bounds.X + 32, e.Bounds.Y + 23, 760, 18), StringAlignment.Near, StringAlignment.Center);
                 var badge = new Rectangle(e.Bounds.Right - 84, e.Bounds.Y + 11, 68, 22);
                 if (p.Installed)
                 {
-                    Aurora.FillRound(e.Graphics, badge, 11, Color.FromArgb(22, 101, 52));
-                    Aurora.DrawText(e.Graphics, "已安装", Aurora.FontTiny, Color.FromArgb(187, 247, 208), badge, StringAlignment.Center, StringAlignment.Center);
+                    Aurora.FillRound(e.Graphics, badge, 11, Aurora.SoftGreen);
+                    Aurora.DrawText(e.Graphics, "已安装", Aurora.FontTiny, Aurora.Green, badge, StringAlignment.Center, StringAlignment.Center);
                 }
                 else
                 {
-                    Aurora.FillRound(e.Graphics, badge, 11, Color.FromArgb(55, 48, 163));
-                    Aurora.DrawText(e.Graphics, "可安装", Aurora.FontTiny, Color.FromArgb(199, 210, 254), badge, StringAlignment.Center, StringAlignment.Center);
+                    Aurora.FillRound(e.Graphics, badge, 11, Aurora.SoftBlue);
+                    Aurora.DrawText(e.Graphics, "可安装", Aurora.FontTiny, Aurora.AccentDeep, badge, StringAlignment.Center, StringAlignment.Center);
                 }
             };
 
@@ -1633,12 +1620,21 @@ namespace DshGo
         void InstallCheckedPlugins()
         {
             if (_plugBusy) return;
+            // 内核 0.2.2 系列下，dsh-ops 与 dsh-univer-office 的最新版要求内核 0.3.x，
+            // 安装时必须钉到最后一个兼容版本，否则装完反而让服务起不来。
+            bool legacyKernel = Program.KernelVersion.StartsWith("0.2.2", StringComparison.Ordinal);
             var names = new List<string>();
+            var specs = new List<string>();
             for (int i = 0; i < _clPlugins.Items.Count; i++)
             {
                 if (!_clPlugins.GetItemChecked(i)) continue;
                 var p = _clPlugins.Items[i] as CuratedPlugin;
-                if (p != null) names.Add(p.Name);
+                if (p == null) continue;
+                names.Add(p.Name);
+                string spec = p.Name;
+                if (legacyKernel && p.Name == "dsh-ops") spec = "dsh-ops@0.5.7";
+                else if (legacyKernel && p.Name == "dsh-univer-office") spec = "dsh-univer-office@0.7.1";
+                specs.Add(spec);
             }
             if (names.Count == 0)
             {
@@ -1647,7 +1643,8 @@ namespace DshGo
             }
             var confirm = MessageBox.Show(this,
                 "即将安装 " + names.Count + " 个插件：\r\n\r\n" + string.Join("、", names.ToArray()) +
-                "\r\n\r\n安装完成后会自动重启服务让插件生效，过程中界面可能短暂显示刷新，请稍候。继续吗？",
+                (legacyKernel ? "\r\n\r\n（已自动锁定 dsh-ops@0.5.7 / dsh-univer-office@0.7.1 以兼容当前内核）" : "") +
+                "\r\n\r\n安装完成后会自动重启服务让插件生效（会中断正在运行的任务），过程中界面可能短暂显示刷新，请稍候。继续吗？",
                 "安装精选插件", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (confirm != DialogResult.Yes) return;
             _plugBusy = true;
@@ -1665,11 +1662,17 @@ namespace DshGo
                         return;
                     }
                     string quoted = "";
-                    foreach (var n in names) quoted += " \"" + n + "\"";
+                    foreach (var s in specs) quoted += " \"" + s + "\"";
+                    // 用户级环境变量 npm_config_store_dir 会压过 .npmrc，且随包 pnpm 11 只认新前缀
+                    // pnpm_config_store_dir；必须清掉旧变量并把真实 store 路径传给 pnpm 11，否则报
+                    // ERR_PNPM_UNEXPECTED_STORE 或 EPERM。
+                    string storeBase = Program.GetProfileRealStoreBase(ProfileDir);
                     string lines =
                         "set \"NODE_OPTIONS=\"\r\n" +
                         "set \"NODE_PATH=\"\r\n" +
-                        "call \"" + pnpmCmd + "\" add" + quoted + " --dir \"" + ProfileDir + "\" > \"" + logFile + "\" 2>&1\r\n";
+                        "set \"npm_config_store_dir=\"\r\n" +
+                        (storeBase.Length > 0 ? "set \"pnpm_config_store_dir=" + storeBase + "\"\r\n" : "") +
+                        "call \"" + pnpmCmd + "\" add" + quoted + " --dir \"" + ProfileDir + "\" --config.confirm-modules-purge=false > \"" + logFile + "\" 2>&1\r\n";
                     string tail;
                     int exit = ProcessRunner.RunCmd(lines, ProfileDir, logFile, 8 * 60 * 1000, out tail);
                     Program.Log("精选插件安装 exit=" + exit + " " + tail);
@@ -1680,14 +1683,14 @@ namespace DshGo
                     }
                     UI(delegate { _lblPlugStatus.Text = "插件已安装完成，正在重启服务使其生效…"; });
                     RestartServiceDelegate restart = Program.Tray != null ? new RestartServiceDelegate(Program.Tray.RestartServiceSync) : null;
-                    bool ok = restart != null && restart(45);
+                    bool ok = restart != null && restart(150);
                     _plugBusy = false;
                     UI(delegate
                     {
                         ReloadPluginStates();
                         _lblPlugStatus.Text = ok
-                            ? "✔ 已安装 " + names.Count + " 个插件并重启服务，界面已刷新。"
-                            : "插件已写入 profile，但服务重启未确认成功，请稍后手动点「重启服务」。";
+                            ? "已安装 " + names.Count + " 个插件并重启服务，界面已刷新。"
+                            : "插件已写入 profile，但服务重启未确认成功，请点「健康中心 → 一键修复」或稍后手动重启。";
                     });
                 }
                 catch (Exception ex)
@@ -1738,6 +1741,282 @@ namespace DshGo
                 catch (Exception ex) { _txtChangelog.Text = "读取更新记录失败：" + ex.Message; }
             };
             return page;
+        }
+
+        // ============================================================
+        // 页面 6：健康中心（小白友好：体检 + 一键修复）
+        // ============================================================
+        Panel BuildHealthPage()
+        {
+            var page = new Panel();
+            page.Dock = DockStyle.Fill;
+            page.BackColor = Aurora.BgDeep;
+
+            var top = new Panel();
+            top.Dock = DockStyle.Top;
+            top.Height = 92;
+            top.Paint += delegate (object s, PaintEventArgs e)
+            {
+                var r = new Rectangle(0, 0, top.Width - 1, top.Height - 1);
+                Aurora.DrawCard(e.Graphics, r, 18);
+                Aurora.DrawText(e.Graphics, "健康中心  ·  一键体检 + 一键修复", Aurora.FontH1, Aurora.Text,
+                    new Rectangle(20, 12, 760, 28), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawText(e.Graphics, "自动检查内核 / 运行时 / 插件依赖 / js-yaml / pnpm store / 不兼容插件 / 服务端口；发现问题点「一键修复并重启」即可，无需懂命令行。", Aurora.FontSmall, Aurora.SubText,
+                    new Rectangle(20, 46, 900, 34), StringAlignment.Near, StringAlignment.Center);
+            };
+
+            var bar = new Panel();
+            bar.Dock = DockStyle.Top;
+            bar.Height = 52;
+            _btnHealthCheck = MakeButton("重新体检", "secondary", 108);
+            _btnHealthCheck.Location = new Point(0, 10);
+            _btnHealthCheck.Click += delegate { RunHealthCheck(); };
+            _btnHealthFix = MakeButton("一键修复并重启", "primary", 160);
+            _btnHealthFix.Location = new Point(118, 10);
+            _btnHealthFix.Enabled = false;
+            _btnHealthFix.Click += delegate { FixHealth(); };
+            var tip = MakeLabel("修复前自动备份，完成后安全重启（会中断运行中的任务）。", Aurora.FontSmall, Aurora.SubText);
+            tip.SetBounds(294, 19, 520, 22);
+            bar.Controls.Add(_btnHealthCheck);
+            bar.Controls.Add(_btnHealthFix);
+            bar.Controls.Add(tip);
+
+            var box = new Panel();
+            box.Dock = DockStyle.Fill;
+            box.BackColor = Aurora.BgPanel;
+            box.Padding = new Padding(14, 10, 14, 10);
+            box.Paint += delegate (object s, PaintEventArgs e) { Aurora.DrawRound(e.Graphics, new Rectangle(0, 0, box.Width - 1, box.Height - 1), 12, Aurora.Line, 1f); };
+            _txtHealth = new TextBox();
+            _txtHealth.Dock = DockStyle.Fill;
+            _txtHealth.Multiline = true;
+            _txtHealth.ReadOnly = true;
+            _txtHealth.ScrollBars = ScrollBars.Vertical;
+            _txtHealth.BorderStyle = BorderStyle.None;
+            _txtHealth.BackColor = Aurora.BgPanel;
+            _txtHealth.ForeColor = Aurora.Text;
+            _txtHealth.Font = Aurora.FontBase;
+            _txtHealth.Text = "正在准备体检…";
+            box.Controls.Add(_txtHealth);
+
+            page.Controls.Add(box);
+            page.Controls.Add(bar);
+            page.Controls.Add(top);
+            return page;
+        }
+
+        static string ReadPkgVersion(string packageJsonPath)
+        {
+            try
+            {
+                if (!File.Exists(packageJsonPath)) return null;
+                var m = Regex.Match(File.ReadAllText(packageJsonPath, Encoding.UTF8).TrimStart('\uFEFF'), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+            catch { return null; }
+        }
+
+        static bool TcpPortOpen(int port)
+        {
+            try
+            {
+                using (var c = new System.Net.Sockets.TcpClient())
+                {
+                    var ar = c.BeginConnect("127.0.0.1", port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(1500)) return false;
+                    c.EndConnect(ar);
+                    return c.Connected;
+                }
+            }
+            catch { return false; }
+        }
+
+        static void AppendCheck(StringBuilder sb, string title, bool ok, bool warnOnly, string detail, ref int fails)
+        {
+            if (!ok && !warnOnly) fails++;
+            sb.AppendLine((ok ? "  [正常] " : (warnOnly ? "  [提示] " : "  [需修复] ")) + title);
+            if (!string.IsNullOrEmpty(detail)) sb.AppendLine("          " + detail);
+        }
+
+        string BuildHealthReport(out int fails)
+        {
+            int f = 0;
+            var sb = new StringBuilder();
+            sb.AppendLine("KK Go 健康体检报告  ·  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine();
+            sb.AppendLine("一、程序与运行时");
+            sb.AppendLine("----------------------------------------");
+            string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+            AppendCheck(sb, "内置 Node.js 运行时", File.Exists(node), false, File.Exists(node) ? "runtime\\node.exe 正常" : "缺少 runtime\\node.exe，请重新安装 KK Go", ref f);
+            string binJs = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");
+            AppendCheck(sb, "DSH 内核文件", File.Exists(binJs), false, "当前内核版本：" + Program.CurrentKernelVersion, ref f);
+            string pnpmCjs = Path.Combine(Program.AppDir, "tools", "pnpm", "bin", "pnpm.cjs");
+            string pnpmVer = ReadPkgVersion(Path.Combine(Program.AppDir, "tools", "pnpm", "package.json"));
+            int pmaj = 0;
+            if (!string.IsNullOrEmpty(pnpmVer)) { try { pmaj = int.Parse(pnpmVer.Split('.')[0]); } catch { } }
+            AppendCheck(sb, "内置 pnpm", File.Exists(pnpmCjs) && pmaj >= 11, false,
+                pnpmVer == null ? "缺少内置 pnpm" : ("版本 " + pnpmVer + (pmaj >= 11 ? "（正常）" : "，版本过旧，插件安装会报 store/链接错误")), ref f);
+            string bundledYaml = ReadPkgVersion(Path.Combine(Program.AppDir, "tools", "kkgo", "deps", "js-yaml", "package.json"));
+            bool bundledYamlOk = bundledYaml != null && bundledYaml.StartsWith("5.");
+            AppendCheck(sb, "随包 js-yaml 5.x（离线修复依赖）", bundledYamlOk, false, bundledYaml == null ? "缺少 tools\\kkgo\\deps\\js-yaml" : ("版本 " + bundledYaml), ref f);
+
+            sb.AppendLine();
+            sb.AppendLine("二、Profile 与插件依赖");
+            sb.AppendLine("----------------------------------------");
+            string profileDir = ProfileDir;
+            string pkg = Path.Combine(profileDir, "package.json");
+            string pkgText = "";
+            try { if (File.Exists(pkg)) pkgText = File.ReadAllText(pkg, Encoding.UTF8); } catch { }
+            AppendCheck(sb, "用户 Profile", File.Exists(pkg), false, profileDir, ref f);
+            string yamlVer = ReadPkgVersion(Path.Combine(profileDir, "node_modules", "js-yaml", "package.json"));
+            bool yamlOk = yamlVer != null && yamlVer.StartsWith("5.");
+            AppendCheck(sb, "profile 的 js-yaml 版本", yamlOk, false,
+                yamlVer == null ? "未找到 profile\\node_modules\\js-yaml（需要 5.x，修复会离线补齐）" : (yamlOk ? "版本 " + yamlVer + "（config-manager 可正常导入）" : "版本 " + yamlVer + "，config-manager 导入会失败，需要 5.x"), ref f);
+
+            bool badPkgOverride = Regex.IsMatch(pkgText, "\"js-yaml\"\\s*:\\s*\"[34]\\.");
+            string ws = Path.Combine(profileDir, "pnpm-workspace.yaml");
+            bool badWsOverride = false;
+            if (File.Exists(ws))
+            {
+                try { badWsOverride = Regex.IsMatch(File.ReadAllText(ws, Encoding.UTF8), "(?im)^[ \\t]+['\"]?js-yaml['\"]?[ \\t]*:[^\\r\\n]+"); } catch { }
+            }
+            bool badYamlOverride = badPkgOverride || badWsOverride;
+            AppendCheck(sb, "js-yaml 错误覆写（3.x/4.x）", !badYamlOverride, false,
+                badYamlOverride ? "发现坏的 js-yaml 覆写，会让配置管理插件崩溃" : "未发现坏覆写", ref f);
+
+            bool hasOps = pkgText.Contains("\"dsh-ops\"");
+            bool hasOffice = pkgText.Contains("\"dsh-univer-office\"");
+            if (Program.KernelVersion.StartsWith("0.2.2", StringComparison.Ordinal))
+            {
+                bool opsBad = false, officeBad = false;
+                var mo = Regex.Match(pkgText, "\"dsh-ops\"\\s*:\\s*\"([^\"]+)\"");
+                if (mo.Success && mo.Groups[1].Value != "0.5.7") opsBad = true;
+                var mu = Regex.Match(pkgText, "\"dsh-univer-office\"\\s*:\\s*\"([^\"]+)\"");
+                if (mu.Success && mu.Groups[1].Value != "0.7.1") officeBad = true;
+                if (hasOps) AppendCheck(sb, "dsh-ops 版本兼容当前内核 0.2.2", !opsBad, false, opsBad ? ("当前 " + mo.Groups[1].Value + " 需要内核 0.3.x，应钉到 0.5.7") : "0.5.7（兼容）", ref f);
+                if (hasOffice) AppendCheck(sb, "dsh-univer-office 版本兼容当前内核 0.2.2", !officeBad, false, officeBad ? ("当前 " + mu.Groups[1].Value + " 需要内核 0.3.x，应钉到 0.7.1") : "0.7.1（兼容）", ref f);
+            }
+
+            string storeBase = Program.GetProfileRealStoreBase(profileDir);
+            string npmrc = Path.Combine(profileDir, ".npmrc");
+            string configured = null;
+            try
+            {
+                if (File.Exists(npmrc))
+                {
+                    var cm = Regex.Match(File.ReadAllText(npmrc, Encoding.UTF8), "(?im)^\\s*store-dir\\s*=\\s*(.+?)\\s*$");
+                    if (cm.Success) configured = cm.Groups[1].Value.Trim().Trim('"');
+                }
+            }
+            catch { }
+            bool storeOk = storeBase.Length == 0 || (configured != null && string.Equals(configured.TrimEnd('\\'), storeBase.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+            AppendCheck(sb, "pnpm store 与 node_modules 对齐", storeOk, storeBase.Length == 0,
+                storeBase.Length == 0 ? "尚未记录 store（新安装可忽略）" : (storeOk ? "store-dir=" + configured : "node_modules 使用 " + storeBase + "，但 .npmrc 是 " + (configured ?? "未设置") + "，插件安装会报 Unexpected store"), ref f);
+
+            bool modulesYaml = File.Exists(Path.Combine(profileDir, "node_modules", ".modules.yaml"));
+            AppendCheck(sb, "插件依赖目录 node_modules", modulesYaml, false, modulesYaml ? "已安装依赖清单存在" : "缺少 node_modules\\.modules.yaml，一键修复会重新安装", ref f);
+
+            sb.AppendLine();
+            sb.AppendLine("三、服务状态");
+            sb.AppendLine("----------------------------------------");
+            bool portOk = TcpPortOpen(Program.Port);
+            AppendCheck(sb, "本地服务端口 " + Program.Port, portOk, false, portOk ? "端口可连通，服务在线" : "端口未连通：服务可能正在启动/被防火墙拦截，可在修复后重启", ref f);
+
+            sb.AppendLine();
+            sb.AppendLine("----------------------------------------");
+            sb.AppendLine(f == 0 ? "体检结果：一切正常，无需修复。" : ("体检结果：发现 " + f + " 项需要修复，点击「一键修复并重启」即可自动处理。"));
+            fails = f;
+            return sb.ToString();
+        }
+
+        void RunHealthCheck()
+        {
+            if (_healthBusy) return;
+            _healthBusy = true;
+            UI(delegate
+            {
+                if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "正在体检，请稍候…";
+                if (_btnHealthCheck != null) _btnHealthCheck.Enabled = false;
+                if (_btnHealthFix != null) _btnHealthFix.Enabled = false;
+            });
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                int fails = 0;
+                string report;
+                try { report = BuildHealthReport(out fails); }
+                catch (Exception ex) { report = "体检异常：" + ex.Message; fails = 1; }
+                _healthBusy = false;
+                UI(delegate
+                {
+                    if (_txtHealth == null || _txtHealth.IsDisposed) return;
+                    _txtHealth.Text = report.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+                    if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
+                    if (_btnHealthFix != null) _btnHealthFix.Enabled = fails > 0;
+                });
+            });
+        }
+
+        void FixHealth()
+        {
+            if (_healthBusy) return;
+            var confirm = MessageBox.Show(this,
+                "一键修复会自动完成：\r\n" +
+                "  1) 清理坏掉的 js-yaml / cordis 覆写，补齐 js-yaml 5.x；\r\n" +
+                "  2) 对齐 pnpm store，把不兼容当前内核的插件钉到兼容版本；\r\n" +
+                "  3) 用随包 pnpm 重新同步插件依赖；\r\n" +
+                "  4) 安全重启服务（会中断正在运行的任务）。\r\n\r\n" +
+                "所有修改前都会自动备份配置。继续修复吗？",
+                "健康中心 · 一键修复", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+            _healthBusy = true;
+            UI(delegate
+            {
+                if (_btnHealthCheck != null) _btnHealthCheck.Enabled = false;
+                if (_btnHealthFix != null) _btnHealthFix.Enabled = false;
+                if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "正在准备修复…";
+            });
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err = null;
+                bool ok = false;
+                Action<string> report = delegate (string msg)
+                {
+                    Program.Log("健康中心: " + msg);
+                    UI(delegate { if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = msg; });
+                };
+                try
+                {
+                    ok = Program.Tray != null && Program.Tray.HealthFixSync(report, out err);
+                }
+                catch (Exception ex) { err = ex.Message; }
+                if (!ok)
+                {
+                    _healthBusy = false;
+                    string failMsg = "修复未完成：" + (err ?? "未知错误");
+                    UI(delegate
+                    {
+                        if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = failMsg;
+                        if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
+                        if (_btnHealthFix != null) _btnHealthFix.Enabled = true;
+                    });
+                    return;
+                }
+                UI(delegate { if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "配置与依赖已修复，正在安全重启服务（可能需要 1-2 分钟）…"; });
+                bool restarted = false;
+                try { restarted = Program.Tray != null && Program.Tray.RestartServiceSync(150); }
+                catch (Exception ex) { Program.Log("健康中心重启异常: " + ex.Message); }
+                int fails = 0;
+                string rep;
+                try { rep = BuildHealthReport(out fails); }
+                catch (Exception ex) { rep = "复检失败：" + ex.Message; fails = 1; }
+                _healthBusy = false;
+                string head = restarted ? "修复完成，服务已重启。\r\n\r\n" : "修复完成，但服务重启未确认成功，请手动关闭后重新打开 KK Go。\r\n\r\n";
+                UI(delegate
+                {
+                    if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = (head + rep).Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+                    if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
+                    if (_btnHealthFix != null) _btnHealthFix.Enabled = fails > 0;
+                });
+            });
         }
     }
 }

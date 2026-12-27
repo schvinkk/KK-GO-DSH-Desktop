@@ -31,6 +31,8 @@ namespace DshGo
         internal static Action OpenUpdateCenterHandler;
         /// <summary>由 TrayApp 注入：直接打开更新中心的「我的项目库」页。</summary>
         internal static Action ProjectLibraryHandler;
+        /// <summary>由 TrayApp 注入：打开「健康中心」（环境体检 + 一键修复）。</summary>
+        internal static Action HealthCenterHandler;
 
         internal static bool HasWindow { get { return _mainForm != null && !_mainForm.IsDisposed; } }
 
@@ -141,7 +143,7 @@ namespace DshGo
         }
 
         // ============================================================
-        // 顶部 Aurora 工具条（自绘）
+        // 顶部工具条（HyperOS 清爽风格，自绘）
         // ============================================================
         sealed class AuroraToolbar : Control
         {
@@ -149,6 +151,7 @@ namespace DshGo
             internal Action RestartClicked;
             internal Action UpdateCenterClicked;
             internal Action LibraryClicked;
+            internal Action HealthClicked;
             internal bool Online;
             internal string StatusText = "服务连接中…";
             internal Icon AppIcon;
@@ -157,10 +160,11 @@ namespace DshGo
             sealed class Btn { internal string Key; internal string Label; internal Rectangle Rect; internal bool Hover; internal bool Down; internal bool Accent; }
             readonly Btn[] _btns = new Btn[]
             {
-                new Btn { Key = "library", Label = "我的项目库" },
-                new Btn { Key = "update",  Label = "更新中心", Accent = true },
-                new Btn { Key = "restart", Label = "重启服务" },
-                new Btn { Key = "refresh", Label = "刷新界面" }
+                new Btn { Key = "health",  Label = "健康中心" },
+                new Btn { Key = "library", Label = "项目库" },
+                new Btn { Key = "restart", Label = "重启" },
+                new Btn { Key = "refresh", Label = "刷新" },
+                new Btn { Key = "update",  Label = "更新中心", Accent = true }
             };
             int _hotKey = -1;
 
@@ -168,7 +172,7 @@ namespace DshGo
             {
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
                     | ControlStyles.ResizeRedraw, true);
-                Height = 58;
+                Height = 64;
                 Dock = DockStyle.Top;
                 Cursor = Cursors.Default;
             }
@@ -182,15 +186,15 @@ namespace DshGo
 
             void LayoutButtons()
             {
-                int right = Width - 14;
-                int y = (Height - 32) / 2;
+                int right = Width - 16;
+                int y = (Height - 34) / 2;
                 for (int i = 0; i < _btns.Length; i++)
                 {
                     var b = _btns[i];
                     int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + 26;
-                    if (b.Accent) w += 6;
-                    b.Rect = new Rectangle(right - w, y, w, 32);
-                    right -= w + 8;
+                    if (b.Accent) w += 8;
+                    b.Rect = new Rectangle(right - w, y, w, 34);
+                    right -= w + 6;
                 }
             }
 
@@ -254,6 +258,7 @@ namespace DshGo
                     else if (key == "restart" && RestartClicked != null) RestartClicked();
                     else if (key == "update" && UpdateCenterClicked != null) UpdateCenterClicked();
                     else if (key == "library" && LibraryClicked != null) LibraryClicked();
+                    else if (key == "health" && HealthClicked != null) HealthClicked();
                 }
                 catch (Exception ex) { Program.Log("工具条按钮异常: " + ex.Message); }
             }
@@ -262,53 +267,57 @@ namespace DshGo
             {
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                // 极光渐变背景
-                using (var bg = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, Width), Height + 1),
-                    Color.FromArgb(11, 17, 42), Color.FromArgb(28, 24, 78), 0f))
-                    g.FillRectangle(bg, 0, 0, Width, Height);
-                using (var glow = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, Width), Height + 1),
-                    Color.FromArgb(0, 34, 211, 238), Color.FromArgb(70, 34, 211, 238), 0f))
-                {
-                    var blend = new ColorBlend(3);
-                    blend.Colors = new Color[] { Color.FromArgb(0, 34, 211, 238), Color.FromArgb(55, 99, 102, 241), Color.FromArgb(0, 139, 92, 246) };
-                    blend.Positions = new float[] { 0f, 0.55f, 1f };
-                    glow.InterpolationColors = blend;
-                    g.FillRectangle(glow, 0, 0, Width, Height);
-                }
-                using (var line = new Pen(Color.FromArgb(70, 110, 130, 230)))
-                    g.DrawLine(line, 0, Height - 1, Width, Height - 1);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                // HyperOS 纯白顶栏 + 极细描边，不再用压暗的紫蓝渐变
+                using (var bg = new SolidBrush(Color.FromArgb(255, 255, 255))) g.FillRectangle(bg, 0, 0, Width, Height);
+                using (var wash = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1, Width), Height + 1),
+                    Color.FromArgb(0, 52, 130, 255), Color.FromArgb(12, 52, 130, 255), 90f))
+                    g.FillRectangle(wash, 0, 0, Width, Height);
+                using (var line = new Pen(Aurora.Line)) g.DrawLine(line, 0, Height - 1, Width, Height - 1);
 
-                // 图标
+                // 品牌图标（清晰的二次元半身徽标，高质量缩放）
                 try
                 {
+                    if (_iconBmp == null) _iconBmp = Aurora.LoadBrandBitmap(36);
                     if (_iconBmp == null && AppIcon != null) _iconBmp = AppIcon.ToBitmap();
                     if (_iconBmp != null)
                     {
-                        var ir = new Rectangle(14, (Height - 34) / 2, 34, 34);
-                        using (var path = Aurora.Round(ir, 9)) g.SetClip(path);
+                        var ir = new Rectangle(16, (Height - 36) / 2, 36, 36);
+                        using (var path = Aurora.Round(ir, 10)) g.SetClip(path);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.DrawImage(_iconBmp, ir);
                         g.ResetClip();
                     }
                 }
                 catch { }
 
-                // 标题 + 副标题
-                Aurora.DrawText(g, "KK Go", new Font(Aurora.UiFont, 13F, FontStyle.Bold), Color.White,
-                    new Rectangle(58, 10, 110, 22), StringAlignment.Near, StringAlignment.Center);
-                string sub = "AURORA · v" + Program.AppVersion + " · 内核 " + Program.CurrentKernelVersion;
-                Aurora.DrawText(g, sub, Aurora.FontTiny, Color.FromArgb(180, 196, 255),
-                    new Rectangle(58, 30, 330, 18), StringAlignment.Near, StringAlignment.Center);
+                // 标题
+                var titleFont = new Font(Aurora.UiFont, 14.5F, FontStyle.Bold);
+                string title = "KK Go";
+                using (var titleFontDispose = titleFont)
+                {
+                    int titleW = TextRenderer.MeasureText(title, titleFont).Width;
+                    Aurora.DrawText(g, title, titleFont, Aurora.Text, new Rectangle(64, 11, 120, 24), StringAlignment.Near, StringAlignment.Center);
 
-                // 状态胶囊
-                int titleW = TextRenderer.MeasureText("KK Go", new Font(Aurora.UiFont, 13F, FontStyle.Bold)).Width;
-                var chip = new Rectangle(58 + 76, (Height - 24) / 2, 176, 24);
-                Aurora.FillRound(g, chip, 12, Color.FromArgb(60, 14, 22, 50));
-                Aurora.DrawRound(g, chip, 12, Color.FromArgb(90, 120, 140, 230), 1f);
-                Color dot = Online ? Color.FromArgb(52, 211, 153) : Color.FromArgb(251, 191, 36);
-                using (var db = new SolidBrush(dot))
-                    g.FillEllipse(db, chip.X + 10, chip.Y + 8, 8, 8);
-                Aurora.DrawText(g, StatusText, Aurora.FontSmall, Color.FromArgb(226, 232, 255),
-                    new Rectangle(chip.X + 24, chip.Y, chip.Width - 28, chip.Height), StringAlignment.Near, StringAlignment.Center);
+                    // 状态胶囊：严格排在标题之后，不再与副标题重叠
+                    int chipX = 64 + titleW + 10;
+                    int chipTextW = Math.Min(230, TextRenderer.MeasureText(StatusText, Aurora.FontSmall).Width);
+                    var chip = new Rectangle(chipX, 10, chipTextW + 34, 26);
+                    Color chipBg, chipFg, dot;
+                    if (Online) { chipBg = Aurora.SoftGreen; chipFg = Color.FromArgb(21, 122, 69); dot = Color.FromArgb(36, 196, 106); }
+                    else if (StatusText != null && (StatusText.IndexOf("失败") >= 0 || StatusText.IndexOf("错误") >= 0 || StatusText.IndexOf("已停止") >= 0))
+                    { chipBg = Aurora.SoftRed; chipFg = Color.FromArgb(190, 48, 38); dot = Aurora.Red; }
+                    else { chipBg = Aurora.SoftAmber; chipFg = Color.FromArgb(158, 92, 0); dot = Aurora.Amber; }
+                    Aurora.FillRound(g, chip, 13, chipBg);
+                    using (var db = new SolidBrush(dot)) g.FillEllipse(db, chip.X + 10, chip.Y + 9, 8, 8);
+                    Aurora.DrawText(g, StatusText, Aurora.FontSmall, chipFg,
+                        new Rectangle(chip.X + 24, chip.Y, chip.Width - 30, chip.Height), StringAlignment.Near, StringAlignment.Center);
+
+                    string sub = "HyperOS 清爽设计 · v" + Program.AppVersion + " · 内核 " + Program.CurrentKernelVersion;
+                    int subW = Math.Max(60, chip.X - 64 - 12);
+                    Aurora.DrawText(g, sub, Aurora.FontTiny, Aurora.SubText,
+                        new Rectangle(64, 37, subW, 16), StringAlignment.Near, StringAlignment.Center);
+                }
 
                 // 右侧按钮
                 LayoutButtons();
@@ -317,22 +326,20 @@ namespace DshGo
                     var b = _btns[i];
                     bool hover = i == _hotKey;
                     var r = b.Rect;
-                    Color c1, c2, tc;
                     if (b.Accent)
                     {
-                        c1 = b.Down ? Color.FromArgb(67, 56, 202) : (hover ? Color.FromArgb(129, 140, 248) : Color.FromArgb(99, 102, 241));
-                        c2 = b.Down ? Color.FromArgb(109, 64, 230) : (hover ? Color.FromArgb(167, 139, 250) : Color.FromArgb(139, 92, 246));
-                        tc = Color.White;
+                        Color c1 = b.Down ? Aurora.AccentDeep : (hover ? Aurora.IndigoLight : Aurora.Accent);
+                        Color c2 = b.Down ? Color.FromArgb(21, 78, 182) : (hover ? Color.FromArgb(58, 138, 255) : Aurora.AccentHover);
+                        Aurora.FillRoundGradient(g, r, 12, c1, c2, 0f);
+                        Aurora.DrawText(g, b.Label, Aurora.FontBold, Color.White, r, StringAlignment.Center, StringAlignment.Center);
                     }
                     else
                     {
-                        c1 = b.Down ? Color.FromArgb(38, 51, 96) : (hover ? Color.FromArgb(60, 76, 140) : Color.FromArgb(34, 46, 92));
-                        c2 = c1; tc = hover ? Color.White : Color.FromArgb(220, 230, 255);
+                        Color bgc = b.Down ? Color.FromArgb(225, 237, 255) : (hover ? Aurora.SoftBlue : Color.FromArgb(246, 248, 251));
+                        Aurora.FillRound(g, r, 12, bgc);
+                        Aurora.DrawRound(g, r, 12, hover ? Color.FromArgb(186, 214, 255) : Aurora.Line, 1f);
+                        Aurora.DrawText(g, b.Label, Aurora.FontBold, hover ? Aurora.AccentDeep : Aurora.Text, r, StringAlignment.Center, StringAlignment.Center);
                     }
-                    if (c1 == c2) Aurora.FillRound(g, r, 9, c1);
-                    else Aurora.FillRoundGradient(g, r, 9, c1, c2, 0f);
-                    Aurora.DrawRound(g, r, 9, Color.FromArgb(110, 150, 170, 255), 1f);
-                    Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, r, StringAlignment.Center, StringAlignment.Center);
                 }
             }
         }
@@ -354,12 +361,12 @@ namespace DshGo
             internal MainForm(string url, string title, Icon icon)
             {
                 Name = "DshWindow";
-                Text = title + " · Aurora";
+                Text = title + " · KK Go";
                 Icon = icon;
                 BackColor = Aurora.BgDeep;
                 StartPosition = FormStartPosition.CenterScreen;
-                Width = 1360;
-                Height = 860;
+                Width = 1380;
+                Height = 880;
                 MinimumSize = new Size(1000, 660);
                 DoubleBuffered = true;
 
@@ -371,16 +378,17 @@ namespace DshGo
                 _toolbar.RestartClicked = delegate { if (RestartHandler != null) RestartHandler(); };
                 _toolbar.UpdateCenterClicked = delegate { if (OpenUpdateCenterHandler != null) OpenUpdateCenterHandler(); };
                 _toolbar.LibraryClicked = delegate { if (ProjectLibraryHandler != null) ProjectLibraryHandler(); };
+                _toolbar.HealthClicked = delegate { if (HealthCenterHandler != null) HealthCenterHandler(); };
 
                 _banner = new Label();
                 _banner.Dock = DockStyle.Top;
                 _banner.Height = 0;
                 _banner.Visible = false;
-                _banner.BackColor = Color.FromArgb(55, 48, 163);
-                _banner.ForeColor = Color.White;
+                _banner.BackColor = Aurora.SoftBlue;
+                _banner.ForeColor = Aurora.AccentDeep;
                 _banner.Font = Aurora.FontBold;
                 _banner.TextAlign = ContentAlignment.MiddleLeft;
-                _banner.Padding = new Padding(16, 0, 0, 0);
+                _banner.Padding = new Padding(18, 0, 0, 0);
                 _bannerTimer = new Timer();
                 _bannerTimer.Interval = 5000;
                 _bannerTimer.Tick += delegate { _bannerTimer.Stop(); _banner.Visible = false; };
@@ -402,12 +410,7 @@ namespace DshGo
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
-                try
-                {
-                    int one = 1;
-                    NativeMethods.DwmSetWindowAttribute(Handle, 20, ref one, sizeof(int));
-                }
-                catch { }
+                Aurora.ApplyHyperChrome(Handle);
             }
 
             void InitializeWebView()
@@ -580,7 +583,7 @@ namespace DshGo
                 if (IsDisposed) return;
                 try
                 {
-                    _banner.Text = "  ✦  " + text;
+                    _banner.Text = "  " + text;
                     _banner.Height = 32;
                     _banner.Visible = true;
                     _banner.BringToFront();

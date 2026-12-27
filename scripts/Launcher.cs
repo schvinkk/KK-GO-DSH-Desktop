@@ -27,7 +27,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.2.0";
+        internal const string AppVersion = "3.3.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -315,7 +315,7 @@ namespace DshGo
                 using (var c = new System.Net.Sockets.TcpClient())
                 {
                     var ar = c.BeginConnect("127.0.0.1", port, null, null);
-                    if (!ar.AsyncWaitHandle.WaitOne(300)) return false;
+                    if (!ar.AsyncWaitHandle.WaitOne(2500)) return false;
                     c.EndConnect(ar);
                     return c.Connected;
                 }
@@ -492,8 +492,33 @@ namespace DshGo
                 RepairCordisOverride(profileDir);
                 RepairJsYamlOverride(profileDir);
                 RepairPnpmStore(profileDir);
+                RepairIncompatiblePlugins(profileDir);
             }
             catch (Exception ex) { Log("profile 自愈失败（非致命）: " + ex.Message); }
+        }
+
+        // 与内置内核 0.2.2-rc.5 不兼容的已装插件：在 package.json 里钉到最后一个兼容版本。
+        // 真正替换 node_modules 由「健康中心 → 一键修复」或随后的 pnpm install 完成
+        // （不在启动路径上跑网络安装，避免断网时卡住启动）。
+        internal static bool RepairIncompatiblePlugins(string profileDir)
+        {
+            try
+            {
+                if (!Program.KernelVersion.StartsWith("0.2.2", StringComparison.Ordinal)) return false;
+                string pkg = Path.Combine(profileDir, "package.json");
+                if (!File.Exists(pkg)) return false;
+                string text = File.ReadAllText(pkg, new UTF8Encoding(false));
+                string orig = text;
+                text = Regex.Replace(text, "(\"dsh-ops\"\\s*:\\s*\")(?!0\\.5\\.7\")([^\"]*)(\")", "${1}0.5.7${3}");
+                text = Regex.Replace(text, "(\"dsh-univer-office\"\\s*:\\s*\")(?!0\\.7\\.1\")([^\"]*)(\")", "${1}0.7.1${3}");
+                if (text == orig) return false;
+                string bak = pkg + ".bak-kkgo-compat";
+                try { if (!File.Exists(bak)) File.WriteAllText(bak, orig, new UTF8Encoding(false)); } catch { }
+                File.WriteAllText(pkg, text, new UTF8Encoding(false));
+                Program.Log("profile 自愈: 钉住内核 0.2.2 兼容插件版本 dsh-ops=0.5.7 / dsh-univer-office=0.7.1（待健康中心一键修复完成安装）");
+                return true;
+            }
+            catch (Exception ex) { Program.Log("插件兼容性钉版本失败（非致命）: " + ex.Message); return false; }
         }
 
         // 自愈：profile 的 pnpm.overrides 里曾有人把 js-yaml 钉成 3.14.1（见 package.json.bak-jsyaml），
@@ -505,117 +530,194 @@ namespace DshGo
             try
             {
                 string pkg = Path.Combine(profileDir, "package.json");
-                if (!File.Exists(pkg)) return;
-                string text = File.ReadAllText(pkg, new UTF8Encoding(false));
-                bool dirty = false;
-                var m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"3\\.14\\.1\"\\s*,?");
-                if (m.Success)
+                if (File.Exists(pkg))
                 {
-                    string replacement = "";
-                    // 如果前面紧挨着逗号（不是第一个键），需要保留合法 JSON
-                    int i = m.Index - 1;
-                    while (i >= 0 && char.IsWhiteSpace(text[i])) i--;
-                    // 若后面紧跟 } 则删掉前面的逗号
-                    int j = m.Index + m.Length;
-                    while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
-                    if (j < text.Length && text[j] == '}')
+                    string text = File.ReadAllText(pkg, new UTF8Encoding(false));
+                    var m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"[34]\\.[^\"]*\"\\s*,?");
+                    if (m.Success)
                     {
-                        // 删除前一个键后面的逗号
-                        int k = m.Index - 1;
-                        while (k >= 0 && char.IsWhiteSpace(text[k])) k--;
-                        if (k >= 0 && text[k] == ',')
+                        int j = m.Index + m.Length;
+                        while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                        if (j < text.Length && text[j] == '}')
                         {
-                            text = text.Remove(k, 1);
-                            m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"3\\.14\\.1\"\\s*,?");
+                            int k = m.Index - 1;
+                            while (k >= 0 && char.IsWhiteSpace(text[k])) k--;
+                            if (k >= 0 && text[k] == ',') text = text.Remove(k, 1);
+                            m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"[34]\\.[^\"]*\"\\s*,?");
                         }
+                        text = text.Remove(m.Index, m.Length);
+                        File.WriteAllText(pkg, text, new UTF8Encoding(false));
+                        Program.Log("profile 自愈: 移除 package.json 里坏掉的 js-yaml 3.x/4.x 覆写");
                     }
-                    text = text.Remove(m.Index, m.Length).Insert(m.Index, replacement);
-                    dirty = true;
-                }
-                if (dirty)
-                {
-                    File.WriteAllText(pkg, text, new UTF8Encoding(false));
-                    Program.Log("profile 自愈: 移除坏掉的 pnpm.overrides js-yaml=3.14.1");
                 }
             }
-            catch (Exception ex) { Program.Log("js-yaml override 自愈失败（非致命）: " + ex.Message); }
+            catch (Exception ex) { Program.Log("js-yaml package.json 自愈失败（非致命）: " + ex.Message); }
 
             try
             {
+                // pnpm 11 已不再读取 package.json 的 pnpm.overrides，配置统一迁到 pnpm-workspace.yaml。
+                // 历史版本曾在 pnpm-workspace.yaml 的 overrides 里钉死 js-yaml: 3.14.1，
+                // 会让 dsh-config-manager（需要 js-yaml 5.x，导出 NOT_RESOLVED）启动导入失败、侧栏插件入口消失。
+                string ws = Path.Combine(profileDir, "pnpm-workspace.yaml");
+                if (File.Exists(ws))
+                {
+                    string y = File.ReadAllText(ws, new UTF8Encoding(false));
+                    string y2 = Regex.Replace(y, "(?im)^[ \\t]+['\"]?js-yaml['\"]?[ \\t]*:[^\\r\\n]*(?:\\r?\\n|$)", "");
+                    if (y2 != y)
+                    {
+                        string bak = ws + ".bak-kkgo-jsyaml";
+                        try { if (!File.Exists(bak)) File.WriteAllText(bak, y, new UTF8Encoding(false)); } catch { }
+                        File.WriteAllText(ws, y2, new UTF8Encoding(false));
+                        Program.Log("profile 自愈: 移除 pnpm-workspace.yaml 的 js-yaml 覆写（改用 5.x）");
+                    }
+                }
+            }
+            catch (Exception ex) { Program.Log("js-yaml workspace 自愈失败（非致命）: " + ex.Message); }
+
+            try
+            {
+                // profile\node_modules\js-yaml 当前不是 5.x（常见是 3.14.1 / 内核自带的 4.3.3）时，
+                // 用随包内置的 js-yaml 5.6.1 离线替换。config-manager 的 patch-yaml.js 需要 5.x 导出。
+                string bundled = Path.Combine(Program.AppDir, "tools", "kkgo", "deps", "js-yaml");
+                if (!Directory.Exists(bundled)) return;
                 string profileYaml = Path.Combine(profileDir, "node_modules", "js-yaml");
-                string kernelYaml = Path.Combine(Program.AppDir, "dsh", "node_modules", "js-yaml");
-                if (!Directory.Exists(kernelYaml)) return;
-                string curVer = null, kernelVer = null;
+                string curVer = null;
                 string p1 = Path.Combine(profileYaml, "package.json");
-                string p2 = Path.Combine(kernelYaml, "package.json");
                 if (File.Exists(p1))
                 {
                     var mv = Regex.Match(File.ReadAllText(p1), "\"version\"\\s*:\\s*\"([^\"]+)\"");
                     if (mv.Success) curVer = mv.Groups[1].Value;
                 }
-                if (File.Exists(p2))
-                {
-                    var mv = Regex.Match(File.ReadAllText(p2), "\"version\"\\s*:\\s*\"([^\"]+)\"");
-                    if (mv.Success) kernelVer = mv.Groups[1].Value;
-                }
-                if (kernelVer == null || curVer == kernelVer) return;
-                // 只在 profile 的 js-yaml 是坏的 3.x 时替换（避免动用户有意装的其他版本）
-                if (curVer != null && curVer.StartsWith("3."))
-                {
-                    string backup = profileYaml + ".bak-kkgo";
-                    try { if (Directory.Exists(backup)) Directory.Delete(backup, true); } catch { }
-                    if (Directory.Exists(profileYaml)) Directory.Move(profileYaml, backup);
-                    CopyDir(kernelYaml, profileYaml);
-                    Program.Log("profile 自愈: 替换 profile\\node_modules\\js-yaml " + curVer + " -> " + kernelVer + "（修复 config-manager）");
-                }
+                if (curVer != null && curVer.StartsWith("5.")) return;
+                // 只有 profile 装了 config-manager 才需要 5.x；其他情况也允许修复（新版内核可能同样要求 5.x）
+                string backup = profileYaml + ".bak-kkgo";
+                try { if (Directory.Exists(backup)) Directory.Delete(backup, true); } catch { }
+                if (Directory.Exists(profileYaml)) Directory.Move(profileYaml, backup);
+                CopyDir(bundled, profileYaml);
+                Program.Log("profile 自愈: 替换 profile\\node_modules\\js-yaml " + (curVer == null ? "缺失" : curVer) + " -> 5.6.1（修复 config-manager）");
             }
             catch (Exception ex) { Program.Log("js-yaml 依赖自愈失败（非致命）: " + ex.Message); }
         }
 
         static void RepairCordisOverride(string profileDir)
         {
-            string pkg = Path.Combine(profileDir, "package.json");
-            if (!File.Exists(pkg)) return;
-            string text = File.ReadAllText(pkg, new UTF8Encoding(false));
-            var existing = Regex.Match(text, "\"@deepseek-ai/cordis\"\\s*:\\s*\"([^\"]*)\"");
-            if (existing.Success && existing.Groups[1].Value == "4.1.0") return;
-            var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
-            var root = ser.Deserialize<Dictionary<string, object>>(text);
-            if (root == null) return;
-            object pnpmObj;
-            Dictionary<string, object> pnpm = root.TryGetValue("pnpm", out pnpmObj) ? pnpmObj as Dictionary<string, object> : null;
-            if (pnpm == null) { pnpm = new Dictionary<string, object>(); root["pnpm"] = pnpm; }
-            object ovObj;
-            Dictionary<string, object> overrides = pnpm.TryGetValue("overrides", out ovObj) ? ovObj as Dictionary<string, object> : null;
-            if (overrides == null) { overrides = new Dictionary<string, object>(); pnpm["overrides"] = overrides; }
-            overrides["@deepseek-ai/cordis"] = "4.1.0";
-            File.WriteAllText(pkg, ser.Serialize(root), new UTF8Encoding(false));
-            Program.Log("profile 自愈: 写入 pnpm.overrides @deepseek-ai/cordis=4.1.0");
+            try
+            {
+                // pnpm 11 不再读取 package.json 的 pnpm.overrides；把 cordis=4.1.0 锁定迁移到 pnpm-workspace.yaml。
+                string ws = Path.Combine(profileDir, "pnpm-workspace.yaml");
+                if (!File.Exists(ws))
+                {
+                    File.WriteAllText(ws, "packages:\r\n  - .\r\n\r\noverrides:\r\n  '@deepseek-ai/cordis': '4.1.0'\r\n", new UTF8Encoding(false));
+                    Program.Log("profile 自愈: 新建 pnpm-workspace.yaml 并锁定 @deepseek-ai/cordis=4.1.0");
+                    return;
+                }
+                string y = File.ReadAllText(ws, new UTF8Encoding(false));
+                if (Regex.IsMatch(y, "(?m)^[ \\t]*['\"]?@deepseek-ai/cordis['\"]?[ \\t]*:")) return;
+                string bak = ws + ".bak-kkgo-cordis";
+                try { if (!File.Exists(bak)) File.WriteAllText(bak, y, new UTF8Encoding(false)); } catch { }
+                string nl = y.Contains("\r\n") ? "\r\n" : "\n";
+                var m = Regex.Match(y, "(?m)^overrides:[ \\t]*\\r?$");
+                if (m.Success)
+                {
+                    int insert = m.Index + m.Length;
+                    y = y.Insert(insert, nl + "  '@deepseek-ai/cordis': '4.1.0'");
+                }
+                else
+                {
+                    y = y.TrimEnd() + nl + "overrides:" + nl + "  '@deepseek-ai/cordis': '4.1.0'" + nl;
+                }
+                File.WriteAllText(ws, y, new UTF8Encoding(false));
+                Program.Log("profile 自愈: pnpm-workspace.yaml 锁定 @deepseek-ai/cordis=4.1.0（避免双实例）");
+            }
+            catch (Exception ex) { Program.Log("cordis override 自愈失败（非致命）: " + ex.Message); }
+        }
+
+        // 解析目录 junction / symlink 的真实路径（Windows 7+）。例：
+        // C:\Users\x\AppData\Local\pnpm\store -> D:\pnpm-store。
+        // 必须用真实路径：经 junction 访问 pnpm store 时，Windows 上删除目录/链接会遇到
+        // EPERM/静默失败，pnpm 11 注册 projects 链接就会直接报错，插件安装失败。
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandleW(IntPtr hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+
+        internal static string ResolveRealDirPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path)) return path;
+                string full = Path.GetFullPath(path).TrimEnd('\\');
+                if (!Directory.Exists(full)) return full;
+                IntPtr h = CreateFileW(full, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+                if (h == IntPtr.Zero || h == new IntPtr(-1)) return full;
+                try
+                {
+                    StringBuilder sb = new StringBuilder(1024);
+                    uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                    if (n > 0 && n < sb.Capacity)
+                    {
+                        string r = sb.ToString();
+                        if (r.StartsWith(@"\\?\UNC\")) r = @"\\" + r.Substring(8);
+                        else if (r.StartsWith(@"\\?\")) r = r.Substring(4);
+                        return r.TrimEnd('\\');
+                    }
+                }
+                finally { CloseHandle(h); }
+            }
+            catch { }
+            return path;
+        }
+
+        // 读取 profile\node_modules\.modules.yaml 记录的 storeDir，返回去掉 vN 且解析 junction 后的真实 store 根。
+        internal static string GetProfileRealStoreBase(string profileDir)
+        {
+            try
+            {
+                string modulesYaml = Path.Combine(profileDir, "node_modules", ".modules.yaml");
+                if (!File.Exists(modulesYaml)) return "";
+                string yml = File.ReadAllText(modulesYaml, new UTF8Encoding(false));
+                var m = Regex.Match(yml, "\"storeDir\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                if (!m.Success) return "";
+                string recorded = Regex.Unescape(m.Groups[1].Value).Replace('/', '\\').TrimEnd('\\');
+                if (recorded.Length == 0) return "";
+                string leaf = Path.GetFileName(recorded);
+                string parent = Path.GetDirectoryName(recorded);
+                string baseDir = recorded;
+                if (Regex.IsMatch(leaf, "^v\\d+$") && !string.IsNullOrEmpty(parent)) baseDir = parent;
+                return ResolveRealDirPath(baseDir);
+            }
+            catch { return ""; }
         }
 
         static void RepairPnpmStore(string profileDir)
         {
-            string modulesYaml = Path.Combine(profileDir, "node_modules", ".modules.yaml");
-            if (!File.Exists(modulesYaml)) return;
-            string npmrc = Path.Combine(profileDir, ".npmrc");
-            if (!File.Exists(npmrc)) return;
-            string yml = File.ReadAllText(modulesYaml, new UTF8Encoding(false));
-            var m = Regex.Match(yml, "\"storeDir\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-            if (!m.Success) return;
-            string recorded = Regex.Unescape(m.Groups[1].Value).Replace('/', '\\').TrimEnd('\\');
-            if (recorded.Length == 0) return;
-            string rc = File.ReadAllText(npmrc, new UTF8Encoding(false));
-            var cm = Regex.Match(rc, "(?im)^\\s*store-dir\\s*=\\s*(.+?)\\s*$");
-            if (!cm.Success) return;
-            string configured = cm.Groups[1].Value.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
-            string expected = configured.EndsWith("\\v10", StringComparison.OrdinalIgnoreCase)
-                ? configured : Path.Combine(configured, "v10");
-            if (string.Equals(recorded, expected, StringComparison.OrdinalIgnoreCase)) return;
-            string fixedStore = Path.GetFileName(recorded).StartsWith("v", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(recorded) != null
-                ? Path.GetDirectoryName(recorded) : recorded;
-            string updated = Regex.Replace(rc, "(?im)^\\s*store-dir\\s*=\\s*.+?\\s*$", "store-dir=" + fixedStore.Replace("$", "$$"));
-            File.WriteAllText(npmrc, updated, new UTF8Encoding(false));
-            Program.Log("profile 自愈: pnpm store-dir 对齐现有 node_modules -> " + fixedStore);
+            try
+            {
+                string storeBase = GetProfileRealStoreBase(profileDir);
+                if (storeBase.Length == 0) return;
+                string npmrc = Path.Combine(profileDir, ".npmrc");
+                string rc = File.Exists(npmrc) ? File.ReadAllText(npmrc, new UTF8Encoding(false)) : "";
+                var cm = Regex.Match(rc, "(?im)^\\s*store-dir\\s*=\\s*(.+?)\\s*$");
+                if (cm.Success)
+                {
+                    string configured = cm.Groups[1].Value.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+                    string configuredReal = ResolveRealDirPath(configured);
+                    if (string.Equals(configuredReal, storeBase, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(configured, storeBase, StringComparison.OrdinalIgnoreCase)) return;
+                    string updated = rc.Remove(cm.Index, cm.Length).Insert(cm.Index, "store-dir=" + storeBase);
+                    File.WriteAllText(npmrc, updated, new UTF8Encoding(false));
+                }
+                else
+                {
+                    string add = "store-dir=" + storeBase;
+                    string updated = rc.Length > 0 ? (rc.TrimEnd() + "\r\n" + add + "\r\n") : (add + "\r\n");
+                    File.WriteAllText(npmrc, updated, new UTF8Encoding(false));
+                }
+                Program.Log("profile 自愈: .npmrc store-dir 对齐 node_modules 真实 store -> " + storeBase);
+            }
+            catch (Exception ex) { Program.Log("pnpm store 自愈失败（非致命）: " + ex.Message); }
         }
 
         // 日志轮转：超过 1MB 归档为 desktop.log.1（最多保留 3 份）
@@ -657,6 +759,7 @@ namespace DshGo
         volatile bool _manualRestart;
         readonly object _svcLock = new object();
         long _logOffset;
+        string _prevClientUrl = "";
         int _restartFailures;
         bool _startupFailed;
         const int MaxRestartFailures = 5;
@@ -666,7 +769,7 @@ namespace DshGo
         {
             _startupOnly = args.Length > 0 && args[0] == "--startup";
             _tray = new NotifyIcon();
-            _tray.Text = Program.AppName + " v" + Program.AppVersion + " · Aurora";
+            _tray.Text = Program.AppName + " v" + Program.AppVersion + " · HyperOS";
             _tray.Icon = LoadIcon();
             _tray.Visible = true;
 
@@ -677,16 +780,19 @@ namespace DshGo
             menu.BackColor = Aurora.BgPanel;
             menu.ForeColor = Aurora.Text;
             menu.Padding = new Padding(4, 6, 4, 6);
-            var openItem = new ToolStripMenuItem("✦  打开 KK Go 主窗口", null, (s, e) => OpenWindow());
+            var openItem = new ToolStripMenuItem("打开 KK Go 主窗口", null, (s, e) => OpenWindow());
             openItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
             menu.Items.Add(openItem);
             menu.Items.Add("刷新界面（F5）", null, (s, e) => RefreshUi());
             menu.Items.Add("重启服务（Ctrl+Shift+R）", null, (s, e) => RestartService());
             menu.Items.Add("停止服务（释放内存）", null, (s, e) => StopService());
             menu.Items.Add(new ToolStripSeparator());
-            var updateItem = new ToolStripMenuItem("✦  更新中心…", null, (s, e) => OpenUpdateCenter("software"));
+            var healthItem = new ToolStripMenuItem("健康中心（体检 / 一键修复）…", null, (s, e) => OpenUpdateCenter("health"));
+            healthItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
+            healthItem.ForeColor = Aurora.AccentDeep;
+            menu.Items.Add(healthItem);
+            var updateItem = new ToolStripMenuItem("更新中心…", null, (s, e) => OpenUpdateCenter("software"));
             updateItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
-            updateItem.ForeColor = Color.FromArgb(165, 243, 252);
             menu.Items.Add(updateItem);
             menu.Items.Add("检查软件更新", null, (s, e) => OpenUpdateCenter("software"));
             menu.Items.Add("内核升级…", null, (s, e) => OpenUpdateCenter("kernel"));
@@ -716,6 +822,7 @@ namespace DshGo
             DshClient.RestartHandler = delegate { RestartService(); };
             DshClient.OpenUpdateCenterHandler = delegate { OpenUpdateCenter("software"); };
             DshClient.ProjectLibraryHandler = delegate { OpenUpdateCenter("projects"); };
+            DshClient.HealthCenterHandler = delegate { OpenUpdateCenter("health"); };
         }
 
         void OpenUpdateCenter(string tab)
@@ -738,6 +845,8 @@ namespace DshGo
         {
             // BelowNormal 优先级，不抢资源
             try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+            // 让桌面/开始菜单/任务栏尽快显示新图标（安装或覆盖升级后缓存可能还是旧的）
+            ShellRefresh.Notify();
             StartService();
         }
 
@@ -752,7 +861,7 @@ namespace DshGo
                     // 被防火墙静默丢弃时 SYN 无响应，WaitOne 会超时返回 false；
                     // 端口未监听时 WaitOne 返回 true 但 EndConnect 抛异常。
                     // 两种都要判为"不通"，否则会把"端口没人听"误判成"已有服务"而放弃启动。
-                    if (!ar.AsyncWaitHandle.WaitOne(300)) return false;
+                    if (!ar.AsyncWaitHandle.WaitOne(2500)) return false;
                     c.EndConnect(ar);
                     return c.Connected;
                 }
@@ -923,6 +1032,11 @@ namespace DshGo
                 // 记录本次启动前的日志长度：只认这之后新打印的 token URL，
                 // 避免把上一次启动残留的旧 token 当成"已就绪"。
                 _logOffset = GetServiceLogLength();
+                // 记住启动前日志里的旧 token 地址：新服务一定会打印不同的新 token，
+                // 以「地址发生变化」作为就绪判据（service.log 每次启动都会重写，按字节 offset 不可靠）。
+                string prevUrl = null; int prevPort;
+                TryParseClientUrl(out prevUrl, out prevPort);
+                _prevClientUrl = prevUrl ?? "";
                 string nodePath = Path.Combine(Program.AppDir, "dsh", "node_modules");
                 string dshHome = Program.DataDir;
                 string args = "\"" + bin + "\" --profile web";
@@ -933,7 +1047,7 @@ namespace DshGo
                 _service = svc;
                 File.WriteAllText(Program.PidPath, svc.ProcessId.ToString());
                 Program.Log("服务已启动 pid=" + svc.ProcessId + " port=" + Program.Port);
-                DshClient.SetServiceState(false, "服务启动中…");
+                DshClient.SetServiceState(false, "正在启动服务…");
                 // 监控线程：检测服务意外退出并触发自愈重启
                 StartWatch(svc);
                 // 启动看护：进程起来了不等于服务起来了（webserver 可能绑定失败直接退出）
@@ -955,34 +1069,50 @@ namespace DshGo
             catch { return 0; }
         }
 
-        // 启动看护：45 秒内必须出现新的带 token 访问地址；失败给出真实原因
+        // 启动看护：最多等 180 秒（真实 profile 装 27+ 插件时首次加载可能要 60~100 秒）。
+        // 进程还活着就绝不报「启动失败」；进程真的退出才提示具体原因。
         void WatchStartup(NativeLauncher.ServiceProcess svc)
         {
-            long offset = _logOffset;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    for (int i = 0; i < 45; i++)
+                    for (int i = 0; i < 180; i++)
                     {
                         if (_stopping || _manualRestart) return;
                         if (!ReferenceEquals(svc, _service)) return;
                         string u; int port;
-                        if (TryParseClientUrlAfter(offset, out u, out port))
+                        if (TryParseClientUrl(out u, out port) && !string.IsNullOrEmpty(u) && u != _prevClientUrl)
                         {
                             // token 已打印，再等端口可连通（最多 8 秒）；仍不通 = 可能被防火墙拦截，
-                            // 由 EnsureLocalAccess / 更新中心里给出放行引导，不当作启动失败。
+                            // 由 EnsureLocalAccess / 健康中心里给出放行引导，不当作启动失败。
                             int wait = 0;
                             while (wait < 16 && !IsPortOpen() && !svc.HasExited) { Thread.Sleep(500); wait++; }
                             Program.Log(wait >= 16 ? "服务已打印地址但端口暂不可达（疑似本机防火墙拦截）" : "服务启动完成 url=" + u);
+                            _startupFailed = false;
                             DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
                             if (DshClient.HasWindow) DshClient.Refresh();
                             return;
                         }
                         if (svc.HasExited) { if (!_manualRestart) ReportStartupFailure(svc); return; }
+                        if (i > 0 && i % 5 == 0)
+                        {
+                            string tip = i < 15 ? "正在启动服务（" + i + "s）…" : "正在加载插件（" + i + "s）…";
+                            if (!DshClient.HasWindow) DshClient.SetServiceState(false, tip);
+                            else DshClient.SetServiceState(false, tip);
+                        }
                         Thread.Sleep(1000);
                     }
-                    if (!_manualRestart && ReferenceEquals(svc, _service)) ReportStartupFailure(svc);
+                    // 超时但进程仍在运行：插件很多时启动慢很正常，不误报失败，继续由监控线程负责
+                    if (ReferenceEquals(svc, _service) && !svc.HasExited)
+                    {
+                        Program.Log("启动看护等待已超过 180 秒，进程仍在运行（pid=" + svc.ProcessId + "），不报失败，继续等待…");
+                        DshClient.SetServiceState(false, "仍在启动，请稍候…");
+                    }
+                    else if (!_manualRestart && svc.HasExited)
+                    {
+                        ReportStartupFailure(svc);
+                    }
                 }
                 catch (Exception ex) { Program.Log("启动看护异常: " + ex.Message); }
             });
@@ -1196,24 +1326,50 @@ namespace DshGo
             });
         }
 
-        /// <summary>托盘/工具条「重启服务」：后台执行，不卡界面。</summary>
+        /// <summary>托盘/工具条「重启服务」：先二次确认（会打断正在跑的任务），再后台执行。</summary>
         internal void RestartService()
         {
+            if (!ConfirmRestart()) return;
+            DshClient.SetServiceState(false, "服务重启中…");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    _tray.ShowBalloonTip(2000, "KK Go", "正在重启服务…", ToolTipIcon.Info);
-                    bool ok = RestartServiceSync(45);
+                    _tray.ShowBalloonTip(2000, "KK Go", "正在重启服务，请稍候…", ToolTipIcon.Info);
+                    bool ok = RestartServiceSync(150);
                     if (ok) _tray.ShowBalloonTip(2500, "KK Go", "服务已重启，界面已刷新。", ToolTipIcon.Info);
                     else
                     {
                         Program.Log("手动重启服务失败");
-                        _tray.ShowBalloonTip(4000, "重启服务失败", "请查看 desktop.log / service.log 或通过更新中心诊断。", ToolTipIcon.Warning);
+                        DshClient.SetServiceState(false, "服务重启失败");
+                        _tray.ShowBalloonTip(4000, "重启服务失败", "请到「健康中心 → 一键修复」处理，或查看 desktop.log。", ToolTipIcon.Warning);
                     }
                 }
                 catch (Exception ex) { Program.Log("重启服务异常: " + ex.Message); }
             });
+        }
+
+        bool ConfirmRestart()
+        {
+            bool confirmed = false;
+            Action ask = delegate
+            {
+                try
+                {
+                    var r = MessageBox.Show(
+                        "重启服务会中断当前正在运行的任务 / 会话（正在生成的回答会被停止）。\r\n\r\n确定要立即重启吗？",
+                        "重启 KK Go 服务", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                    confirmed = r == DialogResult.Yes;
+                }
+                catch { confirmed = false; }
+            };
+            try
+            {
+                if (_uiAnchor.InvokeRequired) _uiAnchor.Invoke(ask);
+                else ask();
+            }
+            catch { confirmed = false; }
+            return confirmed;
         }
 
         /// <summary>刷新界面：重新读取最新 token URL 并导航；窗口没开就先打开。</summary>
@@ -1245,7 +1401,7 @@ namespace DshGo
                 bool started = StartServiceCore();
                 if (!started) return false;
                 string u; int port;
-                bool ok = WaitForClientUrlAfter(_logOffset, timeoutSeconds, out u, out port);
+                bool ok = WaitForNewClientUrl(timeoutSeconds, out u, out port);
                 if (ok)
                 {
                     DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
@@ -1271,16 +1427,81 @@ namespace DshGo
             }
         }
 
-        bool WaitForClientUrlAfter(long offset, int timeoutSeconds, out string url, out int port)
+        /// <summary>
+        /// 健康中心「一键修复」：修 profile 配置（js-yaml / cordis / store / 插件钉版本）→
+        /// 用随包 node + pnpm 11 重新同步依赖。修完由调用方安全重启服务。
+        /// </summary>
+        internal bool HealthFixSync(Action<string> report, out string error)
+        {
+            error = null;
+            try
+            {
+                string profileDir = Path.Combine(Program.DataDir, "profiles", "web");
+                if (!Directory.Exists(profileDir)) { error = "找不到 profile 目录：" + profileDir; return false; }
+                report("① 正在修复 profile 配置（js-yaml / cordis / pnpm store / 插件兼容版本）…");
+                Program.RepairProfileForPlugins();
+                string storeBase = Program.GetProfileRealStoreBase(profileDir);
+                if (storeBase.Length > 0)
+                {
+                    string npmrc = Path.Combine(profileDir, ".npmrc");
+                    string rc = File.Exists(npmrc) ? File.ReadAllText(npmrc, new UTF8Encoding(false)) : "";
+                    var cm = Regex.Match(rc, "(?im)^\\s*store-dir\\s*=\\s*(.+?)\\s*$");
+                    if (cm.Success)
+                    {
+                        if (!string.Equals(cm.Groups[1].Value.Trim(), storeBase, StringComparison.OrdinalIgnoreCase))
+                            rc = rc.Remove(cm.Index, cm.Length).Insert(cm.Index, "store-dir=" + storeBase);
+                    }
+                    else
+                    {
+                        rc = rc.Length > 0 ? (rc.TrimEnd() + "\r\nstore-dir=" + storeBase + "\r\n") : ("store-dir=" + storeBase + "\r\n");
+                    }
+                    File.WriteAllText(npmrc, rc, new UTF8Encoding(false));
+                }
+
+                string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+                string pnpmCjs = Path.Combine(Program.AppDir, "tools", "pnpm", "bin", "pnpm.cjs");
+                if (!File.Exists(node) || !File.Exists(pnpmCjs))
+                {
+                    error = "安装不完整：缺少内置 node.exe 或 pnpm，请重新安装 KK Go。";
+                    return false;
+                }
+                report("② 正在同步插件依赖（pnpm install，可能需要 1-3 分钟，请勿关闭）…");
+                string logDir = Path.Combine(Program.AppDir, ".kkgo");
+                try { Directory.CreateDirectory(logDir); } catch { }
+                string logFile = Path.Combine(logDir, "health-fix.log");
+                string lines =
+                    "set \"NODE_OPTIONS=\"\r\n" +
+                    "set \"NODE_PATH=\"\r\n" +
+                    "set \"npm_config_store_dir=\"\r\n" +
+                    "set \"pnpm_config_confirm_modules_purge=false\"\r\n" +
+                    "set \"npm_config_confirm_modules_purge=false\"\r\n" +
+                    (storeBase.Length > 0 ? "set \"pnpm_config_store_dir=" + storeBase + "\"\r\n" : "") +
+                    "\"" + node + "\" \"" + pnpmCjs + "\" install --dir \"" + profileDir + "\" --no-frozen-lockfile --config.confirm-modules-purge=false > \"" + logFile + "\" 2>&1\r\n";
+                string tail;
+                int exit = ProcessRunner.RunCmd(lines, profileDir, logFile, 12 * 60 * 1000, out tail);
+                Program.Log("健康中心一键修复 pnpm install exit=" + exit + " " + tail);
+                if (exit != 0)
+                {
+                    error = "pnpm install 失败（exit=" + exit + "）：" + tail;
+                    return false;
+                }
+                report("③ 依赖已同步完成。");
+                return true;
+            }
+            catch (Exception ex) { error = ex.Message; return false; }
+        }
+
+        bool WaitForNewClientUrl(int timeoutSeconds, out string url, out int port)
         {
             url = null; port = 0;
             int loops = Math.Max(1, timeoutSeconds * 2);
             bool sawToken = false;
             for (int i = 0; i < loops; i++)
             {
-                if (TryParseClientUrlAfter(offset, out url, out port))
+                string u; int p;
+                if (TryParseClientUrl(out u, out p) && !string.IsNullOrEmpty(u) && u != _prevClientUrl)
                 {
-                    sawToken = true;
+                    url = u; port = p; sawToken = true;
                     if (IsPortOpen()) return true;
                 }
                 if (_service != null && _service.HasExited && !sawToken) return false;
@@ -1378,7 +1599,7 @@ namespace DshGo
                 _restartFailures = 0;
                 bool started = StartServiceCore();
                 string u; int port;
-                bool ok = started && WaitForClientUrlAfter(_logOffset, 50, out u, out port);
+                bool ok = started && WaitForNewClientUrl(150, out u, out port);
                 if (!ok)
                 {
                     string tail = ReadServiceLogTail();
@@ -1390,7 +1611,7 @@ namespace DshGo
                     _startupFailed = false;
                     bool startedBack = StartServiceCore();
                     string u2; int port2;
-                    bool back = startedBack && WaitForClientUrlAfter(_logOffset, 45, out u2, out port2);
+                    bool back = startedBack && WaitForNewClientUrl(120, out u2, out port2);
                     if (DshClient.HasWindow) DshClient.Refresh();
                     error = "新内核启动失败，已自动回滚到旧内核" + (back ? "并恢复服务。" : "，但旧内核也未能重新启动，请查看日志。") +
                             "\r\n\r\n新内核失败日志（service.log 末尾）：\r\n" + tail;
@@ -1492,7 +1713,7 @@ namespace DshGo
         bool HasClientUrl()
         {
             string u; int p;
-            return TryParseClientUrl(out u, out p);
+            return TryParseClientUrl(out u, out p) && !string.IsNullOrEmpty(u) && u != _prevClientUrl;
         }
 
         // 从 service.log 末尾解析 dsh 打印的访问地址，并记录真实监听端口
@@ -1517,7 +1738,10 @@ namespace DshGo
                     long start, len;
                     if (offset >= 0)
                     {
-                        start = Math.Min(offset, fs.Length);
+                        // service.log 每次启动都会被重写（截断）；若文件比记录的 offset 还短，
+                        // 说明已换了一份新日志，必须从头读，否则永远解析不到新 token（会误报启动失败）。
+                        if (fs.Length < offset) offset = 0;
+                        start = offset;
                         len = fs.Length - start;
                         if (len <= 0) return false;
                         if (len > 4 * 1024 * 1024) { start = fs.Length - 4 * 1024 * 1024; len = 4 * 1024 * 1024; }
