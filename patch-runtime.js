@@ -47,9 +47,21 @@ function resolveScopeRoot(appDir) {
   return candidates[0];
 }
 
+// 支持 --dsh=<目录>（或环境变量 KKGO_PATCH_DSH_DIR）指向自定义 dsh 目录：
+// 更新中心的「内核升级」会在临时目录里下载新版内核，打完同样的补丁后再原子切换。
+function argValue(name) {
+  const prefix = name + '=';
+  for (const a of process.argv.slice(2)) {
+    if (a.startsWith(prefix)) return a.slice(prefix.length).replace(/^"|"$/g, '');
+  }
+  return '';
+}
+const OVERRIDE_DSH = argValue('--dsh') || process.env.KKGO_PATCH_DSH_DIR || '';
 const APP_DIR = resolveAppDir();
-const SCOPE_ROOT = resolveScopeRoot(APP_DIR);
-const DSH_MAIN = path.join(APP_DIR, 'dsh');
+const DSH_MAIN = OVERRIDE_DSH ? path.resolve(OVERRIDE_DSH) : path.join(APP_DIR, 'dsh');
+const SCOPE_ROOT = OVERRIDE_DSH
+  ? path.join(DSH_MAIN, 'node_modules', '@deepseek-ai')
+  : resolveScopeRoot(APP_DIR);
 
 // ---------- 通用读写 + 语法自检 ----------
 function readSource(file) {

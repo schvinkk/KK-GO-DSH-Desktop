@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-brand-kkgo",
-  "version": "0.2.2-rc.5",
+  "version": "3.2.0",
   "description": "KK Go 品牌插件：接管侧边栏品牌插槽，替换上游 deepseek HARNESS 字样",
   "private": true,
   "type": "module",
@@ -30,6 +30,6 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0"
+    "@deepseek-ai/cordis": ">=4.1.0"
   }
 }

@@ -21,7 +21,7 @@ $DIST = Join-Path $ROOT "dist"
 $DL   = Join-Path $ROOT "downloads"
 
 # ---------- 版本解析: 参数 > 环境变量 > build.config.json > 默认值 ----------
-$cfg = @{ version = "3.1.8"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
+$cfg = @{ version = "3.2.0"; dshVer = "0.2.2-rc.5"; nodeVer = "v24.22.1" }
 $cfgPath = Join-Path $ROOT "build.config.json"
 if (Test-Path $cfgPath) {
     # 显式用 UTF-8 读取：PowerShell 5.1 的 Get-Content -Raw 默认按 ANSI(GBK) 解码，
@@ -32,7 +32,7 @@ if (Test-Path $cfgPath) {
 $VERSION = $Version
 if (-not $VERSION) { $VERSION = $env:APP_VERSION }
 if (-not $VERSION) { $VERSION = $cfg.version }
-if (-not $VERSION) { $VERSION = "3.1.8" }
+if (-not $VERSION) { $VERSION = "3.2.0" }
 
 $DSH_VER = $DshVer
 if (-not $DSH_VER) { $DSH_VER = $env:DSH_VER }
@@ -122,6 +122,22 @@ if (-not (Test-Path (Join-Path $nodeDir "node.exe"))) {
 New-Item -ItemType Directory -Force -Path (Join-Path $APP "runtime") | Out-Null
 Copy-Item (Join-Path $nodeDir "node.exe") (Join-Path $APP "runtime\node.exe") -Force
 Copy-Item (Join-Path $nodeDir "LICENSE") (Join-Path $APP "runtime\LICENSE") -Force
+# 随包内置 npm（~9MB）：更新中心的「内核升级」用它按官方方式安装新版 @deepseek-ai/dsh，
+# 不再依赖用户机器上的全局 npm / pnpm。放在 runtime\node_modules\npm，由 runtime\node.exe 直接执行。
+$npmSrc = Join-Path $nodeDir "node_modules\npm"
+if (Test-Path $npmSrc) {
+    $npmDst = Join-Path $APP "runtime\node_modules\npm"
+    if (Test-Path $npmDst) { Remove-Item $npmDst -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Split-Path $npmDst) | Out-Null
+    Copy-Item $npmSrc $npmDst -Recurse -Force
+    foreach ($drop in @("docs", "man")) {
+        $dd = Join-Path $npmDst $drop
+        if (Test-Path $dd) { Remove-Item $dd -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    Write-Host "    Bundled npm runtime: $npmDst" -ForegroundColor DarkGray
+} else {
+    Write-Host "    WARN: node zip has no node_modules\npm; kernel upgrader needs bundled npm" -ForegroundColor Yellow
+}
 # runtime 目录只允许有 node.exe 和 LICENSE。多出来的可执行文件一律清掉 ——
 # 排查过程留下的探针副本（曾经有个改名复制的 node.exe）会被原样打进安装包，
 # 白白多背几十 MB，用户机器上还多一个不知所谓的 exe。
@@ -160,6 +176,17 @@ if (Test-Path $toolsSrc) {
         }
     }
     Write-Host "    Runtime helper scripts: $toolsDst"
+}
+# 运行时补丁脚本也随包带一份：内核升级后更新中心要对新内核重新打补丁
+$kkgoTools = Join-Path $APP "tools\kkgo"
+New-Item -ItemType Directory -Force -Path $kkgoTools | Out-Null
+Copy-Item (Join-Path $ROOT "patch-runtime.js") (Join-Path $kkgoTools "patch-runtime.js") -Force
+# 新版图标（Web 端 PNG 套件）随包带一份：内核升级后用它重新给前端换图标
+$brandWeb = Join-Path $APP "brand"
+if (Test-Path (Join-Path $ROOT "icon\web")) {
+    if (Test-Path $brandWeb) { Remove-Item $brandWeb -Recurse -Force }
+    Copy-Item (Join-Path $ROOT "icon\web") $brandWeb -Recurse -Force
+    Copy-Item (Join-Path $ROOT "icon\whale.ico") (Join-Path $brandWeb "whale.ico") -Force
 }
 
 # ---------- 3. Full dsh package ----------
@@ -325,7 +352,8 @@ $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     "/win32icon:$ICON\whale.ico" "/out:$APP\KK Go.exe" `
     /r:System.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
     "/r:$APP\Microsoft.Web.WebView2.Core.dll" "/r:$APP\Microsoft.Web.WebView2.WinForms.dll" `
-    (Join-Path $ROOT "scripts\Launcher.cs") (Join-Path $ROOT "scripts\DshClient.cs") (Join-Path $ROOT "scripts\NativeLauncher.cs")
+    (Join-Path $ROOT "scripts\Launcher.cs") (Join-Path $ROOT "scripts\DshClient.cs") (Join-Path $ROOT "scripts\NativeLauncher.cs") `
+    (Join-Path $ROOT "scripts\UiKit.cs") (Join-Path $ROOT "scripts\UpdateCenter.cs")
 if ($LASTEXITCODE -ne 0) { throw "Launcher compile failed" }
 
 # ---------- 5.5 KK Go 品牌层 ----------
@@ -361,6 +389,24 @@ if (Test-Path $indexHtml) {
 } else {
     throw "Frontend entry HTML not found: $indexHtml"
 }
+# 新版图标 / 主题：把 icon\web 的 PNG 图标复制进前端产物，替换上游鲸鱼 favicon 与 PWA 图标
+$feDist = Split-Path -Parent $indexHtml
+Copy-Item (Join-Path $ROOT "icon\web\*.png") $feDist -Force
+$htmlNow = [System.IO.File]::ReadAllText($indexHtml, [System.Text.Encoding]::UTF8)
+$htmlNow = [regex]::Replace($htmlNow, '<link rel="icon"[^>]*>\s*', '')
+$htmlNow = [regex]::Replace($htmlNow, '(<link rel="apple-touch-icon" href="\./apple-touch-icon\.png" />)', '<link rel="icon" type="image/png" href="./icon-192.png" />' + "`r`n    " + '$1')
+if ($htmlNow -notmatch 'icon-192\.png') {
+    $htmlNow = $htmlNow -replace '</head>', '    <link rel="icon" type="image/png" href="./icon-192.png" />' + "`r`n  </head>"
+}
+[System.IO.File]::WriteAllText($indexHtml, $htmlNow, (New-Object System.Text.UTF8Encoding($false)))
+$manifestPath = Join-Path $feDist "manifest.webmanifest"
+if (Test-Path $manifestPath) {
+    $mf = [System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)
+    $mf = [regex]::Replace($mf, '"name"\s*:\s*"[^"]*"', '"name":"KK Go"')
+    $mf = [regex]::Replace($mf, '"short_name"\s*:\s*"[^"]*"', '"short_name":"KK Go"')
+    [System.IO.File]::WriteAllText($manifestPath, $mf, (New-Object System.Text.UTF8Encoding($false)))
+}
+Write-Host "    Frontend icons / manifest rebranded -> KK Go (Aurora)"
 
 # 闸门 A（配置层）：用 dsh 自己的 --dump-config 验证覆盖层真的生效。
 # 覆盖层一旦失效（例如 --patch 参数顺序写错、或插件没被正确铺开），
@@ -546,6 +592,11 @@ foreach ($junk in @("service.log", "desktop.log", "desktop.log.1", "dsh_test_lau
     $jp = Join-Path $APP $junk
     if (Test-Path $jp) { Remove-Item $jp -Force -ErrorAction SilentlyContinue }
 }
+# 内核升级测试残留：旧内核备份 / 暂存区 绝不能进安装包
+Get-ChildItem $APP -Directory -Filter "dsh.bak-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $APP -Directory -Filter "dsh.rollback-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$stagingJunk = Join-Path $APP ".kkgo\kernel-staging"
+if (Test-Path $stagingJunk) { Remove-Item $stagingJunk -Recurse -Force -ErrorAction SilentlyContinue }
 # "KK Go Data" 是**运行时**生成的用户数据（.credentials.yaml 里的 secret、
 # .anonymous-user-id、profiles/storages 会话状态）。它绝不能随安装包分发给
 # 别的用户 —— 否则别人装完就继承构建机上的凭证/身份。构建期一律清掉。

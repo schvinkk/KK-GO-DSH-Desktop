@@ -27,10 +27,32 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.1.8";
+        internal const string AppVersion = "3.2.0";
         internal const string KernelVersion = "0.2.2-rc.5";
+        /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
+        internal static TrayApp Tray;
+        /// <summary>实际安装的内核版本：以 app\dsh\package.json 为准（内核升级后会变化）。</summary>
+        internal static string CurrentKernelVersion
+        {
+            get
+            {
+                try
+                {
+                    string pkg = Path.Combine(AppDir, "dsh", "package.json");
+                    if (File.Exists(pkg))
+                    {
+                        var m = Regex.Match(File.ReadAllText(pkg, Encoding.UTF8), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                        if (m.Success) return m.Groups[1].Value;
+                    }
+                }
+                catch { }
+                return KernelVersion;
+            }
+        }
+        internal static void ResetActualPort() { _actualPort = 0; }
+        internal static void OverridePort(int p) { _actualPort = 0; _requestedPort = p; Log("切换服务端口到 " + p); }
         internal const string RepoLatestUrl = "https://api.github.com/repos/schvinkk/KK-GO-DSH-Desktop/releases/latest";
-        internal const string RepoReleasesUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest";
+        internal const string RepoReleasesUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases";
         // 单实例名与端口解耦：早期版本把端口号写进 Mutex 名，导致 DSH_PORT 一变
         // 就变成"多实例"，两个进程抢同一个端口，第二个的 webserver 插件起不来
         // （dsh: startup failed: required plugins did not activate）。
@@ -200,12 +222,89 @@ namespace DshGo
         {
             int p = ParsePort(Environment.GetEnvironmentVariable("DSH_PORT"));
             if (p > 0) return p;
-            if (!IsPortListening(DefaultPort)) return DefaultPort;
+            // ★ 必须用 netstat 判断「端口是否被占用」（IsPortBound），而不是 TCP 连接探测：
+            //   防火墙丢包时连接探测会超时返回 false，误以为 18632 空闲 → 启动后
+            //   webserver 报 EADDRINUSE → "required plugins did not activate" 起不来。
+            if (!IsPortBound(DefaultPort)) return DefaultPort;
             for (int c = 18700; c < 19000; c++)
             {
-                if (!IsPortListening(c)) { Log("默认端口 " + DefaultPort + " 已被占用，自动改用 " + c); return c; }
+                if (!IsPortBound(c)) { Log("默认端口 " + DefaultPort + " 已被占用，自动改用 " + c); return c; }
             }
             return DefaultPort;
+        }
+
+        static readonly object NetstatLock = new object();
+        static string _netstatCache = "";
+        static DateTime _netstatAt = DateTime.MinValue;
+
+        /// <summary>端口是否已有进程在 LISTEN（基于 netstat，不受防火墙影响）。</summary>
+        internal static bool IsPortBound(int port)
+        {
+            try
+            {
+                string output;
+                lock (NetstatLock)
+                {
+                    if ((DateTime.Now - _netstatAt).TotalMilliseconds > 400 || _netstatCache.Length == 0)
+                    {
+                        var psi = new ProcessStartInfo("netstat", "-ano -p tcp");
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.RedirectStandardOutput = true;
+                        using (var p = Process.Start(psi))
+                        {
+                            if (p == null) return false;
+                            output = p.StandardOutput.ReadToEnd();
+                            p.WaitForExit(3000);
+                        }
+                        _netstatCache = output;
+                        _netstatAt = DateTime.Now;
+                    }
+                    else output = _netstatCache;
+                }
+                string suffix = ":" + port;
+                foreach (var raw in output.Split('\n'))
+                {
+                    string line = raw.Trim();
+                    if (!line.StartsWith("TCP", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (line.IndexOf("LISTEN", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    var parts = Regex.Split(line, "\\s+");
+                    if (parts.Length < 2) continue;
+                    if (parts[1].EndsWith(suffix, StringComparison.Ordinal)) return true;
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>找出监听该端口的进程 PID（找不到返回 0）。</summary>
+        internal static int FindPortOwnerPid(int port)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("netstat", "-ano -p tcp");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return 0;
+                    string output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(3000);
+                    string suffix = ":" + port;
+                    foreach (var raw in output.Split('\n'))
+                    {
+                        string line = raw.Trim();
+                        if (line.IndexOf("LISTEN", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var parts = Regex.Split(line, "\\s+");
+                        if (parts.Length < 5) continue;
+                        if (!parts[1].EndsWith(suffix, StringComparison.Ordinal)) continue;
+                        int pid; if (int.TryParse(parts[parts.Length - 1], out pid)) return pid;
+                    }
+                }
+            }
+            catch { }
+            return 0;
         }
 
         /// <summary>该端口上是否有进程在监听。</summary>
@@ -272,6 +371,7 @@ namespace DshGo
                 Log("启动 " + AppName + " port=" + Port + " args=" + string.Join(",", args));
 
                 var tray = new TrayApp(args);
+                Program.Tray = tray;
                 tray.Startup();
                 // 自定义消息：重复启动时已有实例收到后打开窗口
                 Application.AddMessageFilter(new TrayApp.WindowMessageFilter(tray));
@@ -291,8 +391,9 @@ namespace DshGo
                     if (int.TryParse(File.ReadAllText(PidPath).Trim(), out pid) && pid > 0)
                     {
                         var p = Process.GetProcessById(pid);
-                        p.Kill(); // 杀 node 进程；其子进程（如有）由 node 自己管理
-                        Log("已停止服务 pid=" + pid);
+                        // 必须杀整棵进程树：只杀 node 主进程会留下子进程继续占端口/文件句柄
+                        KillProcessTree(pid);
+                        Log("已停止服务进程树 pid=" + pid);
                     }
                     File.Delete(PidPath);
                 }
@@ -333,7 +434,7 @@ namespace DshGo
 
         // 用 taskkill /T 杀整棵进程树：dsh 服务下面还可能挂着别的 node 子进程，
         // 只杀父进程的话子进程会变孤儿并继续占着文件句柄。
-        static void KillProcessTree(int pid)
+        internal static void KillProcessTree(int pid)
         {
             try
             {
@@ -352,6 +453,7 @@ namespace DshGo
         }
 
         // 首次启动把内置 profile 模板复制到用户数据目录（不覆盖已有）
+        internal static bool FirstRunTemplate;
         static void EnsureProfileTemplate()
         {
             string src = Path.Combine(AppDir, "profiles", "web");
@@ -361,6 +463,7 @@ namespace DshGo
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
                 CopyDir(src, dst);
+                FirstRunTemplate = true;
                 Log("已初始化 profile 模板 -> " + dst);
             }
             catch (Exception ex) { Log("profile 复制失败: " + ex.Message); }
@@ -387,9 +490,86 @@ namespace DshGo
                 string profileDir = Path.Combine(DataDir, "profiles", "web");
                 if (!Directory.Exists(profileDir)) return;
                 RepairCordisOverride(profileDir);
+                RepairJsYamlOverride(profileDir);
                 RepairPnpmStore(profileDir);
             }
             catch (Exception ex) { Log("profile 自愈失败（非致命）: " + ex.Message); }
+        }
+
+        // 自愈：profile 的 pnpm.overrides 里曾有人把 js-yaml 钉成 3.14.1（见 package.json.bak-jsyaml），
+        // 但 dsh-config-manager 需要新版 js-yaml（导出 NOT_RESOLVED），导致启动时
+        // "config-manager failed to import: does not provide an export named 'NOT_RESOLVED'"。
+        // 这里移除该条 override，并把 profile\node_modules\js-yaml 换成内核自带的新版。
+        static void RepairJsYamlOverride(string profileDir)
+        {
+            try
+            {
+                string pkg = Path.Combine(profileDir, "package.json");
+                if (!File.Exists(pkg)) return;
+                string text = File.ReadAllText(pkg, new UTF8Encoding(false));
+                bool dirty = false;
+                var m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"3\\.14\\.1\"\\s*,?");
+                if (m.Success)
+                {
+                    string replacement = "";
+                    // 如果前面紧挨着逗号（不是第一个键），需要保留合法 JSON
+                    int i = m.Index - 1;
+                    while (i >= 0 && char.IsWhiteSpace(text[i])) i--;
+                    // 若后面紧跟 } 则删掉前面的逗号
+                    int j = m.Index + m.Length;
+                    while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                    if (j < text.Length && text[j] == '}')
+                    {
+                        // 删除前一个键后面的逗号
+                        int k = m.Index - 1;
+                        while (k >= 0 && char.IsWhiteSpace(text[k])) k--;
+                        if (k >= 0 && text[k] == ',')
+                        {
+                            text = text.Remove(k, 1);
+                            m = Regex.Match(text, "\"js-yaml\"\\s*:\\s*\"3\\.14\\.1\"\\s*,?");
+                        }
+                    }
+                    text = text.Remove(m.Index, m.Length).Insert(m.Index, replacement);
+                    dirty = true;
+                }
+                if (dirty)
+                {
+                    File.WriteAllText(pkg, text, new UTF8Encoding(false));
+                    Program.Log("profile 自愈: 移除坏掉的 pnpm.overrides js-yaml=3.14.1");
+                }
+            }
+            catch (Exception ex) { Program.Log("js-yaml override 自愈失败（非致命）: " + ex.Message); }
+
+            try
+            {
+                string profileYaml = Path.Combine(profileDir, "node_modules", "js-yaml");
+                string kernelYaml = Path.Combine(Program.AppDir, "dsh", "node_modules", "js-yaml");
+                if (!Directory.Exists(kernelYaml)) return;
+                string curVer = null, kernelVer = null;
+                string p1 = Path.Combine(profileYaml, "package.json");
+                string p2 = Path.Combine(kernelYaml, "package.json");
+                if (File.Exists(p1))
+                {
+                    var mv = Regex.Match(File.ReadAllText(p1), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                    if (mv.Success) curVer = mv.Groups[1].Value;
+                }
+                if (File.Exists(p2))
+                {
+                    var mv = Regex.Match(File.ReadAllText(p2), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                    if (mv.Success) kernelVer = mv.Groups[1].Value;
+                }
+                if (kernelVer == null || curVer == kernelVer) return;
+                // 只在 profile 的 js-yaml 是坏的 3.x 时替换（避免动用户有意装的其他版本）
+                if (curVer != null && curVer.StartsWith("3."))
+                {
+                    string backup = profileYaml + ".bak-kkgo";
+                    try { if (Directory.Exists(backup)) Directory.Delete(backup, true); } catch { }
+                    if (Directory.Exists(profileYaml)) Directory.Move(profileYaml, backup);
+                    CopyDir(kernelYaml, profileYaml);
+                    Program.Log("profile 自愈: 替换 profile\\node_modules\\js-yaml " + curVer + " -> " + kernelVer + "（修复 config-manager）");
+                }
+            }
+            catch (Exception ex) { Program.Log("js-yaml 依赖自愈失败（非致命）: " + ex.Message); }
         }
 
         static void RepairCordisOverride(string profileDir)
@@ -473,7 +653,10 @@ namespace DshGo
         // 保证 WebView2/WinForms 控件始终在 STA 线程创建（否则 MTA 线程建窗体失败或空白）。
         readonly Control _uiAnchor;
         NativeLauncher.ServiceProcess _service;
-        bool _stopping;
+        volatile bool _stopping;
+        volatile bool _manualRestart;
+        readonly object _svcLock = new object();
+        long _logOffset;
         int _restartFailures;
         bool _startupFailed;
         const int MaxRestartFailures = 5;
@@ -483,33 +666,65 @@ namespace DshGo
         {
             _startupOnly = args.Length > 0 && args[0] == "--startup";
             _tray = new NotifyIcon();
-            _tray.Text = Program.AppName;
+            _tray.Text = Program.AppName + " v" + Program.AppVersion + " · Aurora";
             _tray.Icon = LoadIcon();
             _tray.Visible = true;
 
             var menu = new ContextMenuStrip();
-            menu.Items.Add("打开窗口", null, (s, e) => OpenWindow());
-            menu.Items.Add("重启服务", null, (s, e) => RestartService());
+            menu.Renderer = new AuroraMenuRenderer();
+            menu.Font = Aurora.FontBase;
+            menu.ShowImageMargin = false;
+            menu.BackColor = Aurora.BgPanel;
+            menu.ForeColor = Aurora.Text;
+            menu.Padding = new Padding(4, 6, 4, 6);
+            var openItem = new ToolStripMenuItem("✦  打开 KK Go 主窗口", null, (s, e) => OpenWindow());
+            openItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
+            menu.Items.Add(openItem);
+            menu.Items.Add("刷新界面（F5）", null, (s, e) => RefreshUi());
+            menu.Items.Add("重启服务（Ctrl+Shift+R）", null, (s, e) => RestartService());
             menu.Items.Add("停止服务（释放内存）", null, (s, e) => StopService());
+            menu.Items.Add(new ToolStripSeparator());
+            var updateItem = new ToolStripMenuItem("✦  更新中心…", null, (s, e) => OpenUpdateCenter("software"));
+            updateItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
+            updateItem.ForeColor = Color.FromArgb(165, 243, 252);
+            menu.Items.Add(updateItem);
+            menu.Items.Add("检查软件更新", null, (s, e) => OpenUpdateCenter("software"));
+            menu.Items.Add("内核升级…", null, (s, e) => OpenUpdateCenter("kernel"));
+            menu.Items.Add("我的项目库 / 新包", null, (s, e) => OpenUpdateCenter("projects"));
+            menu.Items.Add("精选插件…", null, (s, e) => OpenUpdateCenter("plugins"));
             menu.Items.Add(new ToolStripSeparator());
             var dataDirItem = new ToolStripMenuItem("更改数据目录", null, (s, e) => ChangeDataDir());
             dataDirItem.ToolTipText = "把会话/配置/插件等数据存到别的盘（不占 C 盘），重启服务后生效";
             menu.Items.Add(dataDirItem);
+            menu.Items.Add("打开数据目录", null, (s, e) => OpenDataDir());
             var autostart = new ToolStripMenuItem("开机自启", null, (s, e) => ToggleAutostart());
             autostart.Checked = IsAutostartEnabled();
             menu.Items.Add(autostart);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("检查更新", null, (s, e) => CheckForUpdates());
-            menu.Items.Add("打开数据目录", null, (s, e) => OpenDataDir());
             menu.Items.Add("查看日志", null, (s, e) => OpenLogFile());
             menu.Items.Add("关于 KK Go", null, (s, e) => ShowAbout());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出", null, (s, e) => ExitApp());
+            menu.Items.Add("退出 KK Go", null, (s, e) => ExitApp());
+            menu.Opening += delegate { autostart.Checked = IsAutostartEnabled(); };
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, e) => OpenWindow();
             // 锚点控件在 STA 主线程创建，供后台线程 Invoke 回 UI 线程开窗
             _uiAnchor = new Control();
             _uiAnchor.CreateControl();
+
+            // 注入原生窗口（工具条）所需回调
+            DshClient.UrlProvider = delegate { return ClientUrl(); };
+            DshClient.RestartHandler = delegate { RestartService(); };
+            DshClient.OpenUpdateCenterHandler = delegate { OpenUpdateCenter("software"); };
+            DshClient.ProjectLibraryHandler = delegate { OpenUpdateCenter("projects"); };
+        }
+
+        void OpenUpdateCenter(string tab)
+        {
+            ShowOnUi(delegate
+            {
+                try { UpdateCenterForm.Open(tab); }
+                catch (Exception ex) { Program.Log("打开更新中心失败: " + ex.Message); }
+            });
         }
 
         static Icon LoadIcon()
@@ -668,8 +883,30 @@ namespace DshGo
 
         void StartService()
         {
+            StartServiceCore();
+        }
+
+        int FindFreePort(int from, int to)
+        {
+            for (int c = Math.Max(from, 1024); c < to; c++)
+            {
+                if (!Program.IsPortBound(c) && !Program.IsPortListening(c)) return c;
+            }
+            return 0;
+        }
+
+        bool StartServiceCore()
+        {
             Program.RepairProfileForPlugins();
-            if (IsPortOpen()) { Program.Log("端口已有服务，接管"); return; }
+            if (IsPortOpen()) { Program.Log("端口已有服务，接管"); DshClient.SetServiceState(true, "服务在线 · :" + Program.Port); return true; }
+            // 端口被占用（netstat 判断，不受防火墙影响）→ 自动换空闲端口，避免 EADDRINUSE 起不来
+            if (Program.IsPortBound(Program.Port))
+            {
+                int owner = Program.FindPortOwnerPid(Program.Port);
+                Program.Log("端口 " + Program.Port + " 已被 pid=" + owner + " 占用，自动改用空闲端口");
+                int alt = FindFreePort(Program.Port + 1, 19000);
+                if (alt > 0) Program.OverridePort(alt);
+            }
             string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
             string bin = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");
             if (!File.Exists(node) || !File.Exists(bin))
@@ -677,31 +914,17 @@ namespace DshGo
                 Program.Log("缺少 node.exe 或 bin.js，无法启动服务");
                 MessageBox.Show("安装不完整：缺少内置运行时或 dsh 内核，请重新安装。", Program.AppName,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                return false;
             }
             try
             {
-                // 启动前清掉上次崩溃留下的写锁。
-                // DSH 的 atomic-write 用 `<文件>.lock` 做写锁（内容是被占用的 pid），
-                // 正常流程结束会 rm 掉；但进程被强杀 / 删文件被宿主拦截时，锁会留在盘上。
-                // 留下的锁会让下一次启动一直「timed out waiting for the writer lock」，
-                // 表现为界面永远转圈 / 404，而真正的原因藏在日志深处。
-                // 这里只删「属主进程已经不在了」的锁 —— 还在跑的实例的锁必须留着，
-                // 否则两个进程同时写同一个凭据文件，那才是真的把数据写坏。
+                // 启动前清掉上次崩溃留下的写锁（只删属主进程已不在的锁）。
                 CleanStaleLocks(Program.DataDir);
-                // 关键：不能用 ProcessStartInfo。
-                // .NET Framework 的 ProcessStartInfo.EnvironmentVariables 是 StringDictionary
-                // （大小写不敏感），而 Windows 环境块常同时存在 Path / PATH / path 三个变体，
-                // 字典化时直接抛 ArgumentException("已添加项。字典中的关键字:Path...")，
-                // 结果是 .exe 能起来但 dsh 服务永远起不来，用户看到"装了却用不了"。
-                // 这里改用 Win32 CreateProcess + 自建最小环境块，绕开该字典。
+                // 记录本次启动前的日志长度：只认这之后新打印的 token URL，
+                // 避免把上一次启动残留的旧 token 当成"已就绪"。
+                _logOffset = GetServiceLogLength();
                 string nodePath = Path.Combine(Program.AppDir, "dsh", "node_modules");
-                // 数据目录（DSH_HOME）：把 dsh 全部用户数据指到 DataDir（可自选、默认不占 C 盘）
                 string dshHome = Program.DataDir;
-                // ⚠ 参数顺序有讲究：dsh 的启动器选项（--profile/--patch）必须排在 app 自己的
-                // 参数（--no-open/--port）之前。一旦先出现 app 的未知选项，commander 的
-                // passThroughOptions 会把后面所有参数原样透传给 app，--patch 就会变成
-                // "unknown option '--patch'"，品牌覆盖层直接失效。
                 string args = "\"" + bin + "\" --profile web";
                 string brandPatch = Path.Combine(Program.AppDir, "profiles", "kkgo.patch.yml");
                 if (File.Exists(brandPatch)) args += " --patch \"" + brandPatch + "\"";
@@ -709,32 +932,57 @@ namespace DshGo
                 var svc = NativeLauncher.Start(node, args, Program.AppDir, nodePath, dshHome);
                 _service = svc;
                 File.WriteAllText(Program.PidPath, svc.ProcessId.ToString());
-                Program.Log("服务已启动 pid=" + svc.ProcessId);
+                Program.Log("服务已启动 pid=" + svc.ProcessId + " port=" + Program.Port);
+                DshClient.SetServiceState(false, "服务启动中…");
                 // 监控线程：检测服务意外退出并触发自愈重启
                 StartWatch(svc);
-                // 启动看护：进程起来了不等于服务起来了。
-                // dsh 的 webserver 插件绑定端口失败时，node 进程会启动后立刻退出，
-                // 之前的表现是"点了没反应 + 无限重启"，用户完全看不到原因。
+                // 启动看护：进程起来了不等于服务起来了（webserver 可能绑定失败直接退出）
                 WatchStartup(svc);
+                return true;
             }
-            catch (Exception ex) { Program.Log("启动服务失败: " + ex.Message); }
+            catch (Exception ex) { Program.Log("启动服务失败: " + ex.Message); return false; }
         }
 
-        // 启动看护：30 秒内必须出现带 token 的访问地址，否则判定启动失败并给出真实原因
+        static long GetServiceLogLength()
+        {
+            try
+            {
+                string p = Path.Combine(Program.AppDir, "service.log");
+                if (!File.Exists(p)) return 0;
+                using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    return fs.Length;
+            }
+            catch { return 0; }
+        }
+
+        // 启动看护：45 秒内必须出现新的带 token 访问地址；失败给出真实原因
         void WatchStartup(NativeLauncher.ServiceProcess svc)
         {
+            long offset = _logOffset;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    for (int i = 0; i < 30; i++)
+                    for (int i = 0; i < 45; i++)
                     {
-                        if (_stopping) return;
-                        if (HasClientUrl()) { Program.Log("服务启动完成"); return; }
-                        if (svc.HasExited) { ReportStartupFailure(svc); return; }
+                        if (_stopping || _manualRestart) return;
+                        if (!ReferenceEquals(svc, _service)) return;
+                        string u; int port;
+                        if (TryParseClientUrlAfter(offset, out u, out port))
+                        {
+                            // token 已打印，再等端口可连通（最多 8 秒）；仍不通 = 可能被防火墙拦截，
+                            // 由 EnsureLocalAccess / 更新中心里给出放行引导，不当作启动失败。
+                            int wait = 0;
+                            while (wait < 16 && !IsPortOpen() && !svc.HasExited) { Thread.Sleep(500); wait++; }
+                            Program.Log(wait >= 16 ? "服务已打印地址但端口暂不可达（疑似本机防火墙拦截）" : "服务启动完成 url=" + u);
+                            DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
+                            if (DshClient.HasWindow) DshClient.Refresh();
+                            return;
+                        }
+                        if (svc.HasExited) { if (!_manualRestart) ReportStartupFailure(svc); return; }
                         Thread.Sleep(1000);
                     }
-                    if (!HasClientUrl()) ReportStartupFailure(svc);
+                    if (!_manualRestart && ReferenceEquals(svc, _service)) ReportStartupFailure(svc);
                 }
                 catch (Exception ex) { Program.Log("启动看护异常: " + ex.Message); }
             });
@@ -921,37 +1169,256 @@ namespace DshGo
         // 崩溃自愈核心：服务意外退出 → 延迟自动重启；连续失败则提示用户
         void ServiceExited(NativeLauncher.ServiceProcess svc)
         {
-            if (_stopping) return;
+            if (_stopping || _manualRestart) return;
+            if (!ReferenceEquals(svc, _service)) return; // 已被手动重启/替换的旧进程，忽略
             // 启动阶段就已经失败并报过错：不再自愈重启，避免无限重启刷屏
             if (_startupFailed) { Program.Log("启动已失败，跳过自愈重启"); return; }
             int code = -1;
             try { code = svc.ExitCode; } catch { }
+            DshClient.SetServiceState(false, "服务已退出，正在自愈…");
             Program.Log("服务意外退出 exit=" + code + "，准备自愈重启");
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Thread.Sleep(RestartDelayMs);
-                if (_stopping) return;
+                if (_stopping || _manualRestart) return;
                 if (IsPortOpen()) return; // 已被别的实例接管
                 _restartFailures++;
                 if (_restartFailures > MaxRestartFailures)
                 {
                     Program.Log("连续重启失败，停止自动重启并提示用户");
+                    DshClient.SetServiceState(false, "服务离线");
                     _tray.ShowBalloonTip(5000, "服务反复崩溃",
-                        "已连续重启失败，请查看 desktop.log 或手动重启。", ToolTipIcon.Warning);
+                        "已连续重启失败，请打开更新中心或查看 desktop.log。", ToolTipIcon.Warning);
                     return;
                 }
                 StartService();
-                if (IsPortOpen()) _restartFailures = 0; // 恢复成功，清零计数
+                if (IsPortOpen()) _restartFailures = 0;
             });
         }
 
+        /// <summary>托盘/工具条「重启服务」：后台执行，不卡界面。</summary>
         internal void RestartService()
         {
-            StopService();
-            Thread.Sleep(500);
-            _restartFailures = 0;
-            StartService();
-            Program.Log("手动重启服务");
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    _tray.ShowBalloonTip(2000, "KK Go", "正在重启服务…", ToolTipIcon.Info);
+                    bool ok = RestartServiceSync(45);
+                    if (ok) _tray.ShowBalloonTip(2500, "KK Go", "服务已重启，界面已刷新。", ToolTipIcon.Info);
+                    else
+                    {
+                        Program.Log("手动重启服务失败");
+                        _tray.ShowBalloonTip(4000, "重启服务失败", "请查看 desktop.log / service.log 或通过更新中心诊断。", ToolTipIcon.Warning);
+                    }
+                }
+                catch (Exception ex) { Program.Log("重启服务异常: " + ex.Message); }
+            });
+        }
+
+        /// <summary>刷新界面：重新读取最新 token URL 并导航；窗口没开就先打开。</summary>
+        internal void RefreshUi()
+        {
+            if (!DshClient.HasWindow)
+            {
+                OpenWindow();
+                return;
+            }
+            DshClient.Refresh();
+            if (HasClientUrl()) DshClient.ShowBanner("界面已刷新 · " + DateTime.Now.ToString("HH:mm:ss"));
+        }
+
+        /// <summary>
+        /// 同步重启服务：杀整棵进程树 → 等端口释放 → 启动 → 等新 token URL 与端口可达 → 刷新窗口。
+        /// 修复旧版三个致命竞态：只杀主进程导致 EADDRINUSE、没等新 token 就用旧 URL 刷新、并发重启。
+        /// </summary>
+        internal bool RestartServiceSync(int timeoutSeconds)
+        {
+            if (!Monitor.TryEnter(_svcLock, 1000)) { Program.Log("已有重启/切换在进行，忽略本次重启请求"); return false; }
+            _manualRestart = true;
+            try
+            {
+                Program.Log("开始重启服务…");
+                StopServiceTree();
+                _startupFailed = false;
+                _restartFailures = 0;
+                bool started = StartServiceCore();
+                if (!started) return false;
+                string u; int port;
+                bool ok = WaitForClientUrlAfter(_logOffset, timeoutSeconds, out u, out port);
+                if (ok)
+                {
+                    DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
+                    if (DshClient.HasWindow) DshClient.Refresh();
+                    Program.Log("重启服务成功 url=" + u);
+                }
+                else
+                {
+                    DshClient.SetServiceState(false, "服务重启失败");
+                    Program.Log("重启服务失败：" + ReadServiceLogTail());
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                Program.Log("重启服务异常: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                _manualRestart = false;
+                Monitor.Exit(_svcLock);
+            }
+        }
+
+        bool WaitForClientUrlAfter(long offset, int timeoutSeconds, out string url, out int port)
+        {
+            url = null; port = 0;
+            int loops = Math.Max(1, timeoutSeconds * 2);
+            bool sawToken = false;
+            for (int i = 0; i < loops; i++)
+            {
+                if (TryParseClientUrlAfter(offset, out url, out port))
+                {
+                    sawToken = true;
+                    if (IsPortOpen()) return true;
+                }
+                if (_service != null && _service.HasExited && !sawToken) return false;
+                Thread.Sleep(500);
+            }
+            // token 已出现但端口仍不可达：多半是防火墙，后续 EnsureLocalAccess 会引导放行
+            return sawToken;
+        }
+
+        /// <summary>停止服务整棵进程树并等端口释放（不改变 _manualRestart）。</summary>
+        void StopServiceTree()
+        {
+            _stopping = true;
+            try
+            {
+                int pid = 0;
+                if (_service != null) { try { pid = _service.ProcessId; } catch { } }
+                if (pid <= 0)
+                {
+                    try
+                    {
+                        if (File.Exists(Program.PidPath))
+                            int.TryParse(File.ReadAllText(Program.PidPath).Trim(), out pid);
+                    }
+                    catch { }
+                }
+                if (pid > 0) Program.KillProcessTree(pid);
+                if (_service != null)
+                {
+                    try { _service.Kill(); } catch { }
+                    try { _service.Dispose(); } catch { }
+                    _service = null;
+                }
+                try { if (File.Exists(Program.PidPath)) File.Delete(Program.PidPath); } catch { }
+                // 还有残留进程占着端口？只清理指向本安装目录 runtime\node.exe 的进程，绝不误杀其他程序
+                int owner = Program.FindPortOwnerPid(Program.Port);
+                if (owner > 0)
+                {
+                    bool ours = false;
+                    try
+                    {
+                        var p = Process.GetProcessById(owner);
+                        string path = p.MainModule.FileName;
+                        string expected = Path.Combine(Program.AppDir, "runtime", "node.exe");
+                        ours = string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch { }
+                    if (ours)
+                    {
+                        Program.Log("端口 " + Program.Port + " 仍被本程序残留进程 pid=" + owner + " 占用，结束其进程树");
+                        Program.KillProcessTree(owner);
+                    }
+                }
+                for (int i = 0; i < 16; i++)
+                {
+                    if (!Program.IsPortBound(Program.Port) && !IsPortOpen()) break;
+                    Thread.Sleep(500);
+                }
+                Program.ResetActualPort();
+            }
+            finally { _stopping = false; }
+        }
+
+        /// <summary>内核升级：停服务 → 备份旧 dsh → 换入新 dsh → 启动验证；失败自动回滚。</summary>
+        internal bool ApplyKernelDirectory(string preparedDshDir, Action<string> report, out string error)
+        {
+            error = null;
+            if (!Monitor.TryEnter(_svcLock, 1000)) { error = "另一个重启/升级任务正在进行，请稍后再试。"; return false; }
+            _manualRestart = true;
+            try
+            {
+                string dsh = Path.Combine(Program.AppDir, "dsh");
+                string backup = Path.Combine(Program.AppDir, "dsh.rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                report("正在停止当前服务…");
+                StopServiceTree();
+                report("正在备份旧内核（约 1-2 秒）…");
+                try
+                {
+                    if (!Directory.Exists(preparedDshDir)) { error = "准备好的新内核目录不存在：" + preparedDshDir; return false; }
+                    Directory.Move(dsh, backup);
+                }
+                catch (Exception ex) { error = "备份旧内核失败（文件被占用？）：" + ex.Message; return false; }
+                try
+                {
+                    Directory.Move(preparedDshDir, dsh);
+                }
+                catch (Exception ex)
+                {
+                    error = "切换新内核失败：" + ex.Message;
+                    try { Directory.Move(backup, dsh); } catch { }
+                    return false;
+                }
+                report("新内核已就位，正在启动服务并验证…");
+                _startupFailed = false;
+                _restartFailures = 0;
+                bool started = StartServiceCore();
+                string u; int port;
+                bool ok = started && WaitForClientUrlAfter(_logOffset, 50, out u, out port);
+                if (!ok)
+                {
+                    string tail = ReadServiceLogTail();
+                    report("新内核启动失败，正在自动回滚到旧内核…");
+                    StopServiceTree();
+                    try { if (Directory.Exists(dsh)) Directory.Delete(dsh, true); } catch { }
+                    try { Directory.Move(backup, dsh); }
+                    catch (Exception ex) { error = "回滚重命名失败：" + ex.Message; return false; }
+                    _startupFailed = false;
+                    bool startedBack = StartServiceCore();
+                    string u2; int port2;
+                    bool back = startedBack && WaitForClientUrlAfter(_logOffset, 45, out u2, out port2);
+                    if (DshClient.HasWindow) DshClient.Refresh();
+                    error = "新内核启动失败，已自动回滚到旧内核" + (back ? "并恢复服务。" : "，但旧内核也未能重新启动，请查看日志。") +
+                            "\r\n\r\n新内核失败日志（service.log 末尾）：\r\n" + tail;
+                    Program.Log("内核升级回滚: " + (back ? "旧内核已恢复" : "旧内核恢复失败"));
+                    return false;
+                }
+                report("新内核启动成功，正在刷新界面…");
+                DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
+                if (DshClient.HasWindow) DshClient.Refresh();
+                // 后台清理备份与暂存目录
+                string staging = KernelUpgradeEngine.StagingRoot;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { Directory.Delete(backup, true); } catch { }
+                    try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
+                });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                _manualRestart = false;
+                Monitor.Exit(_svcLock);
+            }
         }
 
         // 更改数据目录：让用户把会话/配置/插件数据挪到自选的盘（不占 C 盘）。
@@ -986,16 +1453,16 @@ namespace DshGo
 
         void StopService()
         {
-            _stopping = true;
-            // 优先用原生句柄精确终止；句柄不可用时回退到 pid 文件
-            if (_service != null)
+            _manualRestart = true;
+            try
             {
-                try { _service.Kill(); } catch { }
-                try { _service.Dispose(); } catch { }
-                _service = null;
+                StopServiceTree();
+                DshClient.SetServiceState(false, "服务已停止");
+                Program.Log("手动停止服务（已释放端口）");
+                _tray.ShowBalloonTip(2000, "KK Go", "服务已停止。再次打开窗口或点「重启服务」即可恢复。", ToolTipIcon.Info);
             }
-            Program.StopServiceAndExit();
-            _stopping = false;
+            catch (Exception ex) { Program.Log("停止服务异常: " + ex.Message); }
+            finally { _manualRestart = false; }
         }
 
         // 等待服务就绪（最多 150 秒），就绪后弹 WebView2 窗口
@@ -1031,6 +1498,15 @@ namespace DshGo
         // 从 service.log 末尾解析 dsh 打印的访问地址，并记录真实监听端口
         bool TryParseClientUrl(out string url, out int port)
         {
+            return TryParseClientUrlAfter(-1, out url, out port);
+        }
+
+        /// <summary>
+        /// 解析带 token 的访问地址。offset >= 0 时只读取该字节偏移之后的新日志
+        /// （重启/升级后必须用新 token，旧 token 已失效）。
+        /// </summary>
+        bool TryParseClientUrlAfter(long offset, out string url, out int port)
+        {
             url = null; port = 0;
             try
             {
@@ -1038,14 +1514,29 @@ namespace DshGo
                 if (!File.Exists(logPath)) return false;
                 using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    // token URL 在"启动完成"时打印一次；旧会话日志刷屏会把它顶到很前面，
-                    // 只读末尾 8192 字节会漏掉 → 回退到无 token 根路径 → 401。
-                    // 读末尾 256KB，并取【最后一个】匹配（最新一次启动的 token 才是有效的）。
-                    int len = (int)Math.Min(fs.Length, 262144);
-                    fs.Seek(-len, SeekOrigin.End);
+                    long start, len;
+                    if (offset >= 0)
+                    {
+                        start = Math.Min(offset, fs.Length);
+                        len = fs.Length - start;
+                        if (len <= 0) return false;
+                        if (len > 4 * 1024 * 1024) { start = fs.Length - 4 * 1024 * 1024; len = 4 * 1024 * 1024; }
+                    }
+                    else
+                    {
+                        len = Math.Min(fs.Length, 262144);
+                        start = fs.Length - len;
+                    }
+                    fs.Seek(start, SeekOrigin.Begin);
                     byte[] buf = new byte[len];
-                    fs.Read(buf, 0, len);
-                    string text = Encoding.UTF8.GetString(buf);
+                    int read = 0;
+                    while (read < len)
+                    {
+                        int n = fs.Read(buf, read, (int)len - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                    string text = Encoding.UTF8.GetString(buf, 0, read);
                     var matches = Regex.Matches(text, @"http://127\.0\.0\.1:(\d+)/\?token=[A-Za-z0-9_\-]+");
                     if (matches.Count == 0) return false;
                     var m = matches[matches.Count - 1];
@@ -1112,7 +1603,18 @@ namespace DshGo
 
         void OpenWindowOnUiThread()
         {
-            try { DshClient.OpenWindow(ClientUrl(), Program.AppName, LoadIcon()); }
+            try
+            {
+                bool online = IsPortOpen();
+                DshClient.SetServiceState(online, online ? "服务在线 · :" + Program.Port : "服务启动中…");
+                DshClient.OpenWindow(ClientUrl(), Program.AppName, LoadIcon());
+                if (Program.FirstRunTemplate)
+                {
+                    Program.FirstRunTemplate = false;
+                    // 全新安装首次打开：弹出更新中心「精选插件」页，一键补装推荐第三方插件
+                    OpenUpdateCenter("plugins");
+                }
+            }
             catch (Exception ex) { Program.Log("打开窗口失败: " + ex.Message); }
         }
 
@@ -1155,54 +1657,10 @@ namespace DshGo
             catch (Exception ex) { Program.Log("自启开关失败: " + ex.Message); }
         }
 
-        // 检查更新：后台拉取 GitHub 最新 release 的 tag_name，与本地版本比对。
-        // 不阻塞 UI；断网/超时静默忽略，绝不弹错误框打扰用户。
+        // 检查更新：统一走「更新中心」窗口（内置软件更新 + 内核升级 + 项目库 + 精选插件）。
         void CheckForUpdates()
         {
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(Program.RepoLatestUrl);
-                    req.Method = "GET";
-                    req.Timeout = 12000;
-                    req.ReadWriteTimeout = 12000;
-                    req.UserAgent = "KKGo-Updater";
-                    req.Accept = "application/vnd.github+json";
-                    string json;
-                    using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
-                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                        json = sr.ReadToEnd();
-                    var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9]+\\.[0-9]+\\.[0-9]+)\"");
-                    if (!m.Success) return;
-                    string latest = m.Groups[1].Value;
-                    Version lv, cv;
-                    if (!Version.TryParse(latest, out lv) || !Version.TryParse(Program.AppVersion, out cv)) return;
-                    if (lv <= cv)
-                    {
-                        ShowOnUi(delegate
-                        {
-                            MessageBox.Show("当前已是最新版本 v" + Program.AppVersion + "。",
-                                Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        });
-                        return;
-                    }
-                    ShowOnUi(delegate
-                    {
-                        var r = MessageBox.Show(
-                            "发现新版本 v" + latest + "（当前 v" + Program.AppVersion + "）。\r\n\r\n" +
-                            "新版本可从 GitHub 下载，安装时直接覆盖即可，数据不会丢失。\r\n\r\n" +
-                            "现在打开下载页面吗？",
-                            "KK Go 检查更新", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                        if (r == DialogResult.Yes)
-                        {
-                            try { System.Diagnostics.Process.Start(Program.RepoReleasesUrl); }
-                            catch { }
-                        }
-                    });
-                }
-                catch (Exception ex) { Program.Log("检查更新失败（已忽略）: " + ex.Message); }
-            });
+            OpenUpdateCenter("software");
         }
 
         // 打开数据目录（会话/配置/插件数据所在位置）
@@ -1236,7 +1694,7 @@ namespace DshGo
             {
                 MessageBox.Show(
                     Program.AppName + " 桌面版  v" + Program.AppVersion + "\r\n" +
-                    "内核 @deepseek-ai/dsh  " + Program.KernelVersion + "\r\n\r\n" +
+                    "内核 @deepseek-ai/dsh  " + Program.CurrentKernelVersion + "\r\n\r\n" +
                     "数据目录：" + Program.DataDir + "\r\n" +
                     "服务端口：" + Program.Port + "\r\n" +
                     "安装目录：" + Program.AppDir + "\r\n\r\n" +
@@ -1286,6 +1744,9 @@ namespace DshGo
 
         [DllImport("kernel32.dll")]
         internal static extern IntPtr GetStdHandle(int nStdHandle);
+
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
     }
 }
 

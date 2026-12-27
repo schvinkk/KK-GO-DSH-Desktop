@@ -98,7 +98,7 @@ Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.1.8.exe` | **最新正式安装包**（约 156MB，内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.2.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `start-dsh-3080.bat` | 命令行/PWA 版启动脚本：用**全局 `dsh web`** 启动 3080 端口，避免 `npx` 导致的 profile bundle 解析失败 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |
@@ -196,7 +196,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版版本 **3.1.8**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 10个内置插件 + KK Go 品牌插件），Node 运行时 **v24.22.1**
+- 桌面版版本 **3.2.0 · Aurora 极光版**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go Aurora 品牌主题），Node 运行时 **v24.22.1**
+  - **v3.2.0 大更新**：① 全新二次元应用图标（替换旧黑鱼图标，exe/托盘/安装器/Web favicon 同步）；② Aurora 极光主题重做整个界面 + 原生窗口顶部工具条/深色标题栏/托盘菜单；③ 全新「更新中心」：软件更新检查、内核升级（内置 npm 暂存安装+自动打补丁+启动验证+失败自动回滚）、我的项目库（自有仓库最新 Release 与 NEW 提醒）、精选插件（23 个第三方插件一键补装）、更新记录；④ 修复重启服务/刷新界面失效、EADDRINUSE、config-manager js-yaml 覆写崩溃、停止残留 node 进程。详见 `app/docs/更新记录.md`。
   - **v3.1.8 修复**：补齐代码签名脚本 `sign.ps1`（自签证书 `CN=KK Go Code Signing`，打包前签 `KK Go.exe`、出包后签安装包，本机受信任、签名状态 Valid）；功能与 v3.1.7 相同（插件市场兼容性 + pnpm store / cordis 自愈）。
   - **v3.1.7 修复**：① 插件市场「拒绝安装/更新」根因 —— pp\dsh\package.json 的 version 曾被写成 KK Go 应用版本（3.1.5），被市场当成宿主内核版本拒绝所有 ngines.dsh <0.3.0 的插件；现改为保持内核版本 0.2.2-rc.5 并校验；② 启动器自愈：ERR_PNPM_UNEXPECTED_STORE 自动对齐 .npmrc store-dir 到 
 ode_modules 已用 store；老 profile 自动补 pnpm.overrides（cordis 4.1.0）；③ 构建脚本图标/Inno 下载容错与版本同步。
