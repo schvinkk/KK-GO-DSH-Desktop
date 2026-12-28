@@ -376,6 +376,15 @@ New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
 Copy-Item (Join-Path $ROOT "runtime\profiles\kkgo.patch.yml") (Join-Path $APP "profiles\kkgo.patch.yml") -Force
 Write-Host "    Brand plugin installed: $brandDst"
 
+# ---------- 5.6 KK Fusion 融合工作台 + 移动 PWA（内置核心能力） ----------
+Step "5.6/8 Bundle KK Fusion workbench + installable mobile PWA"
+$fusionSrc = Join-Path $ROOT "fusion"
+$fusionDst = Join-Path $APP "fusion"
+if (-not (Test-Path (Join-Path $fusionSrc "index.html"))) { throw "Missing KK Fusion source: $fusionSrc" }
+if (Test-Path $fusionDst) { Remove-Item $fusionDst -Recurse -Force }
+Copy-Item $fusionSrc $fusionDst -Recurse -Force
+Write-Host "    KK Fusion bundled: $fusionDst"
+
 # 页面标题：上游 index.html 里写死 <title>DeepSeek Harness</title>，
 # 这是浏览器标签页 / 任务栏 / 窗口标题里用户唯一能看到的一行字，必须一起换掉。
 $indexHtml = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-web-frontend\dist\index.html"

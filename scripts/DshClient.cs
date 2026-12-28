@@ -6,12 +6,21 @@
 //   * 修复刷新失效：每次刷新都重新从 service.log 读取最新 token URL 再导航（不再用旧地址）；
 //   * 支持 F5 / Ctrl+R 刷新、Ctrl+Shift+R 重启服务、F12 开发者工具；消息横幅提示。
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
 
 namespace DshGo
 {
@@ -22,6 +31,32 @@ namespace DshGo
         static MainForm _mainForm;
         static bool _serviceOnline;
         static string _serviceText = "服务连接中…";
+        static string _workspace = "";
+        static string _oauthResult = "";
+        static TcpListener _oauthListener;
+        static readonly object _oauthLock = new object();
+        internal const string FusionUrl = "https://kkgo.fusion/index.html";
+        static readonly Color FusionBg = Color.FromArgb(238, 242, 247);
+
+        static bool LoadFusionMode()
+        {
+            try
+            {
+                string p = Path.Combine(Program.DataDir, "ui-mode.txt");
+                return File.Exists(p) && File.ReadAllText(p).Trim().ToLowerInvariant() == "fusion";
+            }
+            catch { return false; }
+        }
+
+        static void SaveFusionMode(bool fusion)
+        {
+            try
+            {
+                Directory.CreateDirectory(Program.DataDir);
+                File.WriteAllText(Path.Combine(Program.DataDir, "ui-mode.txt"), fusion ? "fusion" : "native", Encoding.UTF8);
+            }
+            catch { }
+        }
 
         /// <summary>由 TrayApp 注入：返回 service.log 里最新的带 token 地址。</summary>
         internal static Func<string> UrlProvider;
@@ -153,6 +188,12 @@ namespace DshGo
             internal Action LibraryClicked;
             internal Action HealthClicked;
             internal Action SettingsClicked;
+            internal Action ModeClicked;
+            internal Action MinimizeClicked;
+            internal Action MaximizeClicked;
+            internal Action CloseClicked;
+            internal bool FusionMode;
+            internal bool IsMaximized;
             internal bool Online;
             internal string StatusText = "服务连接中…";
             internal Icon AppIcon;
@@ -162,22 +203,36 @@ namespace DshGo
             readonly Btn[] _btns = new Btn[]
             {
                 new Btn { Key = "settings", Label = "设置", Icon = "settings" },
-                new Btn { Key = "health",   Label = "健康中心", Icon = "health" },
+                new Btn { Key = "health",   Label = "健康", Icon = "health" },
                 new Btn { Key = "library",  Label = "项目库", Icon = "projects" },
                 new Btn { Key = "restart",  Label = "重启", Icon = "restart" },
                 new Btn { Key = "refresh",  Label = "刷新", Icon = "refresh" },
                 new Btn { Key = "update",   Label = "更新中心", Icon = null, Accent = true }
             };
             int _hotKey = -1;
+            int _hotCap = -1;
+            int _hotMode = 0;
+            int _downCap = -1;
+            bool _downMode;
+            Rectangle _modeRect;
+            readonly Rectangle[] _capRects = new Rectangle[3];
+
+            const int CapW = 132;
+
+            [DllImport("user32.dll")] static extern bool ReleaseCapture();
+            [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, IntPtr lParam);
+            const int WM_NCLBUTTONDOWN = 0xA1;
+            const int HTCAPTION = 2;
 
             internal AuroraToolbar()
             {
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
                     | ControlStyles.ResizeRedraw, true);
-                Height = 58;
+                Height = 52;
                 Dock = DockStyle.Top;
+                BackColor = FusionBg;
                 Cursor = Cursors.Default;
-                try { _brandBmp = Aurora.LoadBrandBitmap(36); } catch { }
+                try { _brandBmp = Aurora.LoadBrandBitmap(32); } catch { }
             }
 
             internal void SetState(bool online, string text)
@@ -189,16 +244,25 @@ namespace DshGo
 
             void LayoutButtons()
             {
-                int right = Width - 16;
+                // 最右侧预留给自绘的最小化 / 最大化 / 关闭按钮（与标题栏融为一体）
+                int capLeft = Width - CapW;
+                for (int i = 0; i < 3; i++)
+                    _capRects[i] = new Rectangle(capLeft + i * 44, 0, 44, Height);
+                int right = capLeft - 8;
                 int y = (Height - 32) / 2;
                 for (int i = 0; i < _btns.Length; i++)
                 {
                     var b = _btns[i];
-                    int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? 24 : 44);
+                    int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? 22 : 34);
                     if (b.Accent) w += 8;
                     b.Rect = new Rectangle(right - w, y, w, 32);
-                    right -= w + 6;
+                    right -= w + 5;
                 }
+                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + 6;
+                int verW = TextRenderer.MeasureText("v" + Program.AppVersion, Aurora.FontTiny).Width + 16;
+                string st0 = Online ? "在线" : (StatusText != null && StatusText.Contains("启动") ? "启动中…" : "离线");
+                int stW = TextRenderer.MeasureText(st0, Aurora.FontTiny).Width + 28;
+                _modeRect = new Rectangle(14 + 32 + 8 + brandW + verW + stW + 24, (Height - 28) / 2, 116, 28);
             }
 
             protected override void OnResize(EventArgs e)
@@ -212,10 +276,12 @@ namespace DshGo
             {
                 base.OnMouseMove(e);
                 int hit = HitTest(e.Location);
-                if (hit != _hotKey)
+                int cap = CapHit(e.Location);
+                int mode = _modeRect.Contains(e.Location) ? 1 : 0;
+                if (hit != _hotKey || cap != _hotCap || mode != _hotMode)
                 {
-                    _hotKey = hit;
-                    Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+                    _hotKey = hit; _hotCap = cap; _hotMode = mode;
+                    Cursor = (hit >= 0 || cap >= 0 || mode == 1) ? Cursors.Hand : Cursors.Default;
                     Invalidate();
                 }
             }
@@ -223,7 +289,10 @@ namespace DshGo
             protected override void OnMouseLeave(EventArgs e)
             {
                 base.OnMouseLeave(e);
-                if (_hotKey != -1) { _hotKey = -1; Cursor = Cursors.Default; Invalidate(); }
+                if (_hotKey != -1 || _hotCap != -1 || _hotMode != 0)
+                {
+                    _hotKey = -1; _hotCap = -1; _hotMode = 0; Cursor = Cursors.Default; Invalidate();
+                }
             }
 
             int HitTest(Point p)
@@ -233,16 +302,71 @@ namespace DshGo
                 return -1;
             }
 
+            int CapHit(Point p)
+            {
+                for (int i = 0; i < 3; i++)
+                    if (_capRects[i].Contains(p)) return i;
+                return -1;
+            }
+
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left) return;
+                int cap = CapHit(e.Location);
+                if (cap >= 0) { _downCap = cap; Invalidate(); return; }
+                if (_modeRect.Contains(e.Location)) { _downMode = true; Invalidate(); return; }
                 int hit = HitTest(e.Location);
-                if (hit >= 0 && e.Button == MouseButtons.Left) { _btns[hit].Down = true; Invalidate(); }
+                if (hit >= 0) { _btns[hit].Down = true; Invalidate(); return; }
+                // 空白区域 = 窗口标题栏：拖动窗口
+                try
+                {
+                    var form = FindForm();
+                    if (form != null)
+                    {
+                        ReleaseCapture();
+                        SendMessage(form.Handle, WM_NCLBUTTONDOWN, HTCAPTION, IntPtr.Zero);
+                    }
+                }
+                catch { }
+            }
+
+            protected override void OnMouseDoubleClick(MouseEventArgs e)
+            {
+                base.OnMouseDoubleClick(e);
+                if (e.Button == MouseButtons.Left && HitTest(e.Location) < 0 && CapHit(e.Location) < 0 && !_modeRect.Contains(e.Location))
+                {
+                    try { if (MaximizeClicked != null) MaximizeClicked(); } catch { }
+                }
             }
 
             protected override void OnMouseUp(MouseEventArgs e)
             {
                 base.OnMouseUp(e);
+                if (_downCap >= 0)
+                {
+                    int cap = CapHit(e.Location);
+                    int down = _downCap;
+                    _downCap = -1; Invalidate();
+                    if (cap == down && e.Button == MouseButtons.Left)
+                    {
+                        try
+                        {
+                            if (down == 0 && MinimizeClicked != null) MinimizeClicked();
+                            else if (down == 1 && MaximizeClicked != null) MaximizeClicked();
+                            else if (down == 2 && CloseClicked != null) CloseClicked();
+                        }
+                        catch { }
+                    }
+                    return;
+                }
+                if (_downMode)
+                {
+                    bool inside = _modeRect.Contains(e.Location);
+                    _downMode = false; Invalidate();
+                    if (inside && e.Button == MouseButtons.Left) { try { if (ModeClicked != null) ModeClicked(); } catch { } }
+                    return;
+                }
                 int hit = HitTest(e.Location);
                 for (int i = 0; i < _btns.Length; i++)
                 {
@@ -271,36 +395,56 @@ namespace DshGo
             {
                 var g = e.Graphics;
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var bg = new SolidBrush(Color.White)) g.FillRectangle(bg, 0, 0, Width, Height);
-                using (var line = new Pen(Aurora.Line)) g.DrawLine(line, 0, Height - 1, Width, Height - 1);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                using (var bg = new SolidBrush(FusionBg)) g.FillRectangle(bg, 0, 0, Width, Height);
 
-                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态
-                int x = 16;
+                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态 + 模式切换
+                int x = 14;
                 if (_brandBmp != null)
                 {
                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(_brandBmp, x, (Height - 36) / 2, 36, 36);
+                    g.DrawImage(_brandBmp, x, (Height - 32) / 2, 32, 32);
                 }
-                x += 46;
-                Aurora.DrawText(g, "KK Go", Aurora.FontTitle, Aurora.Text, new Rectangle(x, 9, 108, 26), StringAlignment.Near, StringAlignment.Center);
-                x += 88;
+                x += 42;
+                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + 6;
+                Aurora.DrawText(g, "KK Go", Aurora.FontTitle, Aurora.Text, new Rectangle(x, 8, brandW, 26), StringAlignment.Near, StringAlignment.Center);
+                x += brandW;
                 string ver = "v" + Program.AppVersion;
                 int vw = TextRenderer.MeasureText(ver, Aurora.FontTiny).Width + 16;
-                var vr = new Rectangle(x, 17, vw, 22);
-                Aurora.FillRound(g, vr, 11, Aurora.SoftBlue);
+                var vr = new Rectangle(x, 16, vw, 21);
+                Aurora.FillRound(g, vr, 10, Aurora.SoftBlue);
                 Aurora.DrawText(g, ver, Aurora.FontTiny, Aurora.AccentDeep, vr, StringAlignment.Center, StringAlignment.Center);
-                x += vw + 8;
+                x += vw + 7;
 
                 string st = Online ? "在线" : (StatusText != null && StatusText.Contains("启动") ? "启动中…" : "离线");
-                int sw = TextRenderer.MeasureText(st, Aurora.FontTiny).Width + 30;
-                var sr = new Rectangle(x, 17, sw, 22);
-                Aurora.FillRound(g, sr, 11, Online ? Aurora.SoftGreen : Aurora.SoftAmber);
+                int sw = TextRenderer.MeasureText(st, Aurora.FontTiny).Width + 28;
+                var sr = new Rectangle(x, 16, sw, 21);
+                Aurora.FillRound(g, sr, 10, Online ? Aurora.SoftGreen : Aurora.SoftAmber);
                 using (var dot = new SolidBrush(Online ? Aurora.Green : Aurora.Amber))
-                    g.FillEllipse(dot, sr.X + 9, sr.Y + 8, 6, 6);
+                    g.FillEllipse(dot, sr.X + 8, sr.Y + 8, 6, 6);
                 Aurora.DrawText(g, st, Aurora.FontTiny, Online ? Color.FromArgb(21, 132, 82) : Color.FromArgb(178, 112, 8),
-                    new Rectangle(sr.X + 19, sr.Y, sr.Width - 22, sr.Height), StringAlignment.Center, StringAlignment.Center);
+                    new Rectangle(sr.X + 17, sr.Y, sr.Width - 20, sr.Height), StringAlignment.Center, StringAlignment.Center);
 
-                // 右侧按钮
+                // 模式切换胶囊：融合工作台 <-> 原生 DSH
+                var mr = _modeRect;
+                bool mHover = _hotMode == 1;
+                Color mbg = FusionMode ? Color.FromArgb(52, 130, 255) : (mHover ? Color.FromArgb(222, 235, 255) : Color.White);
+                Aurora.FillRound(g, mr, 10, mbg);
+                Aurora.DrawRound(g, mr, 10, FusionMode ? Aurora.Accent : (mHover ? Color.FromArgb(160, 197, 255) : Color.FromArgb(222, 228, 240)), 1f);
+                string ml = FusionMode ? "原生 DSH" : "融合工作台";
+                Color mtc = FusionMode ? Color.White : Aurora.AccentDeep;
+                // 小图标：四角星
+                float mcx = mr.X + 15f, mcy = mr.Y + mr.Height / 2f;
+                using (var mp = new Pen(mtc, 1.5f))
+                {
+                    g.DrawLine(mp, mcx, mcy - 5f, mcx, mcy + 5f);
+                    g.DrawLine(mp, mcx - 5f, mcy, mcx + 5f, mcy);
+                    g.DrawLine(mp, mcx - 3f, mcy - 3f, mcx + 3f, mcy + 3f);
+                    g.DrawLine(mp, mcx - 3f, mcy + 3f, mcx + 3f, mcy - 3f);
+                }
+                Aurora.DrawText(g, ml, Aurora.FontTiny, mtc, new Rectangle(mr.X + 24, mr.Y, mr.Width - 28, mr.Height), StringAlignment.Center, StringAlignment.Center);
+
+                // 右侧功能按钮
                 for (int i = 0; i < _btns.Length; i++)
                 {
                     var b = _btns[i];
@@ -316,16 +460,53 @@ namespace DshGo
                     }
                     else
                     {
-                        Color bgc = b.Down ? Color.FromArgb(219, 234, 255) : (hover ? Aurora.SoftBlue : Color.FromArgb(246, 248, 252));
+                        Color bgc = b.Down ? Color.FromArgb(214, 231, 255) : (hover ? Aurora.SoftBlue : Color.White);
                         Aurora.FillRound(g, r, 10, bgc);
-                        Aurora.DrawRound(g, r, 10, hover ? Color.FromArgb(184, 213, 255) : Aurora.Line, 1f);
+                        Aurora.DrawRound(g, r, 10, hover ? Color.FromArgb(184, 213, 255) : Color.FromArgb(225, 231, 241), 1f);
                         Color tc = hover ? Aurora.AccentDeep : Aurora.Text;
                         if (!string.IsNullOrEmpty(b.Icon))
                         {
-                            KKIcons.Draw(g, b.Icon, new RectangleF(r.X + 10, r.Y + (r.Height - 15) / 2f, 15, 15), hover ? Aurora.Accent : Aurora.SubText, 1.6f);
-                            Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + 29, r.Y, r.Width - 34, r.Height), StringAlignment.Center, StringAlignment.Center);
+                            KKIcons.Draw(g, b.Icon, new RectangleF(r.X + 9, r.Y + (r.Height - 15) / 2f, 15, 15), hover ? Aurora.Accent : Aurora.SubText, 1.6f);
+                            Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + 27, r.Y, r.Width - 31, r.Height), StringAlignment.Center, StringAlignment.Center);
                         }
                         else Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, r, StringAlignment.Center, StringAlignment.Center);
+                    }
+                }
+
+                // 自绘窗口控制按钮（最小化 / 最大化·还原 / 关闭）
+                for (int i = 0; i < 3; i++)
+                {
+                    var cr = _capRects[i];
+                    bool hover = _hotCap == i || _downCap == i;
+                    Color ic = Aurora.Text;
+                    if (i == 2 && hover)
+                    {
+                        using (var rb = new SolidBrush(Color.FromArgb(232, 17, 35))) g.FillRectangle(rb, cr);
+                        ic = Color.White;
+                    }
+                    else if (hover)
+                    {
+                        using (var hb = new SolidBrush(Color.FromArgb(220, 226, 236))) g.FillRectangle(hb, cr);
+                    }
+                    float cx = cr.X + cr.Width / 2f, cy = cr.Y + cr.Height / 2f;
+                    using (var pen = new Pen(ic, 1.25f))
+                    {
+                        pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                        if (i == 0) g.DrawLine(pen, cx - 5f, cy, cx + 5f, cy);
+                        else if (i == 1)
+                        {
+                            if (IsMaximized)
+                            {
+                                g.DrawRectangle(pen, cx - 5f, cy - 3.5f, 8f, 8f);
+                                g.DrawLines(pen, new PointF[] { new PointF(cx - 3f, cy - 4.5f), new PointF(cx + 4.5f, cy - 4.5f), new PointF(cx + 4.5f, cy + 3f) });
+                            }
+                            else g.DrawRectangle(pen, cx - 5f, cy - 5f, 10f, 10f);
+                        }
+                        else
+                        {
+                            g.DrawLine(pen, cx - 5f, cy - 5f, cx + 5f, cy + 5f);
+                            g.DrawLine(pen, cx - 5f, cy + 5f, cx + 5f, cy - 5f);
+                        }
                     }
                 }
             }
@@ -339,34 +520,45 @@ namespace DshGo
             readonly Control _webHost;
             readonly Panel _webHostPanel;
             readonly Label _banner;
-            readonly Timer _bannerTimer;
+            readonly System.Windows.Forms.Timer _bannerTimer;
             readonly AuroraToolbar _toolbar;
             Type _webViewType;
             Control _webCtl;
+            CoreWebView2 _core;
             bool _ready;
+            bool _fusionMode;
 
             internal MainForm(string url, string title, Icon icon)
             {
                 Name = "DshWindow";
-                Text = string.IsNullOrEmpty(title) ? "KK Go" : title;
+                _fusionMode = LoadFusionMode();
+                Text = _fusionMode ? "KK Go · 融合工作台" : "KK Go";
                 Icon = icon;
-                BackColor = Aurora.BgDeep;
+                FormBorderStyle = FormBorderStyle.None;
+                Padding = new Padding(4, 4, 4, 4);
+                BackColor = FusionBg;
                 StartPosition = FormStartPosition.CenterScreen;
                 Width = 1380;
                 Height = 880;
-                MinimumSize = new Size(1000, 660);
+                MinimumSize = new Size(980, 660);
+                MaximizedBounds = Screen.FromPoint(Cursor.Position).WorkingArea;
                 DoubleBuffered = true;
 
                 _toolbar = new AuroraToolbar();
                 _toolbar.AppIcon = icon;
                 _toolbar.Online = _serviceOnline;
                 _toolbar.StatusText = _serviceText;
+                _toolbar.FusionMode = _fusionMode;
                 _toolbar.RefreshClicked = delegate { RefreshFromUrl(true); };
                 _toolbar.RestartClicked = delegate { if (RestartHandler != null) RestartHandler(); };
                 _toolbar.UpdateCenterClicked = delegate { if (OpenUpdateCenterHandler != null) OpenUpdateCenterHandler(); };
                 _toolbar.LibraryClicked = delegate { if (ProjectLibraryHandler != null) ProjectLibraryHandler(); };
                 _toolbar.HealthClicked = delegate { if (HealthCenterHandler != null) HealthCenterHandler(); };
                 _toolbar.SettingsClicked = delegate { RunWebScript("window.__kkgoOpenSettings && window.__kkgoOpenSettings()"); };
+                _toolbar.ModeClicked = delegate { SetFusionMode(!_fusionMode); };
+                _toolbar.MinimizeClicked = delegate { WindowState = FormWindowState.Minimized; };
+                _toolbar.MaximizeClicked = delegate { ToggleMaximize(); };
+                _toolbar.CloseClicked = delegate { Close(); };
 
                 _banner = new Label();
                 _banner.Dock = DockStyle.Top;
@@ -377,13 +569,13 @@ namespace DshGo
                 _banner.Font = Aurora.FontBold;
                 _banner.TextAlign = ContentAlignment.MiddleLeft;
                 _banner.Padding = new Padding(18, 0, 0, 0);
-                _bannerTimer = new Timer();
+                _bannerTimer = new System.Windows.Forms.Timer();
                 _bannerTimer.Interval = 5000;
                 _bannerTimer.Tick += delegate { _bannerTimer.Stop(); _banner.Visible = false; };
 
                 _webHostPanel = new Panel();
                 _webHostPanel.Dock = DockStyle.Fill;
-                _webHostPanel.BackColor = Aurora.BgDeep;
+                _webHostPanel.BackColor = FusionBg;
 
                 Controls.Add(_webHostPanel);
                 Controls.Add(_banner);
@@ -399,6 +591,93 @@ namespace DshGo
             {
                 base.OnHandleCreated(e);
                 Aurora.ApplyHyperChrome(Handle);
+                try
+                {
+                    // 关闭系统原生标题栏的边框与阴影叠加（无边框自绘标题栏）
+                    MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
+                }
+                catch { }
+            }
+
+            protected override void OnResize(EventArgs e)
+            {
+                base.OnResize(e);
+                if (_toolbar != null)
+                {
+                    _toolbar.IsMaximized = WindowState == FormWindowState.Maximized;
+                    _toolbar.Invalidate();
+                }
+            }
+
+            void ToggleMaximize()
+            {
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    WindowState = FormWindowState.Normal;
+                }
+                else
+                {
+                    try { MaximizedBounds = Screen.FromHandle(Handle).WorkingArea; } catch { }
+                    WindowState = FormWindowState.Maximized;
+                }
+                _toolbar.IsMaximized = WindowState == FormWindowState.Maximized;
+                _toolbar.Invalidate();
+            }
+
+            internal void SetFusionMode(bool fusion)
+            {
+                if (IsDisposed) return;
+                _fusionMode = fusion;
+                SaveFusionMode(fusion);
+                _toolbar.FusionMode = fusion;
+                _toolbar.Invalidate();
+                Text = fusion ? "KK Go · 融合工作台" : "KK Go";
+                if (!_ready) return;
+                if (fusion)
+                {
+                    NavigateCore(FusionUrl);
+                    Program.Log("界面模式：融合工作台");
+                }
+                else
+                {
+                    string fresh = _lastUrl;
+                    if (UrlProvider != null)
+                    {
+                        try { string u = UrlProvider(); if (!string.IsNullOrEmpty(u)) { fresh = u; _lastUrl = u; } }
+                        catch { }
+                    }
+                    NavigateCore(fresh);
+                    Program.Log("界面模式：原生 DSH");
+                }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                const int WM_NCHITTEST = 0x0084;
+                if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal)
+                {
+                    base.WndProc(ref m);
+                    if ((int)m.Result == 1)
+                    {
+                        long lp = m.LParam.ToInt64();
+                        int sx = (short)(lp & 0xFFFF);
+                        int sy = (short)((lp >> 16) & 0xFFFF);
+                        Point p = PointToClient(new Point(sx, sy));
+                        int b = 5;
+                        bool left = p.X < b, right = p.X >= ClientSize.Width - b;
+                        bool top = p.Y < b, bottom = p.Y >= ClientSize.Height - b;
+                        if (left && top) m.Result = (IntPtr)13;
+                        else if (right && top) m.Result = (IntPtr)14;
+                        else if (left && bottom) m.Result = (IntPtr)16;
+                        else if (right && bottom) m.Result = (IntPtr)17;
+                        else if (left) m.Result = (IntPtr)10;
+                        else if (right) m.Result = (IntPtr)11;
+                        else if (top) m.Result = (IntPtr)12;
+                        else if (bottom) m.Result = (IntPtr)15;
+                    }
+                    return;
+                }
+                base.WndProc(ref m);
             }
 
             void InitializeWebView()
@@ -439,7 +718,8 @@ namespace DshGo
                             {
                                 if (IsDisposed) return;
                                 _ready = true;
-                                NavigateCore(_lastUrl);
+                                SetupBridge(ctl);
+                                NavigateCore(_fusionMode ? FusionUrl : _lastUrl);
                             };
                             if (ctl.InvokeRequired) ctl.BeginInvoke(navigate);
                             else navigate();
@@ -452,6 +732,384 @@ namespace DshGo
                     Program.Log("WebView2 初始化失败，回退浏览器: " + ex.Message);
                     try { FallbackToBrowser(_lastUrl); } catch { }
                 }
+            }
+
+            // ============================================================
+            // KK Fusion 桥接：WebView2 页面 <-> 本机能力（文件、终端、HTTP、OAuth）
+            // ============================================================
+            static readonly JavaScriptSerializer BridgeJson = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+
+            void SetupBridge(Control ctl)
+            {
+                try
+                {
+                    var prop = ctl.GetType().GetProperty("CoreWebView2");
+                    var coreObj = prop != null ? prop.GetValue(ctl, null) : null;
+                    _core = coreObj as CoreWebView2;
+                    if (_core == null)
+                    {
+                        Program.Log("WebView2 Core 对象不可用，Fusion 桥接未启用");
+                        return;
+                    }
+                    _core.WebMessageReceived += OnWebMessageReceived;
+                    try { _core.Settings.IsStatusBarEnabled = false; } catch { }
+                    try
+                    {
+                        string fusionDir = Path.Combine(Program.AppDir, "fusion");
+                        Directory.CreateDirectory(fusionDir);
+                        _core.SetVirtualHostNameToFolderMapping("kkgo.fusion", fusionDir, CoreWebView2HostResourceAccessKind.Allow);
+                        Program.Log("Fusion 虚拟主机映射: " + fusionDir);
+                    }
+                    catch (Exception ex) { Program.Log("Fusion 虚拟主机映射失败: " + ex.Message); }
+                }
+                catch (Exception ex) { Program.Log("SetupBridge 失败: " + ex.Message); }
+            }
+
+            void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+            {
+                string raw = null;
+                try { raw = e.TryGetWebMessageAsString(); } catch { }
+                if (string.IsNullOrEmpty(raw)) return;
+                Dictionary<string, object> msg;
+                try { msg = BridgeJson.Deserialize<Dictionary<string, object>>(raw); }
+                catch { return; }
+                if (msg == null) return;
+                object id = null; msg.TryGetValue("id", out id);
+                string method = StrOf(msg, "method");
+                Dictionary<string, object> prm = null;
+                object po; if (msg.TryGetValue("params", out po)) prm = po as Dictionary<string, object>;
+                if (prm == null) prm = new Dictionary<string, object>();
+
+                try
+                {
+                    if (method == "pickWorkspace") { ReplyBridge(id, HandlePickWorkspace()); return; }
+                    if (method == "switchMode") { string mode = StrOf(prm, "mode"); SetFusionMode(mode == "fusion"); ReplyBridge(id, Ok()); return; }
+                    if (method == "oauthStart") { StartOAuth(StrOf(prm, "authUrl"), IntOf(prm, "port", 53682)); ReplyBridge(id, Ok()); return; }
+                    if (method == "oauthCancel") { CancelOAuth(); ReplyBridge(id, Ok()); return; }
+                    if (method == "oauthPoll") { ReplyBridge(id, HandleOAuthPoll()); return; }
+                    if (method == "info") { ReplyBridge(id, HandleInfo()); return; }
+                    if (method == "openExternal") { string u = StrOf(prm, "url"); if (u.StartsWith("https://") || u.StartsWith("http://")) { try { Process.Start(u); } catch { } } ReplyBridge(id, Ok()); return; }
+                    if (method == "dshInfo") { ReplyBridge(id, HandleDshInfo()); return; }
+                }
+                catch (Exception ex) { ReplyBridgeError(id, ex.Message); return; }
+
+                Task.Run((Action)delegate
+                {
+                    try
+                    {
+                        Dictionary<string, object> result = null;
+                        if (method == "listDir") result = HandleListDir(StrOf(prm, "path"));
+                        else if (method == "readFile") result = HandleReadFile(StrOf(prm, "path"));
+                        else if (method == "writeFile") result = HandleWriteFile(StrOf(prm, "path"), StrOf(prm, "content"));
+                        else if (method == "runShell") result = HandleRunShell(StrOf(prm, "command"), StrOf(prm, "cwd"));
+                        else if (method == "http") result = HandleHttp(prm);
+                        else result = Fail("未知桥接方法: " + method);
+                        ReplyBridge(id, result);
+                    }
+                    catch (Exception ex) { ReplyBridgeError(id, ex.Message); }
+                });
+            }
+
+            static Dictionary<string, object> Ok() { return new Dictionary<string, object> { { "ok", true } }; }
+            static Dictionary<string, object> Fail(string err) { return new Dictionary<string, object> { { "ok", false }, { "error", err ?? "unknown" } }; }
+            static string StrOf(Dictionary<string, object> d, string k)
+            {
+                object v; if (d != null && d.TryGetValue(k, out v) && v != null) return Convert.ToString(v); return "";
+            }
+            static int IntOf(Dictionary<string, object> d, string k, int def)
+            {
+                object v; if (d != null && d.TryGetValue(k, out v) && v != null) { try { return Convert.ToInt32(v); } catch { } } return def;
+            }
+
+            void ReplyBridge(object id, Dictionary<string, object> result)
+            {
+                var env = new Dictionary<string, object> { { "id", id }, { "ok", true }, { "result", result } };
+                string json = BridgeJson.Serialize(env);
+                PostBridgeJson(json);
+            }
+
+            void ReplyBridgeError(object id, string error)
+            {
+                var env = new Dictionary<string, object> { { "id", id }, { "ok", false }, { "error", error ?? "error" } };
+                PostBridgeJson(BridgeJson.Serialize(env));
+            }
+
+            void PostBridgeJson(string json)
+            {
+                try
+                {
+                    if (IsDisposed) return;
+                    if (InvokeRequired) { BeginInvoke(new Action(delegate { PostBridgeJson(json); })); return; }
+                    if (_core != null) _core.PostWebMessageAsJson(json);
+                }
+                catch { }
+            }
+
+            Dictionary<string, object> HandlePickWorkspace()
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "选择 KK Fusion 的工作区文件夹（Agent 只能在此目录内读写与执行命令）";
+                    dlg.ShowNewFolderButton = true;
+                    try { if (!string.IsNullOrEmpty(_workspace)) dlg.SelectedPath = _workspace; } catch { }
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _workspace = dlg.SelectedPath;
+                        return new Dictionary<string, object> { { "ok", true }, { "path", _workspace } };
+                    }
+                }
+                return new Dictionary<string, object> { { "ok", true }, { "path", _workspace }, { "cancelled", true } };
+            }
+
+            Dictionary<string, object> HandleInfo()
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", true }, { "version", Program.AppVersion }, { "appDir", Program.AppDir },
+                    { "dataDir", Program.DataDir }, { "workspace", _workspace ?? "" },
+                    { "fusion", _fusionMode }, { "platform", "desktop" }, { "bridge", true }
+                };
+            }
+
+            Dictionary<string, object> HandleDshInfo()
+            {
+                var plugins = new List<string>();
+                string profile = Path.Combine(Program.DataDir, "profiles", "web");
+                try
+                {
+                    string pj = Path.Combine(profile, "package.json");
+                    if (File.Exists(pj))
+                    {
+                        var root = BridgeJson.Deserialize<Dictionary<string, object>>(File.ReadAllText(pj, Encoding.UTF8));
+                        object depsObj; if (root != null && root.TryGetValue("dependencies", out depsObj))
+                        {
+                            var deps = depsObj as Dictionary<string, object>;
+                            if (deps != null) foreach (var k in deps.Keys) plugins.Add(k);
+                        }
+                    }
+                }
+                catch { }
+                return new Dictionary<string, object> { { "ok", true }, { "plugins", plugins }, { "profileDir", profile } };
+            }
+
+            static string EnsureInsideWorkspace(string rel)
+            {
+                if (string.IsNullOrEmpty(_workspace)) throw new Exception("还没有选择工作区，请先点击左上角工作区按钮选择文件夹");
+                string root = Path.GetFullPath(_workspace).TrimEnd('\\');
+                string full = string.IsNullOrEmpty(rel) ? root : (Path.IsPathRooted(rel) ? Path.GetFullPath(rel) : Path.GetFullPath(Path.Combine(root, rel)));
+                if (!(string.Equals(full, root, StringComparison.OrdinalIgnoreCase) || full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("路径超出当前工作区范围: " + rel);
+                return full;
+            }
+
+            Dictionary<string, object> HandleListDir(string rel)
+            {
+                string dir = EnsureInsideWorkspace(rel);
+                if (!Directory.Exists(dir)) throw new Exception("目录不存在: " + rel);
+                var entries = new List<Dictionary<string, object>>();
+                var di = new DirectoryInfo(dir);
+                var items = new List<FileSystemInfo>();
+                items.AddRange(di.GetDirectories());
+                items.AddRange(di.GetFiles());
+                items.Sort(delegate (FileSystemInfo a, FileSystemInfo b)
+                {
+                    int ad = (a is DirectoryInfo) ? 0 : 1, bd = (b is DirectoryInfo) ? 0 : 1;
+                    if (ad != bd) return ad - bd;
+                    return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                });
+                int count = 0;
+                foreach (var it in items)
+                {
+                    if (count++ >= 400) break;
+                    var f = it as FileInfo;
+                    entries.Add(new Dictionary<string, object>
+                    {
+                        { "name", it.Name }, { "isDir", it is DirectoryInfo },
+                        { "size", f != null ? f.Length : 0 },
+                        { "mtime", it.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }
+                    });
+                }
+                return new Dictionary<string, object> { { "ok", true }, { "root", _workspace }, { "path", rel ?? "" }, { "entries", entries } };
+            }
+
+            Dictionary<string, object> HandleReadFile(string rel)
+            {
+                string full = EnsureInsideWorkspace(rel);
+                if (!File.Exists(full)) throw new Exception("文件不存在: " + rel);
+                var fi = new FileInfo(full);
+                if (fi.Length > 2000000) throw new Exception("文件过大（>2MB），请用终端查看");
+                string text = File.ReadAllText(full, Encoding.UTF8);
+                bool truncated = text.Length > 400000;
+                if (truncated) text = text.Substring(0, 400000);
+                return new Dictionary<string, object> { { "ok", true }, { "content", text }, { "truncated", truncated }, { "size", fi.Length } };
+            }
+
+            Dictionary<string, object> HandleWriteFile(string rel, string content)
+            {
+                string full = EnsureInsideWorkspace(rel);
+                string parent = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                File.WriteAllText(full, content ?? "", new UTF8Encoding(false));
+                return new Dictionary<string, object> { { "ok", true }, { "path", rel }, { "bytes", Encoding.UTF8.GetByteCount(content ?? "") } };
+            }
+
+            Dictionary<string, object> HandleRunShell(string command, string cwdRel)
+            {
+                if (string.IsNullOrEmpty(command)) return Fail("命令为空");
+                string cwd = EnsureInsideWorkspace(cwdRel);
+                if (!Directory.Exists(cwd)) cwd = Path.GetFullPath(_workspace);
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/d /s /c \"chcp 65001>nul & " + command + "\"",
+                    WorkingDirectory = cwd,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                var p = Process.Start(psi);
+                var outMs = new MemoryStream(); var errMs = new MemoryStream();
+                var tOut = p.StandardOutput.BaseStream.CopyToAsync(outMs);
+                var tErr = p.StandardError.BaseStream.CopyToAsync(errMs);
+                bool exited = p.WaitForExit(90000);
+                if (!exited) { try { p.Kill(); } catch { } }
+                string stdout = "", stderr = "";
+                try { tOut.Wait(2000); stdout = DecodeConsoleBytes(outMs.ToArray()); } catch { }
+                try { tErr.Wait(2000); stderr = DecodeConsoleBytes(errMs.ToArray()); } catch { }
+                string output = (stdout + (string.IsNullOrEmpty(stderr) ? "" : "\n[stderr]\n" + stderr)).Trim();
+                bool truncated = output.Length > 40000;
+                if (truncated) output = output.Substring(0, 40000) + "\n…（输出过长已截断）";
+                return new Dictionary<string, object> { { "ok", true }, { "exitCode", exited ? p.ExitCode : -1 }, { "output", output }, { "truncated", truncated }, { "cwd", cwd } };
+            }
+
+            static string DecodeConsoleBytes(byte[] b)
+            {
+                if (b == null || b.Length == 0) return "";
+                try { return new UTF8Encoding(false, true).GetString(b).TrimStart('\uFEFF'); } catch { }
+                try { return Encoding.GetEncoding(936).GetString(b); } catch { }
+                return Encoding.UTF8.GetString(b);
+            }
+
+            Dictionary<string, object> HandleHttp(Dictionary<string, object> prm)
+            {
+                string method = StrOf(prm, "method").ToUpperInvariant();
+                if (string.IsNullOrEmpty(method)) method = "GET";
+                string url = StrOf(prm, "url");
+                if (!(url.StartsWith("http://") || url.StartsWith("https://"))) throw new Exception("只允许 http/https 地址");
+                int timeoutSec = IntOf(prm, "timeoutSec", 90);
+                if (timeoutSec < 5) timeoutSec = 5;
+                if (timeoutSec > 600) timeoutSec = 600;
+                if (method == "GET" && prm.ContainsKey("query") && prm["query"] is Dictionary<string, object>)
+                {
+                    var q = new List<string>();
+                    foreach (var kv in (Dictionary<string, object>)prm["query"])
+                        q.Add(Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(Convert.ToString(kv.Value)));
+                    if (q.Count > 0) url += (url.Contains("?") ? "&" : "?") + string.Join("&", q.ToArray());
+                }
+                try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } catch { }
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = method;
+                req.Timeout = timeoutSec * 1000;
+                req.ReadWriteTimeout = timeoutSec * 1000;
+                req.AllowAutoRedirect = true;
+                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                object hObj; Dictionary<string, object> headers = null;
+                if (prm.TryGetValue("headers", out hObj)) headers = hObj as Dictionary<string, object>;
+                if (headers != null)
+                {
+                    foreach (var kv in headers)
+                    {
+                        string v = Convert.ToString(kv.Value); if (v == null) continue;
+                        string k = kv.Key;
+                        if (string.Equals(k, "Content-Type", StringComparison.OrdinalIgnoreCase)) req.ContentType = v;
+                        else if (string.Equals(k, "Accept", StringComparison.OrdinalIgnoreCase)) req.Accept = v;
+                        else if (string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase)) req.UserAgent = v;
+                        else if (string.Equals(k, "Referer", StringComparison.OrdinalIgnoreCase) || string.Equals(k, "Origin", StringComparison.OrdinalIgnoreCase)) continue;
+                        else { try { req.Headers[k] = v; } catch { } }
+                    }
+                }
+                string body = StrOf(prm, "body");
+                if (!string.IsNullOrEmpty(body) && method != "GET" && method != "HEAD")
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(body);
+                    req.ContentLength = bytes.Length;
+                    using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+                }
+                HttpWebResponse resp = null;
+                try { resp = (HttpWebResponse)req.GetResponse(); }
+                catch (WebException we) { resp = we.Response as HttpWebResponse; if (resp == null) throw new Exception(we.Message); }
+                string respBody = "";
+                using (resp)
+                using (var rs = resp.GetResponseStream())
+                using (var sr = new StreamReader(rs, Encoding.UTF8))
+                    respBody = sr.ReadToEnd();
+                var rh = new Dictionary<string, object>();
+                foreach (string key in resp.Headers.AllKeys) rh[key] = resp.Headers[key];
+                int status = (int)resp.StatusCode;
+                bool bodyTruncated = respBody.Length > 6000000;
+                if (bodyTruncated) respBody = respBody.Substring(0, 6000000);
+                return new Dictionary<string, object> { { "ok", true }, { "status", status }, { "headers", rh }, { "body", respBody }, { "truncated", bodyTruncated } };
+            }
+
+            static void StartOAuth(string authUrl, int port)
+            {
+                CancelOAuth();
+                lock (_oauthLock) { _oauthResult = ""; }
+                var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                _oauthListener = listener;
+                try { Process.Start(authUrl); } catch { }
+                Task.Run((Action)delegate
+                {
+                    try
+                    {
+                        var deadline = DateTime.UtcNow.AddMinutes(5);
+                        while (DateTime.UtcNow < deadline)
+                        {
+                            if (!listener.Pending()) { Thread.Sleep(60); continue; }
+                            using (var client = listener.AcceptTcpClient())
+                            {
+                                client.ReceiveTimeout = 3000;
+                                var stream = client.GetStream();
+                                var buf = new byte[8192];
+                                int n = 0;
+                                try { n = stream.Read(buf, 0, buf.Length); } catch { }
+                                string req = Encoding.ASCII.GetString(buf, 0, n);
+                                string firstLine = req.Split('\n')[0].Trim();
+                                string path = "/";
+                                var parts = firstLine.Split(' ');
+                                if (parts.Length > 1) path = parts[1];
+                                string body = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>KK Go 授权完成</title><style>body{font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;background:#EEF2F7;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.c{background:#fff;padding:32px 40px;border-radius:20px;box-shadow:0 12px 40px rgba(15,23,42,.12);text-align:center}h1{font-size:20px;margin:0 0 8px;color:#1d2129}p{color:#64748b;margin:0}</style></head><body><div class='c'><h1>KK Go 授权完成</h1><p>可以关闭此页面并返回 KK Go 融合工作台。</p></div></body></html>";
+                                byte[] rb = Encoding.UTF8.GetBytes(body);
+                                byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + rb.Length + "\r\nConnection: close\r\n\r\n");
+                                try { stream.Write(head, 0, head.Length); stream.Write(rb, 0, rb.Length); } catch { }
+                                lock (_oauthLock) { _oauthResult = path; }
+                                return;
+                            }
+                        }
+                        lock (_oauthLock) { _oauthResult = "ERROR:timeout"; }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_oauthLock) { if (string.IsNullOrEmpty(_oauthResult)) _oauthResult = "ERROR:" + ex.Message; }
+                    }
+                });
+            }
+
+            static void CancelOAuth()
+            {
+                try { if (_oauthListener != null) _oauthListener.Stop(); } catch { }
+                _oauthListener = null;
+            }
+
+            static Dictionary<string, object> HandleOAuthPoll()
+            {
+                string r;
+                lock (_oauthLock) { r = _oauthResult; }
+                if (string.IsNullOrEmpty(r)) return new Dictionary<string, object> { { "ok", true }, { "status", "pending" } };
+                if (r.StartsWith("ERROR:")) return new Dictionary<string, object> { { "ok", false }, { "status", "error" }, { "error", r.Substring(6) } };
+                return new Dictionary<string, object> { { "ok", true }, { "status", "done" }, { "callbackPath", r } };
             }
 
             static object CreateEnvironment()
@@ -540,6 +1198,18 @@ namespace DshGo
             internal void RefreshFromUrl(bool userInitiated)
             {
                 if (IsDisposed) return;
+                if (_fusionMode)
+                {
+                    if (!_ready || _webCtl == null)
+                    {
+                        if (userInitiated) ShowBanner("融合工作台正在初始化…", 3000);
+                        return;
+                    }
+                    ReloadCore();
+                    Program.Log("刷新界面（融合工作台）" + (userInitiated ? "：Reload" : ""));
+                    if (userInitiated) ShowBanner("融合工作台已刷新 · " + DateTime.Now.ToString("HH:mm:ss"), 3000);
+                    return;
+                }
                 string fresh = _lastUrl;
                 if (UrlProvider != null)
                 {
