@@ -563,11 +563,15 @@ body:not(.kk-right-open) [class*="P3OORG_session"] { display: none !important; }
 [class*="wSkVaW_root"] { background: radial-gradient(620px 280px at 50% 28%, rgba(52, 130, 255, .075), transparent 72%), var(--kk-surface) !important; }
 body[data-ds-dark-theme] [class*="wSkVaW_root"] { background: radial-gradient(620px 280px at 50% 28%, rgba(76, 147, 255, .16), transparent 72%), var(--kk-surface) !important; }
 .pI_x6G_centerCol { background: var(--kk-surface) !important; }
-.wSkVaW_header { height: 42px !important; min-height: 42px !important; padding: 0 10px 0 12px !important; background: transparent !important; border: none !important; }
-[class*="wSkVaW_header"] button, [class*="wSkVaW_headerCorner"] button {
+.wSkVaW_headerBlank { height: 42px !important; min-height: 42px !important; padding: 0 10px 0 12px !important; background: transparent !important; border: none !important; }
+.wSkVaW_headerBlank button, .wSkVaW_headerCorner button {
   width: 30px !important; height: 30px !important; border-radius: 9px !important; color: var(--kk-text-3) !important;
 }
-[class*="wSkVaW_header"] button:hover { background: var(--kk-surface-2) !important; color: var(--kk-text) !important; }
+.wSkVaW_headerBlank button:hover, .wSkVaW_headerCorner button:hover { background: var(--kk-surface-2) !important; color: var(--kk-text) !important; }
+.wSkVaW_header:not(.wSkVaW_headerBlank) { background: transparent !important; border: none !important; }
+.wSkVaW_crumbs { flex: 1 1 140px !important; min-width: 90px !important; max-width: 260px !important; }
+.wSkVaW_crumbCurrent { display: block !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+.wSkVaW_titleCluster { gap: 4px !important; }
 [class*="wSkVaW_scrollBody"] { background: transparent !important; }
 [class*="wSkVaW_composerStack"] { width: 660px !important; max-width: calc(100% - 44px) !important; }
 
