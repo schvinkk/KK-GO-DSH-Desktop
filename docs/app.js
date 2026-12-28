@@ -1366,7 +1366,11 @@ async function refreshWorkspace() {
   try {
     const info = await Bridge.call('info', {});
     if (info && info.workspace) state.workspace = info.workspace;
-    if (!state.workspace) { renderSidebar(); if (state.view === 'workspace') renderView(); return; }
+    else if (state.workspace) {
+      try { const r = await Bridge.call('setWorkspace', { path: state.workspace }); if (r && r.path) state.workspace = r.path; }
+      catch (e) { state.workspace = ''; save(); toast('之前授权的工作区不可用，请重新选择：' + (e.message || ''), 'err'); }
+    }
+    if (!state.workspace) { ui.ws.error = ''; renderSidebar(); if (state.view === 'workspace') renderView(); return; }
     const r = await Bridge.call('listDir', { path: '' });
     if (r.ok === false) { ui.ws.error = r.error; renderView(); return; }
     ui.ws.listing = { '': r.entries || [] };
@@ -1812,6 +1816,12 @@ async function boot() {
       const info = await Bridge.call('info', {});
       ui.bridgeInfo = info;
       if (info && info.workspace) state.workspace = info.workspace;
+      else if (info && state.workspace) {
+        try { const r = await Bridge.call('setWorkspace', { path: state.workspace }); if (!r || !r.path) state.workspace = ''; }
+        catch (e) { state.workspace = ''; ui.ws.error = '之前授权的工作区不可用，请重新选择文件夹'; }
+      }
+      if (state.workspace && !ui.ws.listing[''] && state.view === 'workspace') { /* 由 refreshWorkspace 读取 */ }
+      save();
       renderSidebar();
       if (state.view === 'chat') renderView();
       if (state.view === 'workspace') refreshWorkspace();

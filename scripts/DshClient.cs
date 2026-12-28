@@ -31,7 +31,31 @@ namespace DshGo
         static MainForm _mainForm;
         static bool _serviceOnline;
         static string _serviceText = "服务连接中…";
-        static string _workspace = "";
+        static string _workspace = LoadWorkspace();
+        static string WorkspaceFile { get { return Path.Combine(Program.DataDir, "fusion-workspace.txt"); } }
+        static string LoadWorkspace()
+        {
+            try
+            {
+                string p = WorkspaceFile;
+                if (File.Exists(p))
+                {
+                    string d = File.ReadAllText(p, Encoding.UTF8).Trim();
+                    if (!string.IsNullOrEmpty(d) && Directory.Exists(d)) return d;
+                }
+            }
+            catch { }
+            return "";
+        }
+        static void SaveWorkspace(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(Program.DataDir);
+                File.WriteAllText(WorkspaceFile, dir ?? "", new UTF8Encoding(false));
+            }
+            catch { }
+        }
         static string _oauthResult = "";
         static TcpListener _oauthListener;
         static readonly object _oauthLock = new object();
@@ -783,6 +807,13 @@ namespace DshGo
                 try
                 {
                     if (method == "pickWorkspace") { ReplyBridge(id, HandlePickWorkspace()); return; }
+                    if (method == "setWorkspace")
+                    {
+                        string p = StrOf(prm, "path");
+                        if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) { _workspace = p; SaveWorkspace(p); ReplyBridge(id, new Dictionary<string, object> { { "ok", true }, { "path", p } }); }
+                        else ReplyBridge(id, Fail("工作区目录不存在：" + p));
+                        return;
+                    }
                     if (method == "switchMode") { string mode = StrOf(prm, "mode"); SetFusionMode(mode == "fusion"); ReplyBridge(id, Ok()); return; }
                     if (method == "oauthStart") { StartOAuth(StrOf(prm, "authUrl"), IntOf(prm, "port", 53682)); ReplyBridge(id, Ok()); return; }
                     if (method == "oauthCancel") { CancelOAuth(); ReplyBridge(id, Ok()); return; }
@@ -855,6 +886,7 @@ namespace DshGo
                     if (dlg.ShowDialog(this) == DialogResult.OK)
                     {
                         _workspace = dlg.SelectedPath;
+                        SaveWorkspace(_workspace);
                         return new Dictionary<string, object> { { "ok", true }, { "path", _workspace } };
                     }
                 }
