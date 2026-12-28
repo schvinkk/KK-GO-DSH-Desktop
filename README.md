@@ -98,7 +98,7 @@ Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.3.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.4.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），发给用户直接安装。GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `start-dsh-3080.bat` | 命令行/PWA 版启动脚本：用**全局 `dsh web`** 启动 3080 端口，避免 `npx` 导致的 profile bundle 解析失败 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |

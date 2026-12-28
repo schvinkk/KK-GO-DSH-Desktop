@@ -487,7 +487,7 @@ namespace DshGo
                     if (Directory.Exists(newBrand)) Directory.Delete(newBrand, true);
                     CopyDir(oldBrand, newBrand, false);
                 }
-                string brandVer = "3.3.0";
+                string brandVer = "3.4.0";
                 string brandPkg = Path.Combine(newBrand, "package.json");
                 if (File.Exists(brandPkg))
                 {
@@ -605,6 +605,78 @@ namespace DshGo
         }
     }
 
+    internal sealed class ConsoleNavItem : Control
+    {
+        internal string IconKind = "spark";
+        internal bool Active;
+        bool _hover;
+        internal ConsoleNavItem()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent; Cursor = Cursors.Hand; TabStop = false; Height = 40;
+            Font = Aurora.FontBase;
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (Active) Aurora.FillRound(g, r, 11, Aurora.SoftBlue);
+            else if (_hover) Aurora.FillRound(g, r, 11, Color.FromArgb(243, 246, 251));
+            var ic = Active ? Aurora.Accent : Color.FromArgb(122, 134, 154);
+            var tc = Active ? Aurora.AccentDeep : Color.FromArgb(76, 86, 104);
+            KKIcons.Draw(g, IconKind, new RectangleF(14, (Height - 18) / 2f, 18, 18), ic, 1.7f);
+            Aurora.DrawText(g, Text, Active ? Aurora.FontBold : Aurora.FontBase, tc,
+                new Rectangle(42, 0, Width - 50, Height), StringAlignment.Near, StringAlignment.Center);
+        }
+    }
+
+    internal sealed class HealthCheckItem
+    {
+        internal string Section;
+        internal string Title;
+        internal string Detail;
+        internal string Status; // ok / warn / fail
+    }
+
+    internal sealed class HealthRow : Control
+    {
+        internal HealthCheckItem Item;
+        internal HealthRow(HealthCheckItem item)
+        {
+            Item = item;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent; Height = 66; TabStop = false;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            Aurora.FillRound(g, r, 14, Color.White);
+            Aurora.DrawRound(g, r, 14, Aurora.Line, 1f);
+            bool ok = Item.Status == "ok";
+            bool warn = Item.Status == "warn";
+            Color fg = ok ? Color.FromArgb(28, 164, 102) : (warn ? Color.FromArgb(205, 138, 16) : Aurora.Red);
+            Color bg = ok ? Aurora.SoftGreen : (warn ? Aurora.SoftAmber : Aurora.SoftRed);
+            var circle = new Rectangle(14, (Height - 28) / 2, 28, 28);
+            Aurora.FillRound(g, circle, 14, bg);
+            KKIcons.Draw(g, ok ? "check" : "warn", new RectangleF(circle.X + 6, circle.Y + 6, 16, 16), fg, 1.8f);
+            int tagW = 0;
+            if (!string.IsNullOrEmpty(Item.Section))
+            {
+                tagW = TextRenderer.MeasureText(Item.Section, Aurora.FontTiny).Width + 16;
+                var tag = new Rectangle(Width - tagW - 14, 14, tagW, 20);
+                Aurora.FillRound(g, tag, 10, Color.FromArgb(244, 247, 251));
+                Aurora.DrawText(g, Item.Section, Aurora.FontTiny, Aurora.Muted, tag, StringAlignment.Center, StringAlignment.Center);
+            }
+            Aurora.DrawText(g, Item.Title, Aurora.FontBold, Aurora.Text, new Rectangle(54, 10, Width - 70 - tagW, 22), StringAlignment.Near, StringAlignment.Center);
+            Aurora.DrawText(g, Item.Detail ?? "", Aurora.FontSmall, fg == Aurora.Red ? Aurora.Red : Aurora.SubText, new Rectangle(54, 33, Width - 70, 22), StringAlignment.Near, StringAlignment.Center);
+        }
+    }
+
     // ============================================================
     // 更新中心窗口
     // ============================================================
@@ -612,10 +684,19 @@ namespace DshGo
     {
         static UpdateCenterForm _instance;
 
-        readonly string[] _tabKeys = new string[] { "software", "kernel", "projects", "plugins", "changelog", "health" };
-        readonly string[] _tabLabels = new string[] { "软件更新", "内核升级", "我的项目库", "精选插件", "更新记录", "健康中心" };
-        Panel _content;
-        AuroraButton[] _nav;
+        readonly string[] _tabKeys = new string[] { "software", "kernel", "projects", "plugins", "health", "changelog" };
+        readonly string[] _tabLabels = new string[] { "软件更新", "内核升级", "我的项目库", "精选插件", "健康中心", "更新记录" };
+        readonly string[] _tabIcons = new string[] { "update", "kernel", "projects", "plugins", "health", "changelog" };
+        readonly string[] _tabSubs = new string[] {
+            "检查并安装 GitHub 上的最新版本",
+            "升级 DSH 内核，自动打补丁与回滚保护",
+            "查看你名下仓库的最新 Release 与安装包",
+            "一键安装官方之外的实用插件",
+            "小白友好的环境体检与一键修复",
+            "查看每个版本更新了什么"
+        };
+        Panel _content, _pageHead, _pageBody;
+        ConsoleNavItem[] _nav;
         int _currentTab = -1;
 
         // 软件更新页
@@ -655,19 +736,24 @@ namespace DshGo
 
         // 健康中心页
         TextBox _txtHealth;
+        Panel _healthList;
+        Label _lblHealthTitle, _lblHealthSub;
         AuroraButton _btnHealthFix, _btnHealthCheck;
+        string _healthState = "loading";
+        string _healthProgress = "";
+        List<HealthCheckItem> _healthItems = new List<HealthCheckItem>();
         bool _healthBusy;
         bool _healthAutoChecked;
 
         internal UpdateCenterForm()
         {
-            Text = "KK Go 更新中心 · HyperOS";
+            Text = "KK Go 控制台";
             Icon = Aurora.LoadAppIcon();
             BackColor = Aurora.BgDeep;
             ForeColor = Aurora.Text;
             StartPosition = FormStartPosition.CenterScreen;
-            Width = 1120;
-            Height = 760;
+            Width = 1140;
+            Height = 780;
             MinimumSize = new Size(1040, 700);
             Font = Aurora.FontBase;
             DoubleBuffered = true;
@@ -698,74 +784,112 @@ namespace DshGo
 
         void BuildChrome()
         {
-            var header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 84;
-            header.Paint += delegate (object s, PaintEventArgs e)
+            var side = new Panel();
+            side.Dock = DockStyle.Left;
+            side.Width = 232;
+            side.BackColor = Color.White;
+            side.Paint += delegate (object s, PaintEventArgs e)
             {
                 var g = e.Graphics;
-                using (var bg = new SolidBrush(Color.White))
-                    g.FillRectangle(bg, 0, 0, header.Width, header.Height);
-                using (var line = new Pen(Aurora.Line))
-                    g.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
+                using (var pen = new Pen(Aurora.Line))
+                    g.DrawLine(pen, side.Width - 1, 0, side.Width - 1, side.Height);
                 try
                 {
-                    using (var bmp = Aurora.LoadBrandBitmap(44))
+                    using (var bmp = Aurora.LoadBrandBitmap(42))
                     {
-                        if (bmp != null) g.DrawImage(bmp, 20, 17, 44, 44);
+                        if (bmp != null) g.DrawImage(bmp, 18, 22, 42, 42);
                     }
                 }
                 catch { }
-                Aurora.DrawText(g, "KK Go 更新中心", Aurora.FontTitle, Aurora.Text, new Rectangle(78, 12, 520, 34), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(g, "HyperOS 清爽设计 · 软件更新 / 内核升级 / 项目库 / 精选插件 / 更新记录 / 健康中心", Aurora.FontSmall, Aurora.SubText,
-                    new Rectangle(80, 44, 780, 22), StringAlignment.Near, StringAlignment.Center);
-                string chip = "v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion;
-                var cr = new Rectangle(header.Width - 300, 24, 280, 32);
-                Aurora.FillRound(g, cr, 16, Aurora.SoftBlue);
-                Aurora.DrawRound(g, cr, 16, Color.FromArgb(190, 214, 250), 1f);
-                Aurora.DrawText(g, chip, Aurora.FontBold, Aurora.AccentDeep, cr, StringAlignment.Center, StringAlignment.Center);
+                Aurora.DrawText(g, "KK Go 控制台", Aurora.FontH1, Aurora.Text, new Rectangle(70, 21, 154, 24), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawText(g, "v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion, Aurora.FontTiny, Aurora.Muted,
+                    new Rectangle(71, 45, 154, 18), StringAlignment.Near, StringAlignment.Center);
+
+                // 底部状态卡
+                var svc = Program.Tray != null && Program.Tray.IsServiceOnline;
+                var sr = new Rectangle(14, side.Height - 62, side.Width - 28, 44);
+                Aurora.FillRound(g, sr, 13, Aurora.BgPanel2);
+                Aurora.DrawRound(g, sr, 13, Aurora.Line, 1f);
+                using (var dot = new SolidBrush(svc ? Aurora.Green : Aurora.Amber))
+                    g.FillEllipse(dot, sr.X + 13, sr.Y + 17, 9, 9);
+                Aurora.DrawText(g, svc ? "本地服务运行正常" : "服务未连接 / 启动中", Aurora.FontSmall, Aurora.Text,
+                    new Rectangle(sr.X + 29, sr.Y + 8, sr.Width - 36, 28), StringAlignment.Near, StringAlignment.Center);
             };
 
-            var nav = new Panel();
-            nav.Dock = DockStyle.Left;
-            nav.Width = 196;
-            nav.BackColor = Aurora.BgPanel;
-            nav.Paint += delegate (object s, PaintEventArgs e)
-            {
-                using (var pen = new Pen(Aurora.Line))
-                    e.Graphics.DrawLine(pen, nav.Width - 1, 0, nav.Width - 1, nav.Height);
-            };
+            var grp1 = new Label();
+            grp1.Text = "更新与管理";
+            grp1.AutoSize = true;
+            grp1.Font = new Font(Aurora.UiFont, 7.8F, FontStyle.Bold);
+            grp1.ForeColor = Aurora.Muted;
+            grp1.BackColor = Color.White;
+            grp1.Location = new Point(20, 94);
+            side.Controls.Add(grp1);
 
-            _nav = new AuroraButton[_tabLabels.Length];
+            _nav = new ConsoleNavItem[_tabLabels.Length];
+            int[] ys = new int[] { 118, 162, 206, 250, 318, 362 };
             for (int i = 0; i < _tabLabels.Length; i++)
             {
                 int idx = i;
-                var b = new AuroraButton();
+                var b = new ConsoleNavItem();
                 b.Text = _tabLabels[i];
-                b.Kind = "ghost";
-                b.SetBounds(14, 20 + i * 48, 168, 40);
-                b.Font = Aurora.FontBold;
+                b.IconKind = _tabIcons[i];
+                b.SetBounds(14, ys[i], 204, 40);
                 b.Click += delegate { SelectTab(idx); };
                 _nav[i] = b;
-                nav.Controls.Add(b);
+                side.Controls.Add(b);
             }
+            var grp2 = new Label();
+            grp2.Text = "系统";
+            grp2.AutoSize = true;
+            grp2.Font = new Font(Aurora.UiFont, 7.8F, FontStyle.Bold);
+            grp2.ForeColor = Aurora.Muted;
+            grp2.BackColor = Color.White;
+            grp2.Location = new Point(20, 296);
+            side.Controls.Add(grp2);
 
             _content = new Panel();
             _content.Dock = DockStyle.Fill;
             _content.BackColor = Aurora.BgDeep;
-            _content.Padding = new Padding(18, 14, 18, 16);
+
+            _pageHead = new Panel();
+            _pageHead.Dock = DockStyle.Top;
+            _pageHead.Height = 78;
+            _pageHead.BackColor = Aurora.BgDeep;
+            _pageHead.Paint += delegate (object s, PaintEventArgs e)
+            {
+                if (_currentTab < 0) return;
+                var g = e.Graphics;
+                Aurora.DrawText(g, _tabLabels[_currentTab], Aurora.FontTitle, Aurora.Text,
+                    new Rectangle(26, 14, 560, 32), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawText(g, _tabSubs[_currentTab], Aurora.FontSmall, Aurora.SubText,
+                    new Rectangle(27, 46, 620, 20), StringAlignment.Near, StringAlignment.Center);
+                string chip = "v" + Program.AppVersion;
+                var cr = new Rectangle(_pageHead.Width - 190, 24, 70, 28);
+                Aurora.FillRound(g, cr, 14, Aurora.SoftBlue);
+                Aurora.DrawText(g, chip, Aurora.FontBold, Aurora.AccentDeep, cr, StringAlignment.Center, StringAlignment.Center);
+                var kr = new Rectangle(_pageHead.Width - 276, 24, 80, 28);
+                Aurora.FillRound(g, kr, 14, Color.White);
+                Aurora.DrawRound(g, kr, 14, Aurora.Line, 1f);
+                Aurora.DrawText(g, "内核 " + Program.CurrentKernelVersion, Aurora.FontTiny, Aurora.SubText, kr, StringAlignment.Center, StringAlignment.Center);
+            };
+
+            _pageBody = new Panel();
+            _pageBody.Dock = DockStyle.Fill;
+            _pageBody.BackColor = Aurora.BgDeep;
+            _pageBody.Padding = new Padding(24, 0, 24, 20);
+
+            _content.Controls.Add(_pageBody);
+            _content.Controls.Add(_pageHead);
 
             Controls.Add(_content);
-            Controls.Add(nav);
-            Controls.Add(header);
-            _content.BringToFront();
+            Controls.Add(side);
 
-            _content.Controls.Add(BuildSoftwarePage());
-            _content.Controls.Add(BuildKernelPage());
-            _content.Controls.Add(BuildProjectsPage());
-            _content.Controls.Add(BuildPluginsPage());
-            _content.Controls.Add(BuildChangelogPage());
-            _content.Controls.Add(BuildHealthPage());
+            _pageBody.Controls.Add(BuildSoftwarePage());
+            _pageBody.Controls.Add(BuildKernelPage());
+            _pageBody.Controls.Add(BuildProjectsPage());
+            _pageBody.Controls.Add(BuildPluginsPage());
+            _pageBody.Controls.Add(BuildHealthPage());
+            _pageBody.Controls.Add(BuildChangelogPage());
         }
 
         void ShowKey(string tabKey)
@@ -778,19 +902,18 @@ namespace DshGo
 
         void SelectTab(int idx)
         {
-            if (idx < 0 || idx >= _content.Controls.Count) return;
+            if (idx < 0 || idx >= _pageBody.Controls.Count) return;
             _currentTab = idx;
-            for (int i = 0; i < _nav.Length; i++)
-                _nav[i].Kind = i == idx ? "primary" : "ghost";
-            for (int i = 0; i < _content.Controls.Count; i++)
-                _content.Controls[i].Visible = i == idx;
-            _content.Controls[idx].BringToFront();
-            Invalidate(true);
+            for (int i = 0; i < _nav.Length; i++) { _nav[i].Active = i == idx; _nav[i].Invalidate(); }
+            for (int i = 0; i < _pageBody.Controls.Count; i++)
+                _pageBody.Controls[i].Visible = i == idx;
+            _pageBody.Controls[idx].BringToFront();
+            _pageHead.Invalidate();
             if (idx == 0 && !_swAutoChecked) { _swAutoChecked = true; CheckSoftware(false); }
             if (idx == 1 && !_kernelAutoLoaded) { _kernelAutoLoaded = true; LoadKernelCatalog(); }
             if (idx == 2 && !_projAutoLoaded) { _projAutoLoaded = true; LoadProjectLibrary(false); }
             if (idx == 3) ReloadPluginStates();
-            if (idx == 5 && !_healthAutoChecked) { _healthAutoChecked = true; RunHealthCheck(); }
+            if (idx == 4 && !_healthAutoChecked) { _healthAutoChecked = true; RunHealthCheck(); }
         }
 
         // ---------- 小工具 ----------
@@ -836,49 +959,51 @@ namespace DshGo
 
             var hero = new Panel();
             hero.Dock = DockStyle.Top;
-            hero.Height = 156;
+            hero.Height = 166;
             hero.Paint += delegate (object s, PaintEventArgs e)
             {
                 var g = e.Graphics;
                 var r = new Rectangle(0, 0, hero.Width - 1, hero.Height - 1);
                 Aurora.DrawCard(g, r, 18);
-                // 清爽蓝渐变光斑（HyperOS 控制中心卡片质感）
-                using (var glow = new SolidBrush(Color.FromArgb(26, 52, 130, 255)))
-                    g.FillEllipse(glow, hero.Width - 240, -70, 280, 220);
-                using (var glow = new SolidBrush(Color.FromArgb(18, 43, 200, 165)))
-                    g.FillEllipse(glow, hero.Width - 380, 70, 180, 150);
+                Aurora.DrawText(g, "当前安装版本", Aurora.FontTiny, Aurora.Muted, new Rectangle(22, 14, 300, 18), StringAlignment.Near, StringAlignment.Center);
+                // 右上角小装饰：HyperOS 风格淡蓝圆环
+                using (var pen = new Pen(Color.FromArgb(38, 52, 130, 255), 10f))
+                    g.DrawEllipse(pen, hero.Width - 108, -36, 130, 130);
+                string badge = "v" + Program.AppVersion;
+                var br = new Rectangle(22, 38, 92, 30);
+                Aurora.FillRound(g, br, 15, Aurora.SoftBlue);
+                Aurora.DrawText(g, badge, Aurora.FontBold, Aurora.AccentDeep, br, StringAlignment.Center, StringAlignment.Center);
             };
-            _lblSwCur = MakeLabel("KK Go 桌面版", Aurora.FontTitle, Aurora.Text);
-            _lblSwCur.SetBounds(24, 16, 500, 36);
-            _lblSwCur.BackColor = Color.Transparent;
-            _lblSwCur.Parent = hero;
-            var lblSwSub = MakeLabel("当前版本 v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion + "  ·  HyperOS 清爽主题", Aurora.FontBase, Aurora.SubText);
-            lblSwSub.SetBounds(26, 54, 760, 24);
+            var lblName = MakeLabel("KK Go 桌面版", Aurora.FontTitle, Aurora.Text);
+            lblName.SetBounds(126, 36, 520, 34);
+            lblName.Parent = hero;
+            var lblSwSub = MakeLabel("内核 " + Program.CurrentKernelVersion + "  ·  Windows 桌面版  ·  数据与配置在升级时完整保留", Aurora.FontSmall, Aurora.SubText);
+            lblSwSub.SetBounds(24, 78, 780, 20);
             lblSwSub.Parent = hero;
             _lblSwLatest = MakeLabel("最新版本：等待检查…", Aurora.FontH1, Aurora.AccentDeep);
-            _lblSwLatest.SetBounds(26, 84, 760, 28);
+            _lblSwLatest.SetBounds(24, 102, 820, 26);
             _lblSwLatest.Parent = hero;
-            _lblSwStatus = MakeLabel("点「检查更新」获取 GitHub 上的最新安装包。", Aurora.FontSmall, Aurora.SubText);
-            _lblSwStatus.SetBounds(26, 118, 860, 22);
+            _lblSwStatus = MakeLabel("点击「检查更新」获取 GitHub 上的最新安装包与更新说明。", Aurora.FontSmall, Aurora.SubText);
+            _lblSwStatus.SetBounds(24, 132, 880, 22);
             _lblSwStatus.Parent = hero;
 
             var bar = new Panel();
             bar.Dock = DockStyle.Top;
-            bar.Height = 54;
+            bar.Height = 58;
             bar.BackColor = Aurora.BgDeep;
             _btnSwCheck = MakeButton("检查更新", "secondary", 108);
-            _btnSwCheck.Location = new Point(0, 12);
+            _btnSwCheck.Location = new Point(0, 14);
             _btnSwCheck.Click += delegate { CheckSoftware(true); };
             _btnSwInstall = MakeButton("下载并安装新版", "primary", 152);
-            _btnSwInstall.Location = new Point(118, 12);
+            _btnSwInstall.Location = new Point(118, 14);
             _btnSwInstall.Enabled = false;
             _btnSwInstall.Click += delegate { InstallSoftware(); };
             var btnSwOpen = MakeButton("打开发布页", "secondary", 110);
-            btnSwOpen.Location = new Point(280, 12);
+            btnSwOpen.Location = new Point(280, 14);
             btnSwOpen.Click += delegate { Aurora.OpenUrl("https://github.com/schvinkk/KK-GO-DSH-Desktop/releases"); };
             var btnSwLog = MakeButton("查看更新记录", "ghost", 120);
-            btnSwLog.Location = new Point(400, 12);
-            btnSwLog.Click += delegate { SelectTab(4); };
+            btnSwLog.Location = new Point(400, 14);
+            btnSwLog.Click += delegate { SelectTab(5); };
             bar.Controls.Add(_btnSwCheck);
             bar.Controls.Add(_btnSwInstall);
             bar.Controls.Add(btnSwOpen);
@@ -886,18 +1011,27 @@ namespace DshGo
 
             var notesBox = new Panel();
             notesBox.Dock = DockStyle.Fill;
-            notesBox.BackColor = Aurora.BgPanel;
-            notesBox.Padding = new Padding(14, 10, 14, 10);
-            notesBox.Paint += delegate (object s, PaintEventArgs e) { Aurora.DrawRound(e.Graphics, new Rectangle(0, 0, notesBox.Width - 1, notesBox.Height - 1), 12, Aurora.Line, 1f); };
+            notesBox.BackColor = Color.White;
+            notesBox.Padding = new Padding(20, 50, 20, 18);
+            notesBox.Paint += delegate (object s, PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                var r = new Rectangle(0, 0, notesBox.Width - 1, notesBox.Height - 1);
+                Aurora.DrawCard(g, r, 16);
+                Aurora.DrawText(g, "更新说明", Aurora.FontBold, Aurora.Text, new Rectangle(20, 14, 260, 24), StringAlignment.Near, StringAlignment.Center);
+                using (var pen = new Pen(Aurora.Line))
+                    g.DrawLine(pen, 20, 43, notesBox.Width - 20, 43);
+            };
             _txtSwNotes = new TextBox();
             _txtSwNotes.Dock = DockStyle.Fill;
             _txtSwNotes.Multiline = true;
             _txtSwNotes.ReadOnly = true;
             _txtSwNotes.ScrollBars = ScrollBars.Vertical;
             _txtSwNotes.BorderStyle = BorderStyle.None;
-            _txtSwNotes.BackColor = Aurora.BgPanel;
+            _txtSwNotes.BackColor = Color.White;
             _txtSwNotes.ForeColor = Aurora.SubText;
             _txtSwNotes.Font = Aurora.FontBase;
+            _txtSwNotes.TabStop = false;
             _txtSwNotes.Text = "这里会显示 GitHub 上最新版本的更新说明。";
             notesBox.Controls.Add(_txtSwNotes);
 
@@ -964,6 +1098,7 @@ namespace DshGo
             sb.AppendLine("更新说明：");
             sb.AppendLine(string.IsNullOrEmpty(rel.Notes) ? "（无说明）" : rel.Notes);
             _txtSwNotes.Text = sb.ToString().Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+            try { _txtSwNotes.SelectionStart = 0; _txtSwNotes.SelectionLength = 0; } catch { }
         }
 
         void InstallSoftware()
@@ -1037,7 +1172,7 @@ namespace DshGo
         static void DownloadFile(string url, string dest, long expectedSize, Action<long, long> progress)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "KKGo-HyperOS/3.3";
+            req.UserAgent = "KKGo-HyperOS/3.4";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
@@ -1754,54 +1889,157 @@ namespace DshGo
 
             var top = new Panel();
             top.Dock = DockStyle.Top;
-            top.Height = 92;
+            top.Height = 124;
+            top.BackColor = Aurora.BgDeep;
             top.Paint += delegate (object s, PaintEventArgs e)
             {
+                var g = e.Graphics;
                 var r = new Rectangle(0, 0, top.Width - 1, top.Height - 1);
-                Aurora.DrawCard(e.Graphics, r, 18);
-                Aurora.DrawText(e.Graphics, "健康中心  ·  一键体检 + 一键修复", Aurora.FontH1, Aurora.Text,
-                    new Rectangle(20, 12, 760, 28), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(e.Graphics, "自动检查内核 / 运行时 / 插件依赖 / js-yaml / pnpm store / 不兼容插件 / 服务端口；发现问题点「一键修复并重启」即可，无需懂命令行。", Aurora.FontSmall, Aurora.SubText,
-                    new Rectangle(20, 46, 900, 34), StringAlignment.Near, StringAlignment.Center);
+                Aurora.DrawCard(g, r, 18);
+                Color fg = _healthState == "ok" ? Color.FromArgb(28, 164, 102) : (_healthState == "fail" ? Aurora.Red : Aurora.Accent);
+                Color bg = _healthState == "ok" ? Aurora.SoftGreen : (_healthState == "fail" ? Aurora.SoftRed : Aurora.SoftBlue);
+                var circle = new Rectangle(22, 30, 56, 56);
+                Aurora.FillRound(g, circle, 28, bg);
+                KKIcons.Draw(g, _healthState == "ok" ? "check" : (_healthState == "fail" ? "warn" : "health"),
+                    new RectangleF(circle.X + 15, circle.Y + 15, 26, 26), fg, 2.2f);
             };
 
-            var bar = new Panel();
-            bar.Dock = DockStyle.Top;
-            bar.Height = 52;
-            _btnHealthCheck = MakeButton("重新体检", "secondary", 108);
-            _btnHealthCheck.Location = new Point(0, 10);
+            _lblHealthTitle = MakeLabel("正在体检…", Aurora.FontTitle, Aurora.Text);
+            _lblHealthTitle.SetBounds(96, 24, 560, 34);
+            _lblHealthTitle.BackColor = Color.Transparent;
+            _lblHealthTitle.Parent = top;
+            _lblHealthSub = MakeLabel("正在检查运行时、插件依赖与服务状态，请稍候。", Aurora.FontSmall, Aurora.SubText);
+            _lblHealthSub.SetBounds(98, 62, 620, 36);
+            _lblHealthSub.BackColor = Color.Transparent;
+            _lblHealthSub.Parent = top;
+
+            _btnHealthCheck = MakeButton("重新体检", "secondary", 104);
+            _btnHealthCheck.Size = new Size(104, 36);
             _btnHealthCheck.Click += delegate { RunHealthCheck(); };
-            _btnHealthFix = MakeButton("一键修复并重启", "primary", 160);
-            _btnHealthFix.Location = new Point(118, 10);
+            _btnHealthFix = MakeButton("一键修复并重启", "primary", 156);
+            _btnHealthFix.Size = new Size(156, 36);
             _btnHealthFix.Enabled = false;
             _btnHealthFix.Click += delegate { FixHealth(); };
-            var tip = MakeLabel("修复前自动备份，完成后安全重启（会中断运行中的任务）。", Aurora.FontSmall, Aurora.SubText);
-            tip.SetBounds(294, 19, 520, 22);
-            bar.Controls.Add(_btnHealthCheck);
-            bar.Controls.Add(_btnHealthFix);
-            bar.Controls.Add(tip);
+            top.Controls.Add(_btnHealthCheck);
+            top.Controls.Add(_btnHealthFix);
+            EventHandler placeHealthButtons = delegate
+            {
+                int right = top.ClientSize.Width - 22;
+                _btnHealthFix.Location = new Point(right - _btnHealthFix.Width, 44);
+                _btnHealthCheck.Location = new Point(right - _btnHealthFix.Width - 10 - _btnHealthCheck.Width, 44);
+            };
+            top.Resize += placeHealthButtons;
+            top.HandleCreated += delegate { placeHealthButtons(null, EventArgs.Empty); };
 
-            var box = new Panel();
-            box.Dock = DockStyle.Fill;
-            box.BackColor = Aurora.BgPanel;
-            box.Padding = new Padding(14, 10, 14, 10);
-            box.Paint += delegate (object s, PaintEventArgs e) { Aurora.DrawRound(e.Graphics, new Rectangle(0, 0, box.Width - 1, box.Height - 1), 12, Aurora.Line, 1f); };
-            _txtHealth = new TextBox();
-            _txtHealth.Dock = DockStyle.Fill;
-            _txtHealth.Multiline = true;
-            _txtHealth.ReadOnly = true;
-            _txtHealth.ScrollBars = ScrollBars.Vertical;
-            _txtHealth.BorderStyle = BorderStyle.None;
-            _txtHealth.BackColor = Aurora.BgPanel;
-            _txtHealth.ForeColor = Aurora.Text;
-            _txtHealth.Font = Aurora.FontBase;
-            _txtHealth.Text = "正在准备体检…";
-            box.Controls.Add(_txtHealth);
+            _healthList = new Panel();
+            _healthList.Dock = DockStyle.Fill;
+            _healthList.BackColor = Aurora.BgDeep;
+            _healthList.AutoScroll = true;
+            _healthList.Padding = new Padding(0, 12, 0, 0);
+            _healthList.Resize += delegate
+            {
+                if (!_healthBusy && _healthAutoChecked) BeginInvoke(new Action(RenderHealthItems));
+            };
 
-            page.Controls.Add(box);
-            page.Controls.Add(bar);
+            var tip = MakeLabel("修复前自动备份配置；一键修复会重新同步插件依赖并安全重启服务（会中断正在运行的任务）。", Aurora.FontSmall, Aurora.Muted);
+            tip.Dock = DockStyle.Bottom;
+            tip.Height = 30;
+            tip.TextAlign = ContentAlignment.MiddleLeft;
+
+            page.Controls.Add(_healthList);
+            page.Controls.Add(tip);
             page.Controls.Add(top);
             return page;
+        }
+
+        void ParseHealthReport(string report)
+        {
+            var items = new List<HealthCheckItem>();
+            string section = "";
+            HealthCheckItem cur = null;
+            string[] lines = (report ?? "").Replace("\r", "").Split('\n');
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (line.StartsWith("一、") || line.StartsWith("二、") || line.StartsWith("三、") || line.StartsWith("四、"))
+                {
+                    section = line.Substring(2).Trim().Replace("程序与运行时", "运行时").Replace("Program 与运行时", "运行时");
+                    if (section.Contains("Profile")) section = "插件环境";
+                    if (section.StartsWith("服务")) section = "服务";
+                    continue;
+                }
+                string st = null;
+                string title = null;
+                if (line.StartsWith("[正常]")) { st = "ok"; title = line.Substring(4).Trim(); }
+                else if (line.StartsWith("[提示]")) { st = "warn"; title = line.Substring(4).Trim(); }
+                else if (line.StartsWith("[需修复]")) { st = "fail"; title = line.Substring(5).Trim(); }
+                if (st != null)
+                {
+                    cur = new HealthCheckItem();
+                    cur.Section = section;
+                    cur.Title = title;
+                    cur.Detail = "";
+                    cur.Status = st;
+                    items.Add(cur);
+                }
+                else if (cur != null && string.IsNullOrEmpty(cur.Detail))
+                {
+                    cur.Detail = line;
+                }
+            }
+            _healthItems = items;
+        }
+
+        void RenderHealthItems()
+        {
+            if (_healthList == null || _healthList.IsDisposed) return;
+            _healthList.SuspendLayout();
+            try
+            {
+                _healthList.Controls.Clear();
+                int w = _healthList.ClientSize.Width - 24;
+                if (w < 360) w = 640;
+                int y = 0;
+                if (_healthItems.Count == 0)
+                {
+                    var lbl = MakeLabel(_healthState == "busy" || _healthBusy ? "正在体检，请稍候…" : "暂无体检数据，点击「重新体检」。", Aurora.FontBase, Aurora.SubText);
+                    lbl.SetBounds(4, 10, w, 30);
+                    lbl.BackColor = Color.Transparent;
+                    _healthList.Controls.Add(lbl);
+                    _healthList.AutoScrollMinSize = new Size(0, 0);
+                    return;
+                }
+                string lastSec = null;
+                foreach (var it in _healthItems)
+                {
+                    if (!string.IsNullOrEmpty(it.Section) && it.Section != lastSec)
+                    {
+                        lastSec = it.Section;
+                        var sl = MakeLabel(it.Section, Aurora.FontBold, Aurora.Muted);
+                        sl.Font = new Font(Aurora.UiFont, 8.2F, FontStyle.Bold);
+                        sl.SetBounds(2, y + 6, w - 4, 20);
+                        sl.BackColor = Color.Transparent;
+                        _healthList.Controls.Add(sl);
+                        y += 30;
+                    }
+                    var row = new HealthRow(it);
+                    row.SetBounds(0, y, w, 66);
+                    _healthList.Controls.Add(row);
+                    y += 74;
+                }
+                _healthList.AutoScrollMinSize = new Size(0, y + 8);
+            }
+            finally { _healthList.ResumeLayout(); }
+        }
+
+        void SetHealthSummary(string state, string title, string sub, bool fixEnabled)
+        {
+            _healthState = state;
+            if (_lblHealthTitle != null && !_lblHealthTitle.IsDisposed) _lblHealthTitle.Text = title;
+            if (_lblHealthSub != null && !_lblHealthSub.IsDisposed) _lblHealthSub.Text = sub;
+            if (_btnHealthFix != null && !_btnHealthFix.IsDisposed) _btnHealthFix.Enabled = fixEnabled;
+            if (_lblHealthTitle != null && _lblHealthTitle.Parent != null) _lblHealthTitle.Parent.Invalidate();
         }
 
         static string ReadPkgVersion(string packageJsonPath)
@@ -1934,7 +2172,9 @@ namespace DshGo
             _healthBusy = true;
             UI(delegate
             {
-                if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "正在体检，请稍候…";
+                SetHealthSummary("busy", "正在体检…", "正在检查运行时、插件依赖与服务状态，请稍候。", false);
+                _healthItems = new List<HealthCheckItem>();
+                RenderHealthItems();
                 if (_btnHealthCheck != null) _btnHealthCheck.Enabled = false;
                 if (_btnHealthFix != null) _btnHealthFix.Enabled = false;
             });
@@ -1942,15 +2182,26 @@ namespace DshGo
             {
                 int fails = 0;
                 string report;
+                string err = null;
                 try { report = BuildHealthReport(out fails); }
-                catch (Exception ex) { report = "体检异常：" + ex.Message; fails = 1; }
+                catch (Exception ex) { report = "体检异常：" + ex.Message; fails = 1; err = ex.Message; }
                 _healthBusy = false;
                 UI(delegate
                 {
-                    if (_txtHealth == null || _txtHealth.IsDisposed) return;
-                    _txtHealth.Text = report.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+                    ParseHealthReport(report);
+                    if (_healthItems.Count == 0)
+                    {
+                        var it = new HealthCheckItem();
+                        it.Section = "服务"; it.Title = "体检执行失败"; it.Detail = err ?? "无法读取体检结果"; it.Status = "fail";
+                        _healthItems.Add(it);
+                        fails = Math.Max(fails, 1);
+                    }
                     if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
-                    if (_btnHealthFix != null) _btnHealthFix.Enabled = fails > 0;
+                    if (fails == 0)
+                        SetHealthSummary("ok", "一切正常，无需修复", "所有关键组件与插件环境均正常，KK Go 可以放心使用。", false);
+                    else
+                        SetHealthSummary("fail", "发现 " + fails + " 项需要修复", "点击右侧「一键修复并重启」，自动修复环境并重启服务。", true);
+                    RenderHealthItems();
                 });
             });
         }
@@ -1972,7 +2223,7 @@ namespace DshGo
             {
                 if (_btnHealthCheck != null) _btnHealthCheck.Enabled = false;
                 if (_btnHealthFix != null) _btnHealthFix.Enabled = false;
-                if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "正在准备修复…";
+                SetHealthSummary("busy", "正在修复环境…", "正在准备修复，请勿关闭 KK Go。", false);
             });
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -1981,7 +2232,8 @@ namespace DshGo
                 Action<string> report = delegate (string msg)
                 {
                     Program.Log("健康中心: " + msg);
-                    UI(delegate { if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = msg; });
+                    string clean = (msg ?? "").Replace("① ", "").Replace("② ", "").Replace("③ ", "");
+                    UI(delegate { SetHealthSummary("busy", "正在修复环境…", clean, false); });
                 };
                 try
                 {
@@ -1994,27 +2246,39 @@ namespace DshGo
                     string failMsg = "修复未完成：" + (err ?? "未知错误");
                     UI(delegate
                     {
-                        if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = failMsg;
+                        SetHealthSummary("fail", "修复未完成", failMsg.Length > 90 ? failMsg.Substring(0, 90) + "…" : failMsg, true);
                         if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
                         if (_btnHealthFix != null) _btnHealthFix.Enabled = true;
                     });
                     return;
                 }
-                UI(delegate { if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = "配置与依赖已修复，正在安全重启服务（可能需要 1-2 分钟）…"; });
+                UI(delegate { SetHealthSummary("busy", "正在重启服务…", "配置与依赖已修复，正在安全重启服务（可能需要 1-2 分钟）…", false); });
                 bool restarted = false;
                 try { restarted = Program.Tray != null && Program.Tray.RestartServiceSync(150); }
                 catch (Exception ex) { Program.Log("健康中心重启异常: " + ex.Message); }
                 int fails = 0;
                 string rep;
+                string repErr = null;
                 try { rep = BuildHealthReport(out fails); }
-                catch (Exception ex) { rep = "复检失败：" + ex.Message; fails = 1; }
+                catch (Exception ex) { rep = "复检失败：" + ex.Message; fails = 1; repErr = ex.Message; }
                 _healthBusy = false;
-                string head = restarted ? "修复完成，服务已重启。\r\n\r\n" : "修复完成，但服务重启未确认成功，请手动关闭后重新打开 KK Go。\r\n\r\n";
                 UI(delegate
                 {
-                    if (_txtHealth != null && !_txtHealth.IsDisposed) _txtHealth.Text = (head + rep).Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+                    ParseHealthReport(rep);
+                    if (_healthItems.Count == 0 && repErr != null)
+                    {
+                        var it = new HealthCheckItem();
+                        it.Section = "服务"; it.Title = "复检失败"; it.Detail = repErr; it.Status = "fail";
+                        _healthItems.Add(it);
+                    }
                     if (_btnHealthCheck != null) _btnHealthCheck.Enabled = true;
-                    if (_btnHealthFix != null) _btnHealthFix.Enabled = fails > 0;
+                    if (!restarted)
+                        SetHealthSummary("fail", "修复完成，但服务重启未确认", "请手动关闭 KK Go 后重新打开，再回来复检一次。", fails > 0);
+                    else if (fails == 0)
+                        SetHealthSummary("ok", "修复完成，一切正常", "配置与依赖已更新，服务已安全重启，所有检查项均通过。", false);
+                    else
+                        SetHealthSummary("fail", "修复完成，还有 " + fails + " 项需要处理", "请查看下方仍标记为需修复的项目，或点击「重新体检」。", true);
+                    RenderHealthItems();
                 });
             });
         }

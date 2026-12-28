@@ -1,4 +1,4 @@
-// KK Go 桌面版 —— 原生界面绘制工具箱（HyperOS 清爽风格 v3.3.0）
+// KK Go 桌面版 —— 原生界面绘制工具箱（HyperOS × Codex 融合风格 v3.4.0）
 // 供 WebView2 窗口顶部工具条、更新中心 / 健康中心窗口、托盘菜单共用：
 // 统一浅色 HyperOS 配色、大圆角卡片、胶囊按钮、柔和描边。C# 5 语法（csc 4.0）。
 using System;
@@ -237,6 +237,119 @@ namespace DshGo
                 DwmSetWindowAttribute(hwnd, 36, ref txt, 4);
             }
             catch { }
+        }
+    }
+
+    /// <summary>KK Go 自绘线性图标（HyperOS / Codex 风格，圆角描边，无字体依赖）。</summary>
+    internal static class KKIcons
+    {
+        internal static void Draw(Graphics g, string kind, RectangleF r, Color color, float stroke)
+        {
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(color, stroke))
+            {
+                pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
+                float s = Math.Min(r.Width, r.Height);
+                if (kind == "update" || kind == "refresh")
+                {
+                    var arc = new RectangleF(cx - s * .36f, cy - s * .36f, s * .72f, s * .72f);
+                    g.DrawArc(pen, arc, kind == "refresh" ? -70 : -50, 300);
+                    float ax = cx + s * .34f, ay = cy - s * .24f;
+                    g.DrawLines(pen, new PointF[] { new PointF(ax - s * .18f, ay - s * .02f), new PointF(ax, ay), new PointF(ax - s * .02f, ay + s * .18f) });
+                }
+                else if (kind == "kernel")
+                {
+                    var chip = new RectangleF(cx - s * .26f, cy - s * .26f, s * .52f, s * .52f);
+                    g.DrawRectangle(pen, chip.X, chip.Y, chip.Width, chip.Height);
+                    g.DrawRectangle(pen, cx - s * .10f, cy - s * .10f, s * .20f, s * .20f);
+                    for (int i = -1; i <= 1; i++)
+                    {
+                        float off = i * s * .15f;
+                        g.DrawLine(pen, cx + off, cy - s * .40f, cx + off, cy - s * .26f);
+                        g.DrawLine(pen, cx + off, cy + s * .26f, cx + off, cy + s * .40f);
+                        g.DrawLine(pen, cx - s * .40f, cy + off, cx - s * .26f, cy + off);
+                        g.DrawLine(pen, cx + s * .26f, cy + off, cx + s * .40f, cy + off);
+                    }
+                }
+                else if (kind == "projects")
+                {
+                    var p = new GraphicsPath();
+                    float l = cx - s * .38f, t = cy - s * .29f, rr = cx + s * .38f, b = cy + s * .31f;
+                    p.AddLines(new PointF[] {
+                        new PointF(l, t + s * .08f), new PointF(cx - s * .06f, t + s * .08f),
+                        new PointF(cx + s * .02f, t - s * .02f), new PointF(rr - s * .06f, t - s * .02f),
+                        new PointF(rr, t + s * .08f), new PointF(rr, b), new PointF(l, b) });
+                    p.CloseFigure(); g.DrawPath(pen, p); p.Dispose();
+                }
+                else if (kind == "plugins")
+                {
+                    float q = s * .24f, gap = s * .10f;
+                    g.DrawRectangle(pen, cx - q - gap / 2, cy - q - gap / 2, q, q);
+                    g.DrawRectangle(pen, cx + gap / 2, cy - q - gap / 2, q, q);
+                    g.DrawRectangle(pen, cx - q - gap / 2, cy + gap / 2, q, q);
+                    g.DrawRectangle(pen, cx + gap / 2, cy + gap / 2, q, q);
+                }
+                else if (kind == "health")
+                {
+                    g.DrawEllipse(pen, cx - s * .37f, cy - s * .37f, s * .74f, s * .74f);
+                    g.DrawLines(pen, new PointF[] {
+                        new PointF(cx - s * .24f, cy + s * .02f), new PointF(cx - s * .09f, cy + s * .02f),
+                        new PointF(cx - s * .02f, cy - s * .13f), new PointF(cx + s * .06f, cy + s * .14f),
+                        new PointF(cx + s * .12f, cy + s * .02f), new PointF(cx + s * .25f, cy + s * .02f) });
+                }
+                else if (kind == "changelog")
+                {
+                    float l = cx - s * .27f, t = cy - s * .36f, rr = cx + s * .27f, b = cy + s * .36f;
+                    g.DrawLines(pen, new PointF[] { new PointF(l, t), new PointF(rr - s * .12f, t), new PointF(rr, t + s * .12f), new PointF(rr, b), new PointF(l, b), new PointF(l, t) });
+                    g.DrawLine(pen, cx - s * .14f, cy - s * .10f, cx + s * .14f, cy - s * .10f);
+                    g.DrawLine(pen, cx - s * .14f, cy + s * .04f, cx + s * .14f, cy + s * .04f);
+                    g.DrawLine(pen, cx - s * .14f, cy + s * .18f, cx + s * .06f, cy + s * .18f);
+                }
+                else if (kind == "restart")
+                {
+                    g.DrawArc(pen, cx - s * .34f, cy - s * .34f, s * .68f, s * .68f, -55, 290);
+                    g.DrawLine(pen, cx, cy - s * .42f, cx, cy - s * .04f);
+                }
+                else if (kind == "settings")
+                {
+                    float l = cx - s * .34f, rr = cx + s * .34f;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float y = cy + (i - 1) * s * .24f;
+                        g.DrawLine(pen, l, y, rr, y);
+                        float kx = cx + (i == 0 ? -s * .13f : (i == 1 ? s * .12f : -s * .02f));
+                        g.FillEllipse(new SolidBrush(Color.White), kx - s * .085f, y - s * .085f, s * .17f, s * .17f);
+                        g.DrawEllipse(pen, kx - s * .075f, y - s * .075f, s * .15f, s * .15f);
+                    }
+                }
+                else if (kind == "spark")
+                {
+                    float a = s * .36f, b = s * .10f;
+                    g.DrawLines(pen, new PointF[] { new PointF(cx, cy - a), new PointF(cx + b, cy - b), new PointF(cx + a, cy), new PointF(cx + b, cy + b), new PointF(cx, cy + a), new PointF(cx - b, cy + b), new PointF(cx - a, cy), new PointF(cx - b, cy - b), new PointF(cx, cy - a) });
+                }
+                else if (kind == "check")
+                {
+                    g.DrawLines(pen, new PointF[] { new PointF(cx - s * .30f, cy + s * .02f), new PointF(cx - s * .08f, cy + s * .24f), new PointF(cx + s * .32f, cy - s * .22f) });
+                }
+                else if (kind == "warn")
+                {
+                    g.DrawLines(pen, new PointF[] { new PointF(cx, cy - s * .34f), new PointF(cx + s * .36f, cy + s * .30f), new PointF(cx - s * .36f, cy + s * .30f), new PointF(cx, cy - s * .34f) });
+                    g.DrawLine(pen, cx, cy - s * .10f, cx, cy + s * .10f);
+                    g.FillEllipse(new SolidBrush(color), cx - s * .045f, cy + s * .17f, s * .09f, s * .09f);
+                }
+                else if (kind == "close")
+                {
+                    g.DrawLine(pen, cx - s * .25f, cy - s * .25f, cx + s * .25f, cy + s * .25f);
+                    g.DrawLine(pen, cx + s * .25f, cy - s * .25f, cx - s * .25f, cy + s * .25f);
+                }
+                else
+                {
+                    g.DrawEllipse(pen, cx - s * .26f, cy - s * .26f, s * .52f, s * .52f);
+                }
+            }
+            g.SmoothingMode = old;
         }
     }
 

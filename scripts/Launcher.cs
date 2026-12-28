@@ -27,7 +27,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.3.0";
+        internal const string AppVersion = "3.4.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -755,6 +755,10 @@ namespace DshGo
         // 保证 WebView2/WinForms 控件始终在 STA 线程创建（否则 MTA 线程建窗体失败或空白）。
         readonly Control _uiAnchor;
         NativeLauncher.ServiceProcess _service;
+        internal bool IsServiceOnline
+        {
+            get { try { return _service != null && !_service.HasExited; } catch { return false; } }
+        }
         volatile bool _stopping;
         volatile bool _manualRestart;
         readonly object _svcLock = new object();
