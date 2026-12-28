@@ -1,5 +1,5 @@
 /* KK Go Fusion PWA Service Worker — 只缓存应用壳，绝不缓存 API Key / 模型响应 */
-const CACHE = 'kkgo-fusion-shell-v3.5.0-r2';
+const CACHE = 'kkgo-fusion-shell-v3.6.0';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-64.png', './icons/icon-128.png', './icons/icon-192.png', './icons/icon-512.png',

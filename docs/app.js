@@ -4,7 +4,7 @@
  * 内置：多模型 API / OAuth PKCE / 本地编码代理工具 / MCP 客户端 / 任务 / 工作区 / PWA
  * 安全：密钥仅保存在本机 localStorage；DOM 输出全部转义；SW 不缓存 API 响应
  * ========================================================================= */
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.6.0';
 const STORAGE_KEY = 'kkgo.fusion.v2';
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -137,6 +137,7 @@ const DEFAULT_STATE = () => ({
   accent: 'blue',
   view: 'chat',
   activeProvider: 'deepseek',
+  sidebarCollapsed: false,
   activeModel: 'deepseek-chat',
   activeAgent: 'coding',
   settings: Object.assign({}, DEFAULT_SETTINGS),
@@ -231,12 +232,14 @@ function openModal(html, wide) {
   root.hidden = false;
   setTimeout(() => { const f = root.querySelector('[autofocus], input:not([type=hidden]), textarea'); if (f) { try { f.focus(); } catch (e) {} } }, 30);
 }
-function closeModal() {
+function closeModal(skipApproval) {
   const root = $('#modalRoot');
   root.hidden = true;
   root.innerHTML = '';
   ui.modal = null;
+  const r = ui.approvalResolve;
   ui.approvalResolve = null;
+  if (r && !skipApproval) { try { r(false); } catch (e) {} }
 }
 
 function openApprovalModal(toolName, args) {
@@ -272,8 +275,15 @@ function applyTheme() {
   document.body.dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
   document.body.dataset.accent = state.accent || 'blue';
   document.body.dataset.fontsize = state.settings.fontSize || 'md';
+  const app = $('#app');
+  if (app) app.classList.toggle('sb-collapsed', !!state.sidebarCollapsed);
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', state.theme === 'dark' ? '#0b0f15' : '#eef2f7');
+}
+
+function toggleSidebar() {
+  if (window.matchMedia('(max-width: 900px)').matches) { const app = $('#app'); if (app) app.classList.toggle('sb-open'); }
+  else { state.sidebarCollapsed = !state.sidebarCollapsed; save(); applyTheme(); }
 }
 
 function navigate(view) {
@@ -295,7 +305,7 @@ function renderAll() {
 
 function renderSidebar() {
   const app = $('#app');
-  if (app) app.classList.remove('sb-open');
+  if (app) { app.classList.remove('sb-open'); app.classList.toggle('sb-collapsed', !!state.sidebarCollapsed); }
   $$('#sbNav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
   $$('.mobile-nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
   const wp = $('#workspacePath');
@@ -310,9 +320,9 @@ function renderSidebar() {
   if (sl) {
     const list = (state.sessions || []).slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
     sl.innerHTML = list.length ? list.map((s) =>
-      '<button class="session-item' + (s.id === state.activeSessionId ? ' active' : '') + '" data-action="openSession" data-id="' + esc(s.id) + '">' +
+      '<div class="session-item' + (s.id === state.activeSessionId ? ' active' : '') + '" role="button" tabindex="0" data-action="openSession" data-id="' + esc(s.id) + '">' +
       '<span class="st">' + esc(s.title || '新对话') + '</span>' +
-      '<button class="del" data-action="deleteSession" data-id="' + esc(s.id) + '" title="删除对话">✕</button></button>'
+      '<button class="del" data-action="deleteSession" data-id="' + esc(s.id) + '" title="删除对话" aria-label="删除对话">✕</button></div>'
     ).join('') : '<div class="muted small" style="padding:6px 8px">还没有对话，点「新对话」开始</div>';
   }
   const tb = $('#themeBtn'); if (tb) tb.textContent = state.theme === 'dark' ? '☀ 浅色模式' : '🌙 深色模式';
@@ -437,32 +447,37 @@ function viewChat() {
   const s = activeSession();
   const agent = activeAgent();
   const msgs = s ? s.messages || [] : [];
-  let body = '';
+  const p = activeProvider();
+  const missingKey = p && !providerConnected(p);
+  let inner = '';
   if (!msgs.length) {
-    body =
+    inner =
       '<div class="hero">' +
       '<div class="hero-orb"><img src="icons/brand-mark.png" alt="KK Go"></div>' +
       '<h2>KK Go，把 <span>所有 AI 助手</span> 融进一个工作台</h2>' +
       '<p>Claude Code 的编码代理、Codex 的本地工具、Grok 的研究、WorkBuddy 的办公协同、Muse 的创意——一套界面全部拥有。接入你自己的模型 API，数据与密钥只留在本机。</p>' +
+      (missingKey ? '<button class="hero-connect" data-action="nav" data-view="models">⚠ 尚未连接「' + esc(p.name.split(' ')[0]) + '」 · 点击配置模型 →</button>' : '') +
       '<div class="hero-grid">' +
       '<div class="hero-card" data-action="heroPrompt" data-prompt="请阅读当前工作区的项目结构，先给我一份简明导览，然后告诉我可以从哪里开始优化。"><span class="hc-ico">⌘</span><b>编码代理</b><span>读代码、改文件、跑测试，像 Claude Code / Codex 一样交付</span></div>' +
       '<div class="hero-card" data-action="heroPrompt" data-prompt="帮我把今天的工作整理成一份结构化日报：完成了什么、遇到的问题、明天的优先事项。"><span class="hc-ico">▤</span><b>办公协同</b><span>日报、会议纪要、方案与计划，一句话生成可交付文档</span></div>' +
       '<div class="hero-card" data-action="heroPrompt" data-prompt="请围绕「本地优先的 AI Agent 工作台」做一份调研，列出关键趋势、代表产品和可执行建议，并给出真实来源链接。"><span class="hc-ico">◎</span><b>研究分析</b><span>拆解问题、查证网页、给出带来源的结论</span></div>' +
-      '<div class="hero-card" data-action="heroPrompt" data-prompt="把「完成 KK Go 融合工作台 v3.5 的发布准备」拆解成任务，并添加到任务看板。"><span class="hc-ico">⚡</span><b>自动化执行</b><span>拆任务、写看板、调用 MCP 与本地工具自动推进</span></div>' +
+      '<div class="hero-card" data-action="heroPrompt" data-prompt="把「完成 KK Go 融合工作台的下一次发布准备」拆解成任务，并添加到任务看板。"><span class="hc-ico">⚡</span><b>自动化执行</b><span>拆任务、写看板、调用 MCP 与本地工具自动推进</span></div>' +
       '</div></div>';
   } else {
-    body = '<div class="chat-scroll" id="chatScroll"><div class="chat-inner">' + msgs.map((m) => renderMessage(m, agent)).join('') + '</div></div>' + composerHtml();
+    inner = msgs.map((m) => renderMessage(m, agent)).join('');
   }
-  return '<div class="chat-shell">' +
+  const head =
     '<div class="chat-head">' +
-    '<button class="agent-chip" data-action="nav" data-view="agents">' + esc(agent.icon) + ' ' + esc(agent.name) + ' <span class="chev">⌄</span></button>' +
+    '<button class="agent-chip" data-action="nav" data-view="agents" title="切换智能体">' + esc(agent.icon) + ' ' + esc(agent.name) + ' <span class="chev">⌄</span></button>' +
     '<span class="ws-chip" title="' + esc(state.workspace || '未选择工作区') + '">▣ ' + esc(state.workspace ? shortPath(state.workspace, 28) : (Bridge.available ? '未选择工作区' : '移动/网页版')) + '</span>' +
     '<span class="tag blue">' + (state.settings.agentMode ? '代理模式' : '纯聊天') + '</span>' +
+    (missingKey ? '<button class="tag amber chip-btn" data-action="nav" data-view="models" title="点击配置模型">⚠ 未连接模型 · 去配置</button>' : '') +
     '<span class="grow"></span>' +
     '<button class="btn sm" data-action="newChat">＋ 新对话</button>' +
-    '</div>' +
-    (msgs.length ? '<div class="chat-scroll" id="chatScroll"><div class="chat-inner">' + msgs.map((m) => renderMessage(m, agent)).join('') + '</div></div>' + composerHtml() : '<div class="chat-scroll" id="chatScroll"><div class="chat-inner">' + body + '</div>' + composerHtml() + '</div>') +
     '</div>';
+  return '<div class="chat-shell">' + head +
+    '<div class="chat-scroll" id="chatScroll"><div class="chat-inner">' + inner + '</div></div>' +
+    composerHtml() + '</div>';
 }
 
 function renderMessage(m, agent) {
@@ -1570,7 +1585,7 @@ function viewSettings() {
     '</div>' +
     '<div class="card"><h3 class="card-title">智能体与工具安全</h3>' +
     '<div class="set-row"><div class="set-copy"><b>代理模式</b><span>开启后智能体可自动调用工作区、任务与 MCP 工具</span></div><button class="switch' + (s.agentMode ? ' on' : '') + '" data-action="toggleAgentMode" aria-label="代理模式"></button></div>' +
-    '<div class="set-row"><div class="set-copy"><b>工具审批策略</b><span>每次询问最安全；读写分级只读自动、写入/命令/MCP 需确认</span></div>' + seg('setApproval', 'data-value', [['ask', '每次询问'], ['readonly', '读写分级'], ['full', '完全自动']], s.approval) + '</div>' +
+    '<div class="set-row wrap-mobile"><div class="set-copy"><b>工具审批策略</b><span>只读自动放行，写入 / 命令 / MCP 需确认</span></div>' + seg('setApproval', 'data-value', [['ask', '每次询问'], ['readonly', '读写分级'], ['full', '完全自动']], s.approval) + '</div>' +
     '<div class="set-row"><div class="set-copy"><b>最大工具调用轮数</b><span>单次回复中最多执行多少轮工具调用</span></div><select class="input" style="width:96px" data-change="maxSteps">' + [4, 6, 8, 12, 16, 24].map((n) => '<option value="' + n + '"' + (Number(s.maxSteps) === n ? ' selected' : '') + '>' + n + ' 轮</option>').join('') + '</select></div>' +
     '<div class="set-row"><div class="set-copy"><b>生成温度</b><span>更低更稳定，更高更有创意（' + esc(s.temperature) + '）</span></div><input type="range" min="0" max="1" step="0.1" value="' + esc(s.temperature) + '" data-change="temperature" style="width:130px"></div>' +
     '</div>' +
@@ -1636,7 +1651,8 @@ function closeSidebar() { const app = $('#app'); if (app) app.classList.remove('
 
 const CLICK_ACTIONS = {
   nav: (el) => navigate(el.dataset.view),
-  openSidebar: () => $('#app').classList.add('sb-open'),
+  openSidebar: () => toggleSidebar(),
+  toggleSidebar: () => toggleSidebar(),
   closeSidebar: () => closeSidebar(),
   toggleTheme: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; state.settings.theme = state.theme; save(); applyTheme(); renderAll(); },
   backNative: async () => { if (Bridge.available) { try { await Bridge.call('switchMode', { mode: 'native' }); } catch (e) { toast('切换失败：' + e.message, 'err'); } } else toast('仅在 KK Go 桌面端支持切回原生 DSH'); },
@@ -1745,7 +1761,7 @@ const CLICK_ACTIONS = {
     const s = activeSession();
     const lastStep = s && s.messages && s.messages.length ? (s.messages[s.messages.length - 1].toolLog || []).slice(-1)[0] : null;
     if (v === 'session' && s && lastStep) { s.autoApproveTools = s.autoApproveTools || []; if (s.autoApproveTools.indexOf(lastStep.name) < 0) s.autoApproveTools.push(lastStep.name); }
-    const resolve = ui.approvalResolve; closeModal();
+    const resolve = ui.approvalResolve; ui.approvalResolve = null; closeModal(true);
     if (resolve) resolve(v !== 'deny');
   }
 };

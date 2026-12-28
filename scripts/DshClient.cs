@@ -240,8 +240,11 @@ namespace DshGo
             bool _downMode;
             Rectangle _modeRect;
             readonly Rectangle[] _capRects = new Rectangle[3];
+            readonly float _s = 1f;
 
-            const int CapW = 132;
+            int CapW { get { return S(132); } }
+            int S(float v) { return (int)Math.Round(v * _s); }
+            float Sf(float v) { return v * _s; }
 
             [DllImport("user32.dll")] static extern bool ReleaseCapture();
             [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, IntPtr lParam);
@@ -252,11 +255,16 @@ namespace DshGo
             {
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
                     | ControlStyles.ResizeRedraw, true);
-                Height = 52;
+                try
+                {
+                    using (var g = Graphics.FromHwnd(IntPtr.Zero)) { _s = Math.Max(1f, Math.Min(2.25f, g.DpiX / 96f)); }
+                }
+                catch { _s = 1f; }
+                Height = S(52);
                 Dock = DockStyle.Top;
                 BackColor = FusionBg;
                 Cursor = Cursors.Default;
-                try { _brandBmp = Aurora.LoadBrandBitmap(32); } catch { }
+                try { _brandBmp = Aurora.LoadBrandBitmap(S(32)); } catch { }
             }
 
             internal void SetState(bool online, string text)
@@ -268,25 +276,27 @@ namespace DshGo
 
             void LayoutButtons()
             {
-                // 最右侧预留给自绘的最小化 / 最大化 / 关闭按钮（与标题栏融为一体）
+                // 最右侧预留给自绘的最小化 / 最大化 / 关闭按钮（与标题栏融为一体），所有尺寸随系统 DPI 缩放
                 int capLeft = Width - CapW;
+                int capBtnW = S(44);
                 for (int i = 0; i < 3; i++)
-                    _capRects[i] = new Rectangle(capLeft + i * 44, 0, 44, Height);
-                int right = capLeft - 8;
-                int y = (Height - 32) / 2;
+                    _capRects[i] = new Rectangle(capLeft + i * capBtnW, 0, capBtnW, Height);
+                int right = capLeft - S(8);
+                int btnH = S(32);
+                int y = (Height - btnH) / 2;
                 for (int i = 0; i < _btns.Length; i++)
                 {
                     var b = _btns[i];
-                    int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? 22 : 34);
-                    if (b.Accent) w += 8;
-                    b.Rect = new Rectangle(right - w, y, w, 32);
-                    right -= w + 5;
+                    int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? S(22) : S(34));
+                    if (b.Accent) w += S(8);
+                    b.Rect = new Rectangle(right - w, y, w, btnH);
+                    right -= w + S(5);
                 }
-                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + 6;
-                int verW = TextRenderer.MeasureText("v" + Program.AppVersion, Aurora.FontTiny).Width + 16;
+                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + S(6);
+                int verW = TextRenderer.MeasureText("v" + Program.AppVersion, Aurora.FontTiny).Width + S(16);
                 string st0 = Online ? "在线" : (StatusText != null && StatusText.Contains("启动") ? "启动中…" : "离线");
-                int stW = TextRenderer.MeasureText(st0, Aurora.FontTiny).Width + 28;
-                _modeRect = new Rectangle(14 + 32 + 8 + brandW + verW + stW + 24, (Height - 28) / 2, 116, 28);
+                int stW = TextRenderer.MeasureText(st0, Aurora.FontTiny).Width + S(28);
+                _modeRect = new Rectangle(S(14) + S(32) + S(8) + brandW + verW + stW + S(24), (Height - S(28)) / 2, S(116), S(28));
             }
 
             protected override void OnResize(EventArgs e)
@@ -422,51 +432,52 @@ namespace DshGo
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
                 using (var bg = new SolidBrush(FusionBg)) g.FillRectangle(bg, 0, 0, Width, Height);
 
-                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态 + 模式切换
-                int x = 14;
+                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态 + 模式切换（随 DPI 缩放）
+                int x = S(14);
+                int brandSize = S(32);
                 if (_brandBmp != null)
                 {
                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(_brandBmp, x, (Height - 32) / 2, 32, 32);
+                    g.DrawImage(_brandBmp, x, (Height - brandSize) / 2, brandSize, brandSize);
                 }
-                x += 42;
-                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + 6;
-                Aurora.DrawText(g, "KK Go", Aurora.FontTitle, Aurora.Text, new Rectangle(x, 8, brandW, 26), StringAlignment.Near, StringAlignment.Center);
+                x += S(42);
+                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + S(6);
+                Aurora.DrawText(g, "KK Go", Aurora.FontTitle, Aurora.Text, new Rectangle(x, S(6), brandW, S(28)), StringAlignment.Near, StringAlignment.Center);
                 x += brandW;
                 string ver = "v" + Program.AppVersion;
-                int vw = TextRenderer.MeasureText(ver, Aurora.FontTiny).Width + 16;
-                var vr = new Rectangle(x, 16, vw, 21);
-                Aurora.FillRound(g, vr, 10, Aurora.SoftBlue);
+                int vw = TextRenderer.MeasureText(ver, Aurora.FontTiny).Width + S(16);
+                var vr = new Rectangle(x, S(15), vw, S(22));
+                Aurora.FillRound(g, vr, S(11), Aurora.SoftBlue);
                 Aurora.DrawText(g, ver, Aurora.FontTiny, Aurora.AccentDeep, vr, StringAlignment.Center, StringAlignment.Center);
-                x += vw + 7;
+                x += vw + S(7);
 
                 string st = Online ? "在线" : (StatusText != null && StatusText.Contains("启动") ? "启动中…" : "离线");
-                int sw = TextRenderer.MeasureText(st, Aurora.FontTiny).Width + 28;
-                var sr = new Rectangle(x, 16, sw, 21);
-                Aurora.FillRound(g, sr, 10, Online ? Aurora.SoftGreen : Aurora.SoftAmber);
+                int sw = TextRenderer.MeasureText(st, Aurora.FontTiny).Width + S(28);
+                var sr = new Rectangle(x, S(15), sw, S(22));
+                Aurora.FillRound(g, sr, S(11), Online ? Aurora.SoftGreen : Aurora.SoftAmber);
                 using (var dot = new SolidBrush(Online ? Aurora.Green : Aurora.Amber))
-                    g.FillEllipse(dot, sr.X + 8, sr.Y + 8, 6, 6);
+                    g.FillEllipse(dot, sr.X + S(8), sr.Y + S(8), S(6), S(6));
                 Aurora.DrawText(g, st, Aurora.FontTiny, Online ? Color.FromArgb(21, 132, 82) : Color.FromArgb(178, 112, 8),
-                    new Rectangle(sr.X + 17, sr.Y, sr.Width - 20, sr.Height), StringAlignment.Center, StringAlignment.Center);
+                    new Rectangle(sr.X + S(17), sr.Y, sr.Width - S(20), sr.Height), StringAlignment.Center, StringAlignment.Center);
 
                 // 模式切换胶囊：融合工作台 <-> 原生 DSH
                 var mr = _modeRect;
                 bool mHover = _hotMode == 1;
                 Color mbg = FusionMode ? Color.FromArgb(52, 130, 255) : (mHover ? Color.FromArgb(222, 235, 255) : Color.White);
-                Aurora.FillRound(g, mr, 10, mbg);
-                Aurora.DrawRound(g, mr, 10, FusionMode ? Aurora.Accent : (mHover ? Color.FromArgb(160, 197, 255) : Color.FromArgb(222, 228, 240)), 1f);
+                Aurora.FillRound(g, mr, S(10), mbg);
+                Aurora.DrawRound(g, mr, S(10), FusionMode ? Aurora.Accent : (mHover ? Color.FromArgb(160, 197, 255) : Color.FromArgb(222, 228, 240)), Sf(1f));
                 string ml = FusionMode ? "原生 DSH" : "融合工作台";
                 Color mtc = FusionMode ? Color.White : Aurora.AccentDeep;
                 // 小图标：四角星
-                float mcx = mr.X + 15f, mcy = mr.Y + mr.Height / 2f;
-                using (var mp = new Pen(mtc, 1.5f))
+                float mcx = mr.X + Sf(15f), mcy = mr.Y + mr.Height / 2f;
+                using (var mp = new Pen(mtc, Sf(1.5f)))
                 {
-                    g.DrawLine(mp, mcx, mcy - 5f, mcx, mcy + 5f);
-                    g.DrawLine(mp, mcx - 5f, mcy, mcx + 5f, mcy);
-                    g.DrawLine(mp, mcx - 3f, mcy - 3f, mcx + 3f, mcy + 3f);
-                    g.DrawLine(mp, mcx - 3f, mcy + 3f, mcx + 3f, mcy - 3f);
+                    g.DrawLine(mp, mcx, mcy - Sf(5f), mcx, mcy + Sf(5f));
+                    g.DrawLine(mp, mcx - Sf(5f), mcy, mcx + Sf(5f), mcy);
+                    g.DrawLine(mp, mcx - Sf(3f), mcy - Sf(3f), mcx + Sf(3f), mcy + Sf(3f));
+                    g.DrawLine(mp, mcx - Sf(3f), mcy + Sf(3f), mcx + Sf(3f), mcy - Sf(3f));
                 }
-                Aurora.DrawText(g, ml, Aurora.FontTiny, mtc, new Rectangle(mr.X + 24, mr.Y, mr.Width - 28, mr.Height), StringAlignment.Center, StringAlignment.Center);
+                Aurora.DrawText(g, ml, Aurora.FontTiny, mtc, new Rectangle(mr.X + S(24), mr.Y, mr.Width - S(28), mr.Height), StringAlignment.Center, StringAlignment.Center);
 
                 // 右侧功能按钮
                 for (int i = 0; i < _btns.Length; i++)
@@ -479,19 +490,19 @@ namespace DshGo
                     {
                         Color c1 = b.Down ? Color.FromArgb(21, 78, 182) : (hover ? Color.FromArgb(58, 138, 255) : Aurora.Accent);
                         Color c2 = b.Down ? Color.FromArgb(21, 78, 182) : (hover ? Color.FromArgb(65, 148, 255) : Aurora.AccentHover);
-                        Aurora.FillRoundGradient(g, r, 10, c1, c2, 0f);
+                        Aurora.FillRoundGradient(g, r, S(10), c1, c2, 0f);
                         Aurora.DrawText(g, b.Label, Aurora.FontBold, Color.White, r, StringAlignment.Center, StringAlignment.Center);
                     }
                     else
                     {
                         Color bgc = b.Down ? Color.FromArgb(214, 231, 255) : (hover ? Aurora.SoftBlue : Color.White);
-                        Aurora.FillRound(g, r, 10, bgc);
-                        Aurora.DrawRound(g, r, 10, hover ? Color.FromArgb(184, 213, 255) : Color.FromArgb(225, 231, 241), 1f);
+                        Aurora.FillRound(g, r, S(10), bgc);
+                        Aurora.DrawRound(g, r, S(10), hover ? Color.FromArgb(184, 213, 255) : Color.FromArgb(225, 231, 241), Sf(1f));
                         Color tc = hover ? Aurora.AccentDeep : Aurora.Text;
                         if (!string.IsNullOrEmpty(b.Icon))
                         {
-                            KKIcons.Draw(g, b.Icon, new RectangleF(r.X + 9, r.Y + (r.Height - 15) / 2f, 15, 15), hover ? Aurora.Accent : Aurora.SubText, 1.6f);
-                            Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + 27, r.Y, r.Width - 31, r.Height), StringAlignment.Center, StringAlignment.Center);
+                            KKIcons.Draw(g, b.Icon, new RectangleF(r.X + S(9), r.Y + (r.Height - S(15)) / 2f, S(15), S(15)), hover ? Aurora.Accent : Aurora.SubText, Sf(1.6f));
+                            Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + S(27), r.Y, r.Width - S(31), r.Height), StringAlignment.Center, StringAlignment.Center);
                         }
                         else Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, r, StringAlignment.Center, StringAlignment.Center);
                     }
@@ -513,23 +524,23 @@ namespace DshGo
                         using (var hb = new SolidBrush(Color.FromArgb(220, 226, 236))) g.FillRectangle(hb, cr);
                     }
                     float cx = cr.X + cr.Width / 2f, cy = cr.Y + cr.Height / 2f;
-                    using (var pen = new Pen(ic, 1.25f))
+                    using (var pen = new Pen(ic, Sf(1.25f)))
                     {
                         pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
-                        if (i == 0) g.DrawLine(pen, cx - 5f, cy, cx + 5f, cy);
+                        if (i == 0) g.DrawLine(pen, cx - Sf(5f), cy, cx + Sf(5f), cy);
                         else if (i == 1)
                         {
                             if (IsMaximized)
                             {
-                                g.DrawRectangle(pen, cx - 5f, cy - 3.5f, 8f, 8f);
-                                g.DrawLines(pen, new PointF[] { new PointF(cx - 3f, cy - 4.5f), new PointF(cx + 4.5f, cy - 4.5f), new PointF(cx + 4.5f, cy + 3f) });
+                                g.DrawRectangle(pen, cx - Sf(5f), cy - Sf(3.5f), Sf(8f), Sf(8f));
+                                g.DrawLines(pen, new PointF[] { new PointF(cx - Sf(3f), cy - Sf(4.5f)), new PointF(cx + Sf(4.5f), cy - Sf(4.5f)), new PointF(cx + Sf(4.5f), cy + Sf(3f)) });
                             }
-                            else g.DrawRectangle(pen, cx - 5f, cy - 5f, 10f, 10f);
+                            else g.DrawRectangle(pen, cx - Sf(5f), cy - Sf(5f), Sf(10f), Sf(10f));
                         }
                         else
                         {
-                            g.DrawLine(pen, cx - 5f, cy - 5f, cx + 5f, cy + 5f);
-                            g.DrawLine(pen, cx - 5f, cy + 5f, cx + 5f, cy - 5f);
+                            g.DrawLine(pen, cx - Sf(5f), cy - Sf(5f), cx + Sf(5f), cy + Sf(5f));
+                            g.DrawLine(pen, cx - Sf(5f), cy + Sf(5f), cx + Sf(5f), cy - Sf(5f));
                         }
                     }
                 }
@@ -551,6 +562,7 @@ namespace DshGo
             CoreWebView2 _core;
             bool _ready;
             bool _fusionMode;
+            int _pad = 4;
 
             internal MainForm(string url, string title, Icon icon)
             {
@@ -559,13 +571,19 @@ namespace DshGo
                 Text = _fusionMode ? "KK Go · 融合工作台" : "KK Go";
                 Icon = icon;
                 FormBorderStyle = FormBorderStyle.None;
-                Padding = new Padding(4, 4, 4, 4);
+                float dpiScale = 1f;
+                try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = Math.Max(1f, Math.Min(2.25f, g.DpiX / 96f)); } catch { }
+                int pad = (int)Math.Round(4 * dpiScale);
+                _pad = pad;
+                Padding = new Padding(pad, pad, pad, pad);
                 BackColor = FusionBg;
                 StartPosition = FormStartPosition.CenterScreen;
-                Width = 1380;
-                Height = 880;
-                MinimumSize = new Size(980, 660);
-                MaximizedBounds = Screen.FromPoint(Cursor.Position).WorkingArea;
+                Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                int wantW = (int)Math.Round(1380 * dpiScale), wantH = (int)Math.Round(880 * dpiScale);
+                Width = Math.Max(Math.Min((int)Math.Round(960 * dpiScale), wa.Width), Math.Min(wantW, wa.Width - 40));
+                Height = Math.Max(Math.Min((int)Math.Round(640 * dpiScale), wa.Height), Math.Min(wantH, wa.Height - 40));
+                MinimumSize = new Size(Math.Min((int)Math.Round(980 * dpiScale), wa.Width - 40), Math.Min((int)Math.Round(660 * dpiScale), wa.Height - 40));
+                MaximizedBounds = wa;
                 DoubleBuffered = true;
 
                 _toolbar = new AuroraToolbar();
@@ -626,6 +644,7 @@ namespace DshGo
             protected override void OnResize(EventArgs e)
             {
                 base.OnResize(e);
+                try { Padding = WindowState == FormWindowState.Maximized ? new Padding(0) : new Padding(_pad, _pad, _pad, _pad); } catch { }
                 if (_toolbar != null)
                 {
                     _toolbar.IsMaximized = WindowState == FormWindowState.Maximized;
