@@ -970,6 +970,17 @@ body[data-ds-dark-theme] .bt-ov-chip { color: #8FC0FF !important; }
       }
     }
 
+    function kkgoEnsureSidebar() {
+      if (window.__kkgoSidebarDone) return;
+      var f = document.querySelector('[class*="pI_x6G_frame"]');
+      if (!f) return;
+      if (f.hasAttribute('data-sidebar-collapsed')) {
+        window.__kkgoSidebarDone = true;
+        var b = document.querySelector('button[data-sidebar-toggle]');
+        if (b) b.click();
+      }
+    }
+
     function kkgoEnhanceHero() {
       var head = document.querySelector('[class*="pXSMma_headline"]');
       if (!head) return;
@@ -1051,6 +1062,7 @@ body[data-ds-dark-theme] .bt-ov-chip { color: #8FC0FF !important; }
       kkgoScheduled = true;
       requestAnimationFrame(function () {
         kkgoScheduled = false;
+        try { kkgoEnsureSidebar(); } catch (e) { }
         try { kkgoTuneFrame(); } catch (e) { }
         try { kkgoEnhanceHero(); } catch (e) { }
         try { kkgoEnhanceSettings(); } catch (e) { }
