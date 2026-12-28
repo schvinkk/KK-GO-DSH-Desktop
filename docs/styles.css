@@ -278,6 +278,8 @@ body[data-theme="dark"] .hero-orb { background: var(--surface-2); border-color: 
 .hero p { margin: 10px auto 0; max-width: 560px; color: var(--text-2); font-size: 13.5px; line-height: 1.7; }
 .hero-connect { margin-top: 14px; border: 1px solid #f3d39b; background: var(--amber-soft); color: #9a5b00; border-radius: 12px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; }
 .hero-connect:hover { filter: brightness(.98); transform: translateY(-1px); }
+.hero-ready { margin-top: 12px; padding: 7px 14px; border-radius: 999px; background: color-mix(in srgb, var(--green) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--green) 30%, var(--line)); color: var(--text-2); font-size: 12px; line-height: 1.5; max-width: 94%; }
+.hero-ready b { color: var(--text); font-weight: 700; }
 .chip-btn { border: 0; cursor: pointer; }
 .chip-btn:hover { filter: brightness(.97); }
 .hero-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 22px; text-align: left; }

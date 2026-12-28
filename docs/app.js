@@ -4,7 +4,7 @@
  * 内置：多模型 API / OAuth PKCE / 本地编码代理工具 / MCP 客户端 / 任务 / 工作区 / PWA
  * 安全：密钥仅保存在本机 localStorage；DOM 输出全部转义；SW 不缓存 API 响应
  * ========================================================================= */
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 const STORAGE_KEY = 'kkgo.fusion.v2';
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -299,6 +299,7 @@ function toggleSidebar() {
 
 function navigate(view) {
   if (!VIEW_META[view]) view = 'chat';
+  if (view === 'native' && Bridge.available) { actions.openNative(); return; }
   state.view = view;
   save();
   closeSidebar();
@@ -473,13 +474,18 @@ function viewChat() {
   const msgs = s ? s.messages || [] : [];
   const p = activeProvider();
   const missingKey = p && !providerConnected(p);
+  const readyModels = Object.values(state.providers || {}).filter(providerConnected).reduce((n, x) => n + ((x.models || []).length || 1), 0);
+  const readyHint = p && providerConnected(p)
+    ? '<div class="hero-ready">✅ 直接可用：已连接 <b>' + esc(state.activeModel || '默认模型') + '</b>' + (p.shared ? ' · 自动共用 DSH 已装插件的 ' + readyModels + ' 个模型（右上角可随时切换）' : '') + '</div>'
+    : '';
   let inner = '';
   if (!msgs.length) {
     inner =
       '<div class="hero">' +
       '<div class="hero-orb"><img src="icons/brand-mark.png" alt="KK Go"></div>' +
       '<h2>KK Go，把 <span>所有 AI 助手</span> 融进一个工作台</h2>' +
-      '<p>Claude Code 的编码代理、Codex 的本地工具、Grok 的研究、WorkBuddy 的办公协同、Muse 的创意——一套界面全部拥有。接入你自己的模型 API，数据与密钥只留在本机。</p>' +
+      '<p>不用配置任何东西——已自动接入本机 DSH 已装插件和模型，直接输入任务就能用；工作区文件、终端、MCP 与已装插件的全部模型都在同一个界面里。</p>' +
+      readyHint +
       (missingKey ? '<button class="hero-connect" data-action="nav" data-view="models">⚠ 尚未连接「' + esc(p.name.split(' ')[0]) + '」 · 点击配置模型 →</button>' : '') +
       '<div class="hero-grid">' +
       '<div class="hero-card" data-action="heroPrompt" data-prompt="请阅读当前工作区的项目结构，先给我一份简明导览，然后告诉我可以从哪里开始优化。"><span class="hc-ico">⌘</span><b>编码代理</b><span>读代码、改文件、跑测试，像 Claude Code / Codex 一样交付</span></div>' +
@@ -1680,7 +1686,7 @@ function viewPlugins() {
       '<div class="row wrap gap8">' +
       '<button class="btn sm" data-action="refreshDsh">↻ 刷新插件</button>' +
       '<button class="btn sm primary" data-action="syncDshGateway">⇄ 同步 DSH 全部模型</button>' +
-      '<button class="btn sm soft" data-action="openNative">打开原生插件中心（全部插件可用）→</button>' +
+      '<button class="btn sm primary" data-action="openNative">打开原生插件中心（全部插件可用）→</button>' +
       '</div></div>' +
       '<div class="dsh-stats mt12">' +
       '<div class="dsh-stat"><span class="dsh-stat-num">' + dsh.length + '</span><span>已装 DSH 插件</span></div>' +
@@ -1689,7 +1695,7 @@ function viewPlugins() {
       '</div>' +
       (ui.dshSyncError ? '<div class="callout mt12"><span>⚠</span><div>' + (gwCount ? ('模型列表刷新失败：' + esc(ui.dshSyncError) + '（已保留上次同步的模型）') : 'DSH 插件模型网关还没有就绪（DSH 插件启动需要一点时间），正在自动重试，无需手动操作；也可以点「同步 DSH 全部模型」立即重试。') + '</div></div>' : '') +
       '<div class="callout mt12"><span>⇄</span><div><b>这些插件不是摆设，已真正共用：</b>DSH 模型网关会把 TokenBank、NVIDIA、灵犀 / Tabbit、XD Pool、WorkBuddy、免费模型等插件提供的模型聚合成 OpenAI 兼容接口；点击「同步 DSH 全部模型」后，在「对话」右上角切换模型即可直接用它们干活。</div></div>' +
-      '<div class="callout mt12"><span>🧩</span><div><b>插件自带界面（登录、查余额、插件市场、自动化任务等）：</b>点击「打开原生插件中心」，会在融合工作台内直接加载完整的原生 DSH 界面，插件和原生模式下完全一致、可登录、可操作，不需要退出 KK Go。</div></div>' +
+      '<div class="callout mt12"><span>🧩</span><div><b>插件自带界面（登录、查余额、插件市场、自动化任务等）：</b>点击「打开使用」会切到完整原生 DSH 界面（同一个 KK Go 窗口，顶部胶囊一键切回融合工作台），插件和原生模式下完全一致、可登录、可操作。</div></div>' +
       '</div>';
   const pluginRows = dsh.length ? dsh.map((p) => {
     const name = p.name || '';
@@ -1705,7 +1711,7 @@ function viewPlugins() {
     '<div class="grid-auto builtins-grid">' + builtinCards + '</div>' +
     hub +
     '<div class="card mt16"><h3 class="card-title">已安装的 DeepSeek Harness 插件（' + dsh.length + ' 个）</h3>' +
-    '<p class="card-sub">下面展示的是当前 DSH 配置里真实安装的插件；带「模型已共用」的插件，其模型已进入融合工作台可选模型列表。点击「打开使用」进入原生插件中心操作所有插件界面。</p>' +
+    '<p class="card-sub">下面展示的是当前 DSH 配置里真实安装的插件；带「模型已共用」的插件，其模型已进入融合工作台可选模型列表。点击「打开使用」进入原生 DSH 界面操作所有插件（登录 / 余额 / 插件市场 / 自动化任务等）。</p>' +
     '<div class="dsh-plugins mt12">' + pluginRows + '</div>' +
     '</div>' +
     '</div>';
@@ -1796,7 +1802,7 @@ function openModelPicker() {
   const provs = Object.values(state.providers || {}).filter(providerConnected);
   let total = 0;
   let html = '<div class="modal-head"><h2>切换模型</h2><button class="icon-btn" data-action="closeModal">✕</button></div><div class="modal-body">';
-  html += '<div class="field"><input class="input" id="modelSearchInput" data-input="modelSearch" placeholder="搜索模型 / 来源（例如 nvidia、tokenbank、灵犀）…" autocomplete="off"></div>';
+  html += '<div class="field"><input class="input" id="modelSearchInput" data-input="modelSearch" placeholder="搜索模型 / 来源（如 nvidia、tokenbank）…" autocomplete="off"></div>';
   html += '<div class="quick-model-list model-picker-list" id="modelPickerList">';
   provs.forEach((p) => (p.models || []).forEach((m) => { total++; html += modelPickerItemHtml(p, m); }));
   if (!provs.length) html += '<div class="empty"><b>还没有已连接的模型</b>请先到「模型与 API」配置 API Key，或检查 DSH 模型网关是否已接入。</div>';
@@ -1836,7 +1842,16 @@ const CLICK_ACTIONS = {
     navigate(t);
   },
   openPluginsCenter: () => navigate('plugins'),
-  openNative: () => navigate('native'),
+  openNative: async () => {
+    // 桌面端直接切到原生 DSH 顶层界面：DSH 的登录态 Cookie 是 SameSite=Lax，跨站 iframe 里会被浏览器拦截
+    // （实测 iframe 内显示 dsh web authentication required）。切顶层后全部插件登录 / 查余额 / 插件市场
+    // / 自动化任务与原生模式完全一致；点顶部模式胶囊一键切回融合工作台。
+    if (Bridge.available) {
+      try { await Bridge.call('switchMode', { mode: 'native' }); return; }
+      catch (e) { toast('打开原生 DSH 失败：' + ((e && e.message) || e), 'err'); }
+    }
+    state.view = 'native'; save(); renderAll();
+  },
   backToPlugins: () => navigate('plugins'),
   refreshNative: () => { const fr = $('#nativeFrame'); const ld = $('#nativeLoading'); if (fr) { if (ld) { ld.style.display = 'flex'; ld.textContent = '正在刷新原生 DSH 插件界面…'; } fr.src = fr.src; } },
   refreshDsh: async () => { toast('正在刷新 DSH 插件列表…', 'info'); await loadDshShare(true); },
