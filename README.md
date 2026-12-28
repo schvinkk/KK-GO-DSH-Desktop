@@ -21,9 +21,9 @@ Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置
 ## v3.5.0 新特性：原生 × 融合双模式 + 移动版
 
 - **一体化无边框窗口**：自绘标题栏与工具栏融合，去掉系统标题栏/双层边框，模式切换、窗口按钮同排，窗口可拖动缩放。
-- **KK Fusion 融合工作台**：一键从原生 DSH 切换到融合工作台（`fusion/` 目录，随安装包内置）。把 Claude Code / Codex / Grok / WorkBuddy / Muse 的能力融进一套界面：多模型 API / OAuth 授权、6 大智能体预设、本地文件与终端工具、MCP 客户端（Bearer / OAuth 2.0 PKCE）、任务看板、提示词库、工作区编辑与终端。
+- **KK Fusion 融合工作台**：一键从原生 DSH 切换到融合工作台（`docs/` 目录，随安装包内置）。把 Claude Code / Codex / Grok / WorkBuddy / Muse 的能力融进一套界面：多模型 API / OAuth 授权、6 大智能体预设、本地文件与终端工具、MCP 客户端（Bearer / OAuth 2.0 PKCE）、任务看板、提示词库、工作区编辑与终端。
 - **内置核心能力**：模型中心、MCP 客户端、编码工具、任务看板、提示词库、文件/终端工作区全部随客户端发布，不依赖 DSH 插件市场，也不受内核升级影响；切回原生 DSH 后仍完整兼容原有 DSH 插件。
-- **移动版 PWA**：`fusion/` 同时是响应式移动端应用（manifest + Service Worker + 离线壳 + 安全区/触控适配），通过 HTTPS 访问即可「添加到主屏幕」安装使用。GitHub Pages 发布地址：`https://schvinkk.github.io/KK-GO-DSH-Desktop/`。
+- **移动版 PWA**：`docs/` 同时是响应式移动端应用（manifest + Service Worker + 离线壳 + 安全区/触控适配），通过 HTTPS 访问即可「添加到主屏幕」安装使用。GitHub Pages 发布地址：`https://schvinkk.github.io/KK-GO-DSH-Desktop/`。
 - **安全**：严格 CSP、全部输出转义、工作区路径越界校验、工具调用审批（每次询问 / 读写分级 / 完全自动）；密钥仅保存在本机；Service Worker 不缓存 API 数据。
 
 ## 开箱即用：内置能力清单（不用你自己装任何插件）
