@@ -4,7 +4,7 @@
  * 内置：多模型 API / OAuth PKCE / 本地编码代理工具 / MCP 客户端 / 任务 / 工作区 / PWA
  * 安全：密钥仅保存在本机 localStorage；DOM 输出全部转义；SW 不缓存 API 响应
  * ========================================================================= */
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 const STORAGE_KEY = 'kkgo.fusion.v2';
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -41,6 +41,7 @@ const Bridge = {
       window.chrome.webview.addEventListener('message', (ev) => {
         let msg = ev.data;
         if (typeof msg === 'string') { try { msg = JSON.parse(msg); } catch (e) { return; } }
+        if (msg && msg.native) { handleNativeCommand(msg.native); return; }
         if (!msg || msg.id == null || !this._pending.has(msg.id)) return;
         const p = this._pending.get(msg.id);
         this._pending.delete(msg.id);
@@ -64,6 +65,14 @@ const Bridge = {
     });
   }
 };
+function handleNativeCommand(cmd) {
+  try {
+    if (cmd === 'openSettings') { if (ui.modal) closeModal(); navigate('settings'); return 'ok'; }
+    if (cmd === 'openPlugins') { navigate('plugins'); return 'ok'; }
+    if (cmd === 'openNative') { navigate('native'); return 'ok'; }
+  } catch (e) { console.warn('native command failed', e); }
+}
+window.__kkgoNativeCommand = handleNativeCommand;
 
 /* ============================== Provider catalog ============================== */
 const PROVIDER_DEFS = [
@@ -111,14 +120,14 @@ function defaultPrompts() {
 }
 
 const BUILTIN_MODULES = [
-  { icon: '◈', name: '多模型接入中心', desc: 'OpenAI、Claude、Gemini、DeepSeek、Grok、OpenRouter、Groq、Mistral、Ollama 与自定义兼容端点，统一 API Key / OAuth 授权。' },
-  { icon: '⇄', name: 'MCP 客户端与 OAuth', desc: '内置 Streamable HTTP MCP 客户端、会话保持、工具发现与调用；支持 Bearer Token 与 OAuth 2.0 PKCE 本机回环授权。' },
-  { icon: '⌘', name: '本地编码工具链', desc: '读取/写入工作区文件、执行命令行、抓取网页，带路径越界保护与只读/写入分级审批。' },
-  { icon: '✦', name: '智能体编排', desc: '编码、办公、研究、创意、自动化与全自动交付预设，可自定义系统提示词并自动调用本地与 MCP 工具。' },
-  { icon: '✓', name: '任务看板', desc: '待办 / 进行中 / 已完成三列看板，可一键交给智能体执行并自动回写结果。' },
-  { icon: '❝', name: '提示词库', desc: '内置高质量提示词模板，可新增、编辑并一键填入对话。' },
-  { icon: '▣', name: '工作区与终端', desc: '桌面端授权文件夹后可在界面内浏览文件、编辑保存与执行终端命令。' },
-  { icon: '⇩', name: '离线壳与移动 PWA', desc: '响应式适配手机 / 平板 / 桌面，支持添加到主屏幕离线启动；核心能力全部随包内置。' }
+  { icon: '◈', name: '多模型接入中心', target: 'models', actionLabel: '管理模型', desc: 'OpenAI、Claude、Gemini、DeepSeek、Grok、OpenRouter、Groq、Mistral、Ollama 与自定义兼容端点，统一 API Key / OAuth 授权。' },
+  { icon: '⇄', name: 'MCP 客户端与 OAuth', target: 'connectors', actionLabel: '连接 MCP', desc: '内置 Streamable HTTP MCP 客户端、会话保持、工具发现与调用；支持 Bearer Token 与 OAuth 2.0 PKCE 本机回环授权。' },
+  { icon: '⌘', name: '本地编码工具链', target: 'workspace', actionLabel: '打开工作区', desc: '读取/写入工作区文件、执行命令行、抓取网页，带路径越界保护与只读/写入分级审批。' },
+  { icon: '✦', name: '智能体编排', target: 'agents', actionLabel: '配置智能体', desc: '编码、办公、研究、创意、自动化与全自动交付预设，可自定义系统提示词并自动调用本地与 MCP 工具。' },
+  { icon: '✓', name: '任务看板', target: 'tasks', actionLabel: '打开看板', desc: '待办 / 进行中 / 已完成三列看板，可一键交给智能体执行并自动回写结果。' },
+  { icon: '❝', name: '提示词库', target: 'prompts', actionLabel: '打开提示词', desc: '内置高质量提示词模板，可新增、编辑并一键填入对话。' },
+  { icon: '▣', name: '工作区与终端', target: 'workspace', actionLabel: '打开终端', desc: '桌面端授权文件夹后可在界面内浏览文件、编辑保存与执行终端命令。' },
+  { icon: '⇩', name: '移动版 PWA', target: 'pwa', actionLabel: '安装手机版', desc: '响应式适配手机 / 平板 / 桌面，支持添加到主屏幕离线启动；核心能力全部随包内置。' }
 ];
 
 const MCP_PRESETS = [
@@ -201,6 +210,7 @@ function providerConnected(p) {
   if (!p) return false;
   if (p.id === 'ollama') return true;
   if (p.id === 'custom') return !!p.baseUrl && p.models && p.models.length > 0;
+  if (p.shared) return !!(providerKey(p) && p.models && p.models.length > 0);
   return !!providerKey(p);
 }
 function modelLabel() {
@@ -267,7 +277,8 @@ const VIEW_META = {
   workspace: ['工作区与终端', '授权文件夹 · 浏览 / 编辑 / 运行命令'],
   tasks: ['任务看板', '待办 · 进行中 · 已完成'],
   prompts: ['提示词库', '把常用工作流变成一键指令'],
-  plugins: ['内置与插件', '核心能力随软件内置 · 兼容 DSH 原生插件'],
+  plugins: ['内置与插件', '核心能力随软件内置 · 与 DSH 原生插件真正共用'],
+  native: ['原生插件中心', '直接运行 DSH 完整原生界面与全部已装插件'],
   settings: ['设置', '外观 · 智能体安全 · 数据 · 关于']
 };
 
@@ -293,7 +304,8 @@ function navigate(view) {
   closeSidebar();
   renderAll();
   if (view === 'workspace') refreshWorkspace();
-  if (view === 'plugins') loadDshPlugins();
+  if (view === 'plugins') loadDshShare();
+  if (view === 'native') { renderView(); loadDshShare(true); }
 }
 
 function renderAll() {
@@ -355,6 +367,7 @@ function renderView() {
     case 'tasks': html = viewTasks(); break;
     case 'prompts': html = viewPrompts(); break;
     case 'plugins': html = viewPlugins(); break;
+    case 'native': html = viewNative(); break;
     case 'settings': html = viewSettings(); break;
     default: html = viewChat();
   }
@@ -364,6 +377,17 @@ function renderView() {
     if (s && s.messages && s.messages.length) scrollChatBottom(); else { const sc = $('#chatScroll'); if (sc) sc.scrollTop = 0; }
     const ta = $('#chatInput');
     if (ta) { autoGrow(ta); }
+  }
+  if (state.view === 'native') {
+    const fr = $('#nativeFrame');
+    if (fr) fr.addEventListener('load', () => { const ld = $('#nativeLoading'); if (ld) ld.style.display = 'none'; });
+    // 兜底：如果 iframe 被混合内容策略拦截或长时间未完成加载，给出可点击的独立原生模式入口
+    setTimeout(() => {
+      const ld = $('#nativeLoading');
+      if (ld && ld.style.display !== 'none' && ld.textContent.indexOf('加载') >= 0) {
+        ld.innerHTML = '<div>内嵌原生界面加载较慢或受到浏览器策略限制。</div><button class="btn sm primary" data-action="backNative">改用独立原生模式打开</button>';
+      }
+    }, 9000);
   }
 }
 
@@ -953,28 +977,31 @@ async function callGemini(p, base, key, model, msgs, opts) {
 /* ============================== Providers / Models UI ============================== */
 function viewModels() {
   const list = Object.values(state.providers || {});
+  const gw = state.providers['dsh-gateway'];
   const cards = list.map((p) => {
     const conn = providerConnected(p);
     const isActive = p.id === state.activeProvider;
-    const models = (p.models || []).slice(0, 8);
-    return '<div class="provider-card">' +
+    const allModels = p.models || [];
+    const models = allModels.slice(0, 8);
+    return '<div class="provider-card' + (p.shared ? ' shared' : '') + '">' +
       '<div class="provider-head">' +
       '<div class="provider-logo" style="background:' + esc(p.color || '#3482ff') + '">' + esc(p.short || p.name.slice(0, 2)) + '</div>' +
-      '<div class="grow" style="min-width:0"><h3>' + esc(p.name) + ' ' + (isActive ? '<span class="tag blue">当前</span>' : '') + '</h3><div class="p-sub">' + esc(p.desc || p.baseUrl || '自定义模型服务') + '</div></div>' +
+      '<div class="grow" style="min-width:0"><h3>' + esc(p.name) + ' ' + (isActive ? '<span class="tag blue">当前</span>' : '') + (p.shared ? ' <span class="tag blue">DSH 共用</span>' : '') + '</h3><div class="p-sub">' + esc(p.desc || p.baseUrl || '自定义模型服务') + '</div></div>' +
       '<span class="p-status tag ' + (conn ? 'green' : 'amber') + '">' + (conn ? '已连接' : (p.noKey ? '本地可用' : '未配置')) + '</span>' +
       '</div>' +
-      '<div class="provider-models">' + (models.length ? models.map((m) => '<button class="model-chip' + (isActive && state.activeModel === m ? ' active' : '') + '" data-action="pickModel" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '">' + esc(m) + '</button>').join('') : '<span class="muted small">还没有模型，点击「配置」获取或手动添加</span>') + '</div>' +
+      '<div class="provider-models">' + (models.length ? models.map((m) => '<button class="model-chip' + (isActive && state.activeModel === m ? ' active' : '') + '" data-action="pickModel" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '" title="' + esc(m) + '">' + esc(m) + '</button>').join('') + (allModels.length > 8 ? '<button class="model-chip more" data-action="showModels" data-id="' + esc(p.id) + '">＋ 全部 ' + allModels.length + ' 个模型</button>' : '') : '<span class="muted small">还没有模型，点击「配置」获取或手动添加</span>') + '</div>' +
       '<div class="provider-foot">' +
       '<button class="btn sm" data-action="editProvider" data-id="' + esc(p.id) + '">⚙ 配置 / ' + (conn ? '修改密钥' : '连接') + '</button>' +
-      (p.id !== 'custom' ? '' : '') +
       '<button class="btn sm soft" data-action="testProvider" data-id="' + esc(p.id) + '">测试</button>' +
+      (allModels.length > 8 ? '<button class="btn sm soft" data-action="showModels" data-id="' + esc(p.id) + '">模型列表</button>' : '') +
       '<span class="grow"></span>' +
-      (p.models && p.models.length ? '<span class="muted small">' + p.models.length + ' 个模型</span>' : '') +
+      (allModels.length ? '<span class="muted small model-total">' + allModels.length + ' 个模型</span>' : '') +
       '</div></div>';
   }).join('');
   return '<div class="view-scroll">' +
     '<div class="section-head"><div><h2>连接你的模型</h2><p>支持 API Key 与 OAuth 2.0 PKCE 授权；密钥仅保存在本机，不会上传到 KK Go 服务器。</p></div>' +
     '<button class="btn primary" data-action="newProvider">＋ 添加自定义模型</button></div>' +
+    (gw ? '<div class="callout shared-banner mb12"><span>⇄</span><div><b>DSH 插件共用已开启：</b>已通过本机 DSH 模型网关接入 ' + (gw.models || []).length + ' 个模型（来自你已安装的 TokenBank / NVIDIA / 灵犀·Tabbit / XD Pool / 免费模型等插件）。在对话页右上角切换模型即可直接使用。 <button class="btn sm soft" data-action="openPluginsCenter">查看插件共用中心</button></div></div>' : '') +
     '<div class="callout mb12"><span>◈</span><div>点击模型名称可直接切换当前对话模型。桌面端通过本机网络桥接请求，绕过浏览器 CORS 限制；移动 PWA 直接连接模型服务（需服务端允许跨域）。</div></div>' +
     '<div class="grid-auto">' + cards + '</div>' +
     '</div>';
@@ -1548,28 +1575,155 @@ function openPromptModal() {
     '<div class="modal-foot"><button class="btn" data-action="closeModal">取消</button><button class="btn primary" data-action="savePrompt">保存</button></div>');
 }
 
-/* ============================== Plugins view ============================== */
-async function loadDshPlugins() {
-  if (!Bridge.available) return;
+/* ============================== Plugins / DSH sharing ============================== */
+async function loadDshShare(forceRender) {
+  if (!Bridge.available) {
+    if (state.view === 'plugins' || state.view === 'native') renderView();
+    return;
+  }
+  if (ui.dshShareLoading) return;
+  ui.dshShareLoading = true;
   try {
-    const info = await Bridge.call('dshInfo', {});
-    if (info && Array.isArray(info.plugins)) { state.dshPlugins = info.plugins; save(); if (state.view === 'plugins') renderView(); }
-  } catch (e) {}
+    const info = await Bridge.call('dshShare', {});
+    ui.dshShare = info || {};
+    state.dshPlugins = (info && Array.isArray(info.plugins) ? info.plugins : []).map((p) => (typeof p === 'string' ? { name: p } : p));
+    save();
+    try { await syncDshGateway({ silent: true }); } catch (e) { console.warn('syncDshGateway failed', e); }
+  } catch (e) { console.warn('dshShare failed', e); }
+  ui.dshShareLoading = false;
+  if (state.view === 'plugins' || state.view === 'native' || state.view === 'models') renderView();
+  else if (state.view === 'chat') {
+    renderSidebar(); renderTopbar();
+    const s = activeSession();
+    if (!s || !(s.messages || []).length) renderView();
+  }
+}
+
+/** 把 DSH 已装插件的模型网关接入融合工作台：真正的插件共用，而不是只读展示。 */
+async function syncDshGateway(opts) {
+  opts = opts || {};
+  const gw = ui.dshShare && ui.dshShare.gateway;
+  if (!gw || !gw.found || !gw.url || !gw.key) {
+    if (!opts.silent) toast('未检测到 DSH 模型网关：请先切到一次原生 DSH 让插件完成加载，再回来同步', 'err');
+    return false;
+  }
+  let models = [];
+  let err = '';
+  try {
+    const res = await Bridge.call('http', { method: 'GET', url: gw.url.replace(/\/+$/, '') + '/models', headers: { Authorization: 'Bearer ' + gw.key, Accept: 'application/json' }, timeoutSec: 20 });
+    if (res && res.status >= 200 && res.status < 300) {
+      const data = JSON.parse(res.body || '{}');
+      const arr = data.data || data.models || [];
+      models = arr.map((x) => String(typeof x === 'string' ? x : (x.id || x.name || ''))).filter(Boolean);
+    } else err = 'DSH 服务正在加载插件（HTTP ' + (res ? res.status : '?') + '）';
+  } catch (e) { err = 'DSH 服务正在加载插件或暂不可用'; }
+  const prev = state.providers['dsh-gateway'] || {};
+  const finalModels = models.length ? Array.from(new Set(models)) : (prev.models || []);
+  const allModels = Array.from(new Set([].concat(finalModels, prev.models || [])));
+  if (!allModels.length) {
+    // 服务刚启动时 DSH 插件还没加载完，网关会暂时 500/超时：不要写入空供应商，也不要切走当前模型，稍后自动重试
+    ui.dshSyncError = err || 'DSH 服务尚未就绪';
+    scheduleDshRetry();
+    if (!opts.silent) { toast(ui.dshSyncError + '，已安排自动重试', 'err'); renderView(); }
+    return false;
+  }
+  const base = PROVIDER_DEFS.find((d) => d.id === 'custom') || {};
+  const p = Object.assign({}, base, {
+    id: 'dsh-gateway', name: 'DSH 插件共用网关', kind: 'openai', baseUrl: gw.url, apiKey: gw.key,
+    models: allModels, custom: false, shared: true, noKey: false, color: '#0284c7', short: 'DSH',
+    desc: '自动共用 DSH 已装插件的模型：TokenBank / NVIDIA / 灵犀·Tabbit / XD Pool / 免费模型等',
+    oauth: prev.oauth || {}
+  });
+  state.providers['dsh-gateway'] = p;
+  const cur = activeProvider();
+  if (!state.activeProvider || !cur || !providerConnected(cur) || !state.activeModel) {
+    const pref = ['deepseek-account/deepseek-flash', 'nvidia-group/nvidia/nemotron-3.5-lightning-30b-a3b'];
+    state.activeProvider = 'dsh-gateway';
+    state.activeModel = pref.find((m) => allModels.indexOf(m) >= 0) || allModels[0] || '';
+  }
+  save();
+  ui.dshSyncError = '';
+  if (_dshRetryTimer) { try { clearTimeout(_dshRetryTimer); } catch (e) {} _dshRetryTimer = null; }
+  if (!opts.silent) { toast('已同步 DSH 插件模型 ' + allModels.length + ' 个，可直接在对话里切换使用', 'ok'); renderAll(); }
+  else if (opts.afterRetry) {
+    if (state.view === 'plugins' || state.view === 'native' || state.view === 'models') renderView();
+    else if (state.view === 'chat') { renderSidebar(); renderTopbar(); const s = activeSession(); if (!s || !(s.messages || []).length) renderView(); }
+  }
+  return true;
+}
+let _dshRetryTimer = null;
+function scheduleDshRetry() {
+  if (!Bridge.available || _dshRetryTimer) return;
+  _dshRetryTimer = setTimeout(async () => {
+    _dshRetryTimer = null;
+    try {
+      if (!ui.dshShare) { const info = await Bridge.call('dshShare', {}); ui.dshShare = info || {}; state.dshPlugins = (info.plugins || []).map((p) => (typeof p === 'string' ? { name: p } : p)); save(); }
+      const ok = await syncDshGateway({ silent: true, afterRetry: true });
+      if (!ok) { if (state.view === 'plugins') renderView(); scheduleDshRetry(); }
+    } catch (e) { scheduleDshRetry(); }
+  }, 12000);
 }
 
 function viewPlugins() {
-  const dsh = state.dshPlugins || [];
+  const dsh = (state.dshPlugins || []).map((p) => (typeof p === 'string' ? { name: p } : p));
+  const gw = ui.dshShare && ui.dshShare.gateway;
+  const gp = state.providers['dsh-gateway'];
+  const gwCount = gp ? (gp.models || []).length : 0;
+  const builtinCards = BUILTIN_MODULES.map((m) =>
+    '<button class="plugin-card interactive" data-action="openBuiltin" data-target="' + esc(m.target) + '">' +
+    '<div class="plugin-ico">' + esc(m.icon) + '</div>' +
+    '<div class="grow"><h3>' + esc(m.name) + ' <span class="tag green">内置</span></h3><p>' + esc(m.desc) + '</p>' +
+    '<div class="plugin-link">' + esc(m.actionLabel || '打开') + ' →</div></div></button>'
+  ).join('');
+  const hub = !Bridge.available ? '<div class="callout"><span>⇄</span><div>DSH 插件共用与原生插件中心需要 KK Go 桌面端。手机版可直接使用已经同步到本机的 DSH 共用模型。</div></div>' :
+    '<div class="card mt16 dsh-hub"><div class="dsh-hub-head"><h3 class="card-title">DSH 插件共用中心 <span class="tag blue">真·共用</span></h3>' +
+      '<div class="row wrap gap8">' +
+      '<button class="btn sm" data-action="refreshDsh">↻ 刷新插件</button>' +
+      '<button class="btn sm primary" data-action="syncDshGateway">⇄ 同步 DSH 全部模型</button>' +
+      '<button class="btn sm soft" data-action="openNative">打开原生插件中心（全部插件可用）→</button>' +
+      '</div></div>' +
+      '<div class="dsh-stats mt12">' +
+      '<div class="dsh-stat"><span class="dsh-stat-num">' + dsh.length + '</span><span>已装 DSH 插件</span></div>' +
+      '<div class="dsh-stat"><span class="dsh-stat-num">' + (gw && gw.found ? (gwCount || '…') : '—') + '</span><span>' + (!gw || !gw.found ? '未检测到模型网关' : (gwCount ? '个模型已接入融合工作台' : '模型加载中（DSH 正在加载插件）')) + '</span></div>' +
+      '<div class="dsh-stat"><span class="dsh-stat-num">' + (gw && gw.found ? '●' : '○') + '</span><span>' + (gw && gw.found ? ('本机网关 ' + esc(gw.url) + (gwCount ? '' : ' · 自动重试中')) : '请先切到一次原生 DSH 激活插件') + '</span></div>' +
+      '</div>' +
+      (ui.dshSyncError ? '<div class="callout mt12"><span>⚠</span><div>' + (gwCount ? ('模型列表刷新失败：' + esc(ui.dshSyncError) + '（已保留上次同步的模型）') : 'DSH 插件模型网关还没有就绪（DSH 插件启动需要一点时间），正在自动重试，无需手动操作；也可以点「同步 DSH 全部模型」立即重试。') + '</div></div>' : '') +
+      '<div class="callout mt12"><span>⇄</span><div><b>这些插件不是摆设，已真正共用：</b>DSH 模型网关会把 TokenBank、NVIDIA、灵犀 / Tabbit、XD Pool、WorkBuddy、免费模型等插件提供的模型聚合成 OpenAI 兼容接口；点击「同步 DSH 全部模型」后，在「对话」右上角切换模型即可直接用它们干活。</div></div>' +
+      '<div class="callout mt12"><span>🧩</span><div><b>插件自带界面（登录、查余额、插件市场、自动化任务等）：</b>点击「打开原生插件中心」，会在融合工作台内直接加载完整的原生 DSH 界面，插件和原生模式下完全一致、可登录、可操作，不需要退出 KK Go。</div></div>' +
+      '</div>';
+  const pluginRows = dsh.length ? dsh.map((p) => {
+    const name = p.name || '';
+    const isModel = !!p.modelPlugin;
+    return '<div class="dsh-plugin-row"><div class="dsh-plugin-ico">' + (isModel ? '◈' : '🧩') + '</div><div class="grow" style="min-width:0">' +
+      '<div class="dsh-plugin-name"><code>' + esc(name) + '</code>' + (p.version ? ' <span class="muted small">v' + esc(p.version) + '</span>' : '') + '</div>' +
+      (p.description ? '<div class="dsh-plugin-desc">' + esc(p.description) + '</div>' : '') +
+      '</div><div class="dsh-plugin-tags">' + (p.own ? '<span class="tag blue">KK 自研</span>' : '') + (isModel ? '<span class="tag green">模型已共用</span>' : '<span class="tag">原生插件</span>') +
+      '<button class="btn sm soft" data-action="openNative">打开使用</button></div></div>';
+  }).join('') : '<div class="empty">' + (Bridge.available ? '正在读取 DSH 插件列表…' : '桌面端可查看并使用 DSH 原生插件') + '</div>';
   return '<div class="view-scroll">' +
-    '<div class="section-head"><div><h2>内置核心能力</h2><p>这些能力直接写进 KK Go Fusion 本体，随安装包发布，不需要安装插件，也不受 DSH 内核升级影响。</p></div><span class="tag green">' + BUILTIN_MODULES.length + ' 项内置</span></div>' +
-    '<div class="grid-auto">' + BUILTIN_MODULES.map((m) =>
-      '<div class="plugin-card"><div class="plugin-ico">' + esc(m.icon) + '</div><div class="grow"><h3>' + esc(m.name) + ' <span class="tag green">内置</span></h3><p>' + esc(m.desc) + '</p></div></div>'
-    ).join('') + '</div>' +
-    '<div class="card mt16"><h3 class="card-title">DeepSeek Harness 原生插件兼容</h3>' +
-    '<p class="card-sub">切回「原生 DSH」后，DSH 内核照常加载你已安装的扩展插件。融合模式不依赖这些插件的版本；下面只读展示当前检测到的 DSH 原生插件：</p>' +
-    (dsh.length ? '<div class="plugin-list mt12">' + dsh.map((n) => '<div class="plugin-row"><span>🧩</span><code>' + esc(n) + '</code><span class="tag ' + (n.indexOf('@schvinkk/') === 0 ? 'blue' : '') + '">' + (n.indexOf('@schvinkk/') === 0 ? 'KK 自研' : 'DSH 原生') + '</span></div>').join('') + '</div>' : '<div class="empty">' + (Bridge.available ? '未检测到插件列表' : '桌面端可查看 DSH 原生插件') + '</div>') +
+    '<div class="section-head"><div><h2>内置核心能力</h2><p>每张卡片都可以点击直接进入使用；它们直接写进 KK Go Fusion 本体，随安装包发布、不依赖 DSH 内核升级。</p></div><span class="tag green">' + BUILTIN_MODULES.length + ' 项内置 · 全部可用</span></div>' +
+    '<div class="grid-auto builtins-grid">' + builtinCards + '</div>' +
+    hub +
+    '<div class="card mt16"><h3 class="card-title">已安装的 DeepSeek Harness 插件（' + dsh.length + ' 个）</h3>' +
+    '<p class="card-sub">下面展示的是当前 DSH 配置里真实安装的插件；带「模型已共用」的插件，其模型已进入融合工作台可选模型列表。点击「打开使用」进入原生插件中心操作所有插件界面。</p>' +
+    '<div class="dsh-plugins mt12">' + pluginRows + '</div>' +
     '</div>' +
-    '<div class="callout mt12"><span>🛡</span><div>内置核心能力与 DSH 原生插件相互隔离：即使 DSH 内核升级导致某个原生插件不兼容，融合工作台的对话、模型、MCP、编码工具、任务看板仍然可用。</div></div>' +
     '</div>';
+}
+
+function viewNative() {
+  const share = ui.dshShare || {};
+  const url = share.nativeUrl || '';
+  const plugins = state.dshPlugins || [];
+  if (!Bridge.available) return '<div class="view-scroll"><div class="empty"><b>原生插件中心仅在 KK Go 桌面端提供</b>手机版可直接使用已同步的 DSH 共用模型与所有内置功能。</div></div>';
+  const frame = url
+    ? '<iframe id="nativeFrame" class="native-frame" src="' + esc(url) + '" title="DSH 原生插件中心" allow="clipboard-read; clipboard-write"></iframe><div id="nativeLoading" class="native-loading">正在加载原生 DSH 插件界面…</div>'
+    : '<div class="native-loading">正在获取 DSH 本地地址…</div>';
+  return '<div class="native-wrap">' +
+    '<div class="native-head"><div class="grow"><b>DSH 原生插件中心</b><span class="muted small"> · 已装 ' + plugins.length + ' 个插件，这里加载的就是完整原生 DSH 前端：TokenBank、灵犀 / Tabbit、XD Pool、NVIDIA 模型、插件市场、自动化任务等可直接登录与操作，和原生模式完全一致。</span></div>' +
+    '<button class="btn sm soft" data-action="refreshNative">↻ 刷新内嵌页</button>' +
+    '<button class="btn sm" data-action="backToPlugins">← 返回插件中心</button></div>' +
+    frame + '</div>';
 }
 
 /* ============================== Settings view ============================== */
@@ -1625,7 +1779,7 @@ function exportData() {
 function openCommand() {
   const cmds = [
     ['chat', '💬', '对话'], ['models', '◈', '模型与 API'], ['connectors', '⇄', 'MCP 与连接器'], ['agents', '✦', '智能体'],
-    ['workspace', '⌘', '工作区与终端'], ['tasks', '✓', '任务看板'], ['prompts', '❝', '提示词库'], ['plugins', '▤', '内置与插件'], ['settings', '⚙', '设置']
+    ['workspace', '⌘', '工作区与终端'], ['tasks', '✓', '任务看板'], ['prompts', '❝', '提示词库'], ['plugins', '▤', '内置与插件'], ['native', '🧩', '原生插件中心'], ['settings', '⚙', '设置']
   ];
   openModal('<div class="modal-head"><h2>命令面板</h2><button class="icon-btn" data-action="closeModal">✕</button></div>' +
     '<div class="modal-body"><div class="field"><input class="input" id="cmdSearch" data-input="cmdSearch" placeholder="搜索页面、对话或操作…" autofocus></div>' +
@@ -1634,15 +1788,39 @@ function openCommand() {
 }
 
 /* ============================== Model picker ============================== */
+function modelPickerItemHtml(p, m) {
+  const active = state.activeProvider === p.id && state.activeModel === m;
+  return '<button class="quick-model-item model-opt' + (active ? ' active' : '') + '" data-action="pickModel" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '" data-search="' + esc((m + ' ' + p.name).toLowerCase()) + '"><span class="provider-logo" style="width:26px;height:26px;font-size:10px;border-radius:8px;background:' + esc(p.color || '#3482ff') + '">' + esc(p.short || 'AI') + '</span><span style="min-width:0"><span class="qm-name">' + esc(m) + '</span><br><span class="qm-sub">' + esc(p.name) + (p.shared ? ' · DSH 共用' : '') + '</span></span></button>';
+}
 function openModelPicker() {
   const provs = Object.values(state.providers || {}).filter(providerConnected);
-  let html = '<div class="modal-head"><h2>切换模型</h2><button class="icon-btn" data-action="closeModal">✕</button></div><div class="modal-body"><div class="quick-model-list">';
-  provs.forEach((p) => (p.models || []).slice(0, 12).forEach((m) => {
-    const active = state.activeProvider === p.id && state.activeModel === m;
-    html += '<button class="quick-model-item' + (active ? ' active' : '') + '" data-action="pickModel" data-provider="' + esc(p.id) + '" data-model="' + esc(m) + '"><span class="provider-logo" style="width:26px;height:26px;font-size:10px;border-radius:8px;background:' + esc(p.color) + '">' + esc(p.short) + '</span><span><span class="qm-name">' + esc(m) + '</span><br><span class="qm-sub">' + esc(p.name) + '</span></span></button>';
-  }));
-  if (!provs.length) html += '<div class="empty"><b>还没有已连接的模型</b>请先到「模型与 API」配置 API Key。</div>';
-  html += '</div></div><div class="modal-foot"><button class="btn" data-action="nav" data-view="models">管理模型</button></div>';
+  let total = 0;
+  let html = '<div class="modal-head"><h2>切换模型</h2><button class="icon-btn" data-action="closeModal">✕</button></div><div class="modal-body">';
+  html += '<div class="field"><input class="input" id="modelSearchInput" data-input="modelSearch" placeholder="搜索模型 / 来源（例如 nvidia、tokenbank、灵犀）…" autocomplete="off"></div>';
+  html += '<div class="quick-model-list model-picker-list" id="modelPickerList">';
+  provs.forEach((p) => (p.models || []).forEach((m) => { total++; html += modelPickerItemHtml(p, m); }));
+  if (!provs.length) html += '<div class="empty"><b>还没有已连接的模型</b>请先到「模型与 API」配置 API Key，或检查 DSH 模型网关是否已接入。</div>';
+  html += '</div></div><div class="modal-foot"><span class="muted small grow" id="modelCountHint">共 ' + total + ' 个可用模型</span><button class="btn" data-action="nav" data-view="models">管理模型</button></div>';
+  openModal(html);
+}
+function openPwaInfo() {
+  const url = 'https://schvinkk.github.io/KK-GO-DSH-Desktop/';
+  openModal('<div class="modal-head"><h2>安装手机版 KK Go（PWA）</h2><button class="icon-btn" data-action="closeModal">✕</button></div>' +
+    '<div class="modal-body"><p class="small" style="line-height:1.8">手机版与桌面端共用同一套工作台，支持模型对话、智能体工具、任务看板、提示词与 MCP 远程连接；本地文件和终端工具仅在桌面端可用。</p>' +
+    '<div class="field"><label>手机浏览器打开这个 HTTPS 地址</label><div class="copy-box">' + esc(url) + '</div></div>' +
+    '<div class="callout mt12"><span>📱</span><div><b>iPhone：</b>Safari 打开 → 底部「分享」→「添加到主屏幕」→ 添加。<br><b>Android：</b>Chrome / Edge 打开 → 右上角菜单 →「安装应用 / 添加到主屏幕」。</div></div>' +
+    '<div class="callout mt12"><span>⇄</span><div>想在手机上直接用 DSH 插件里的模型？先在桌面端「内置与插件 → DSH 插件共用中心」点同步；模型列表会随数据导出/导入或手动配置迁移。</div></div>' +
+    '</div><div class="modal-foot"><button class="btn" data-action="copyPwaLink">复制链接</button><button class="btn" data-action="openPwaLink">在浏览器打开</button><button class="btn primary" data-action="closeModal">知道了</button></div>');
+}
+function openModelListModal(providerId) {
+  const p = state.providers[providerId];
+  if (!p) return;
+  const models = p.models || [];
+  let html = '<div class="modal-head"><h2>' + esc(p.name) + ' · 全部模型</h2><button class="icon-btn" data-action="closeModal">✕</button></div><div class="modal-body">' +
+    '<div class="field"><input class="input" id="modelSearchInput" data-input="modelSearch" placeholder="搜索 ' + models.length + ' 个模型…" autocomplete="off"></div>' +
+    '<div class="quick-model-list model-picker-list" id="modelPickerList">' +
+    models.map((m) => modelPickerItemHtml(p, m)).join('') + '</div></div>' +
+    '<div class="modal-foot"><span class="muted small grow">点击即可切换当前对话模型</span><button class="btn" data-action="closeModal">关闭</button></div>';
   openModal(html);
 }
 
@@ -1650,7 +1828,23 @@ function openModelPicker() {
 function closeSidebar() { const app = $('#app'); if (app) app.classList.remove('sb-open'); }
 
 const CLICK_ACTIONS = {
-  nav: (el) => navigate(el.dataset.view),
+  nav: (el) => { if (ui.modal) closeModal(); navigate(el.dataset.view); },
+  openBuiltin: (el) => {
+    const t = el.dataset.target;
+    if (t === 'pwa') { openPwaInfo(); return; }
+    closeSidebar();
+    navigate(t);
+  },
+  openPluginsCenter: () => navigate('plugins'),
+  openNative: () => navigate('native'),
+  backToPlugins: () => navigate('plugins'),
+  refreshNative: () => { const fr = $('#nativeFrame'); const ld = $('#nativeLoading'); if (fr) { if (ld) { ld.style.display = 'flex'; ld.textContent = '正在刷新原生 DSH 插件界面…'; } fr.src = fr.src; } },
+  refreshDsh: async () => { toast('正在刷新 DSH 插件列表…', 'info'); await loadDshShare(true); },
+  syncDshGateway: async () => { await syncDshGateway({ silent: false }); },
+  showModels: (el) => openModelListModal(el.dataset.id),
+  openPwa: () => openPwaInfo(),
+  copyPwaLink: async () => { try { await navigator.clipboard.writeText('https://schvinkk.github.io/KK-GO-DSH-Desktop/'); toast('已复制手机版地址', 'ok'); } catch (e) { toast('复制失败，请手动选择地址', 'err'); } },
+  openPwaLink: async () => { const u = 'https://schvinkk.github.io/KK-GO-DSH-Desktop/'; if (Bridge.available) { try { await Bridge.call('openExternal', { url: u }); return; } catch (e) {} } try { window.open(u, '_blank', 'noopener'); } catch (e) {} },
   openSidebar: () => toggleSidebar(),
   toggleSidebar: () => toggleSidebar(),
   closeSidebar: () => closeSidebar(),
@@ -1737,7 +1931,12 @@ const CLICK_ACTIONS = {
   setApproval: (el) => { state.settings.approval = el.dataset.value; save(); renderView(); toast('审批策略已更新', 'ok'); },
   exportData: () => exportData(),
   importData: () => { const f = $('#importFile'); if (f) f.click(); },
-  wipeData: () => { if (confirm('确定清空本机所有 KK Fusion 数据？包括 API Key、对话、任务与 MCP 配置，此操作不可恢复。')) { localStorage.removeItem(STORAGE_KEY); location.reload(); } },
+  wipeData: async () => {
+    if (!confirm('确定清空本机所有 KK Fusion 数据？包括 API Key、对话、任务、MCP 配置与工作区授权，此操作不可恢复。')) return;
+    try { if (Bridge.available) await Bridge.call('setWorkspace', { path: '' }); } catch (e) {}
+    localStorage.removeItem(STORAGE_KEY);
+    location.reload();
+  },
   cmdGo: (el) => { closeModal(); navigate(el.dataset.view); },
   testBridge: async () => {
     if (!Bridge.available) { toast('当前不是桌面端，无需桥接自检'); return; }
@@ -1786,6 +1985,12 @@ document.addEventListener('input', (e) => {
   else if (t.dataset.input === 'cmdSearch') {
     const q = t.value.trim().toLowerCase();
     $$('#cmdList .quick-model-item').forEach((b) => { b.style.display = !q || b.innerText.toLowerCase().indexOf(q) >= 0 ? '' : 'none'; });
+  }
+  else if (t.dataset.input === 'modelSearch') {
+    const q = t.value.trim().toLowerCase();
+    let shown = 0;
+    $$('#modelPickerList .model-opt').forEach((b) => { const ok = !q || (b.dataset.search || '').indexOf(q) >= 0 || b.innerText.toLowerCase().indexOf(q) >= 0; b.style.display = ok ? '' : 'none'; if (ok) shown++; });
+    const hint = $('#modelCountHint'); if (hint) hint.textContent = q ? ('匹配 ' + shown + ' 个模型') : hint.textContent.replace(/^匹配 \d+ 个模型$/, '');
   }
 });
 
@@ -1841,13 +2046,14 @@ async function boot() {
       renderSidebar();
       if (state.view === 'chat') renderView();
       if (state.view === 'workspace') refreshWorkspace();
-      if (state.view === 'plugins') loadDshPlugins();
+      renderView();
     } catch (e) { console.warn('bridge info failed', e); }
+    await loadDshShare();
   }
   // URL 快捷方式（PWA shortcuts）
   try {
     const act = new URLSearchParams(location.search).get('action');
-    if (act && VIEW_META[act]) { state.view = act; renderAll(); if (act === 'workspace') refreshWorkspace(); if (act === 'plugins') loadDshPlugins(); }
+    if (act && VIEW_META[act]) { state.view = act; renderAll(); if (act === 'workspace') refreshWorkspace(); if (act === 'plugins' || act === 'native') loadDshShare(true); }
   } catch (e) {}
   // Service Worker：桌面虚拟主机跳过注册（避免开发缓存），GitHub Pages/HTTPS 正常注册
   if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'kkgo.fusion') {

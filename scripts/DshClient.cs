@@ -31,6 +31,7 @@ namespace DshGo
         static MainForm _mainForm;
         static bool _serviceOnline;
         static string _serviceText = "服务连接中…";
+        static bool _openSettingsAfterNav;
         static string _workspace = LoadWorkspace();
         static string WorkspaceFile { get { return Path.Combine(Program.DataDir, "fusion-workspace.txt"); } }
         static string LoadWorkspace()
@@ -596,7 +597,10 @@ namespace DshGo
                 _toolbar.UpdateCenterClicked = delegate { if (OpenUpdateCenterHandler != null) OpenUpdateCenterHandler(); };
                 _toolbar.LibraryClicked = delegate { if (ProjectLibraryHandler != null) ProjectLibraryHandler(); };
                 _toolbar.HealthClicked = delegate { if (HealthCenterHandler != null) HealthCenterHandler(); };
-                _toolbar.SettingsClicked = delegate { RunWebScript("window.__kkgoOpenSettings && window.__kkgoOpenSettings()"); };
+                _toolbar.SettingsClicked = delegate {
+                    if (_fusionMode) { SendNativeCommand("openSettings"); }
+                    else { _openSettingsAfterNav = true; SetFusionMode(true); }
+                };
                 _toolbar.ModeClicked = delegate { SetFusionMode(!_fusionMode); };
                 _toolbar.MinimizeClicked = delegate { WindowState = FormWindowState.Minimized; };
                 _toolbar.MaximizeClicked = delegate { ToggleMaximize(); };
@@ -795,6 +799,18 @@ namespace DshGo
                         return;
                     }
                     _core.WebMessageReceived += OnWebMessageReceived;
+                    try
+                    {
+                        _core.NavigationCompleted += delegate(object s2, CoreWebView2NavigationCompletedEventArgs e2)
+                        {
+                            if (_openSettingsAfterNav && _fusionMode && e2.IsSuccess)
+                            {
+                                _openSettingsAfterNav = false;
+                                SendNativeCommand("openSettings");
+                            }
+                        };
+                    }
+                    catch { }
                     try { _core.Settings.IsStatusBarEnabled = false; } catch { }
                     try
                     {
@@ -829,7 +845,8 @@ namespace DshGo
                     if (method == "setWorkspace")
                     {
                         string p = StrOf(prm, "path");
-                        if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) { _workspace = p; SaveWorkspace(p); ReplyBridge(id, new Dictionary<string, object> { { "ok", true }, { "path", p } }); }
+                        if (string.IsNullOrEmpty(p)) { _workspace = ""; SaveWorkspace(""); ReplyBridge(id, new Dictionary<string, object> { { "ok", true }, { "path", "" } }); return; }
+                        if (Directory.Exists(p)) { _workspace = p; SaveWorkspace(p); ReplyBridge(id, new Dictionary<string, object> { { "ok", true }, { "path", p } }); }
                         else ReplyBridge(id, Fail("工作区目录不存在：" + p));
                         return;
                     }
@@ -840,6 +857,7 @@ namespace DshGo
                     if (method == "info") { ReplyBridge(id, HandleInfo()); return; }
                     if (method == "openExternal") { string u = StrOf(prm, "url"); if (u.StartsWith("https://") || u.StartsWith("http://")) { try { Process.Start(u); } catch { } } ReplyBridge(id, Ok()); return; }
                     if (method == "dshInfo") { ReplyBridge(id, HandleDshInfo()); return; }
+                    if (method == "dshShare") { ReplyBridge(id, HandleDshShare()); return; }
                 }
                 catch (Exception ex) { ReplyBridgeError(id, ex.Message); return; }
 
@@ -922,25 +940,138 @@ namespace DshGo
                 };
             }
 
-            Dictionary<string, object> HandleDshInfo()
+            static string FindDshProfileDir()
             {
-                var plugins = new List<string>();
-                string profile = Path.Combine(Program.DataDir, "profiles", "web");
                 try
                 {
-                    string pj = Path.Combine(profile, "package.json");
-                    if (File.Exists(pj))
+                    string def = Path.Combine(Program.DataDir, "profiles", "web");
+                    if (File.Exists(Path.Combine(def, "package.json")) || File.Exists(Path.Combine(def, ".env"))) return def;
+                    string root = Path.Combine(Program.DataDir, "profiles");
+                    if (Directory.Exists(root))
                     {
-                        var root = BridgeJson.Deserialize<Dictionary<string, object>>(File.ReadAllText(pj, Encoding.UTF8));
+                        foreach (var sub in Directory.GetDirectories(root))
+                        {
+                            if (File.Exists(Path.Combine(sub, "package.json")) || File.Exists(Path.Combine(sub, ".env"))) return sub;
+                        }
+                    }
+                    return def;
+                }
+                catch { return Path.Combine(Program.DataDir, "profiles", "web"); }
+            }
+
+            static Dictionary<string, string> ReadEnvMap(string path)
+            {
+                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    if (!File.Exists(path)) return map;
+                    foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+                    {
+                        string line = raw.Trim();
+                        if (line.Length == 0 || line.StartsWith("#")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = line.Substring(0, eq).Trim();
+                        string v = line.Substring(eq + 1).Trim();
+                        if (v.Length >= 2 && ((v[0] == '"' && v[v.Length - 1] == '"') || (v[0] == '\'' && v[v.Length - 1] == '\'')))
+                            v = v.Substring(1, v.Length - 2);
+                        map[k] = v;
+                    }
+                }
+                catch { }
+                return map;
+            }
+
+            static Dictionary<string, object> BuildGatewayInfo(Dictionary<string, string> env)
+            {
+                string keys = "", host = "127.0.0.1", port = "8787";
+                env.TryGetValue("GATEWAY_API_KEYS", out keys);
+                string firstKey = "";
+                if (!string.IsNullOrEmpty(keys)) firstKey = keys.Split(',')[0].Trim();
+                env.TryGetValue("GATEWAY_HOST", out host);
+                env.TryGetValue("GATEWAY_PORT", out port);
+                if (string.IsNullOrEmpty(host) || host == "0.0.0.0" || host == "::" || host == "localhost") host = "127.0.0.1";
+                int pnum; if (!int.TryParse(port, out pnum) || pnum <= 0) pnum = 8787;
+                return new Dictionary<string, object>
+                {
+                    { "found", !string.IsNullOrEmpty(firstKey) },
+                    { "url", "http://" + host + ":" + pnum + "/v1" },
+                    { "host", host }, { "port", pnum }, { "key", firstKey }
+                };
+            }
+
+            Dictionary<string, object> HandleDshShare()
+            {
+                string profile = FindDshProfileDir();
+                var pluginNames = new List<string>();
+                var details = new List<Dictionary<string, object>>();
+                string profilePkg = Path.Combine(profile, "package.json");
+                try
+                {
+                    if (File.Exists(profilePkg))
+                    {
+                        var root = BridgeJson.Deserialize<Dictionary<string, object>>(File.ReadAllText(profilePkg, Encoding.UTF8));
                         object depsObj; if (root != null && root.TryGetValue("dependencies", out depsObj))
                         {
                             var deps = depsObj as Dictionary<string, object>;
-                            if (deps != null) foreach (var k in deps.Keys) plugins.Add(k);
+                            if (deps != null)
+                            {
+                                foreach (var k in deps.Keys)
+                                {
+                                    pluginNames.Add(k);
+                                    string ver = "", desc = "", author = "";
+                                    try
+                                    {
+                                        string pkgJson = Path.Combine(profile, "node_modules", k.Replace("/", "\\"), "package.json");
+                                        if (File.Exists(pkgJson))
+                                        {
+                                            var meta = BridgeJson.Deserialize<Dictionary<string, object>>(File.ReadAllText(pkgJson, Encoding.UTF8));
+                                            object v; if (meta != null && meta.TryGetValue("version", out v) && v != null) ver = Convert.ToString(v);
+                                            object d; if (meta != null && meta.TryGetValue("description", out d) && d != null) desc = Convert.ToString(d);
+                                            object a; if (meta != null && meta.TryGetValue("author", out a) && a != null)
+                                            {
+                                                var am = a as Dictionary<string, object>;
+                                                author = am != null && am.ContainsKey("name") ? Convert.ToString(am["name"]) : Convert.ToString(a);
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                    bool own = k.IndexOf("schvinkk", StringComparison.OrdinalIgnoreCase) >= 0 || k.IndexOf("lingxi-tabbit", StringComparison.OrdinalIgnoreCase) >= 0;
+                                    bool modelPlugin = false;
+                                    string[] modelProv = { "dsh-tokenbank", "dsh-lingxi-tabbit-models", "dsh-xdpool", "dsh-nvidia-models-panel", "dsh-our-free-model", "dsh-connect-workbuddy", "dsh-tabbit", "dsh-vision-router" };
+                                    foreach (string mp in modelProv) if (string.Equals(k, mp, StringComparison.OrdinalIgnoreCase) || k.EndsWith("/" + mp, StringComparison.OrdinalIgnoreCase)) modelPlugin = true;
+                                    details.Add(new Dictionary<string, object>
+                                    {
+                                        { "name", k }, { "version", ver }, { "description", desc }, { "author", author },
+                                        { "own", own }, { "modelPlugin", modelPlugin }
+                                    });
+                                }
+                            }
                         }
                     }
                 }
                 catch { }
-                return new Dictionary<string, object> { { "ok", true }, { "plugins", plugins }, { "profileDir", profile } };
+                var env = ReadEnvMap(Path.Combine(profile, ".env"));
+                var gateway = BuildGatewayInfo(env);
+                string nativeUrl = _lastUrl ?? "";
+                try { if (UrlProvider != null) { string u = UrlProvider(); if (!string.IsNullOrEmpty(u)) { nativeUrl = u; _lastUrl = u; } } } catch { }
+                if (string.IsNullOrEmpty(nativeUrl)) nativeUrl = "http://127.0.0.1:18632/";
+                return new Dictionary<string, object>
+                {
+                    { "ok", true }, { "profileDir", profile }, { "plugins", details }, { "pluginNames", pluginNames },
+                    { "gateway", gateway }, { "nativeUrl", nativeUrl }
+                };
+            }
+
+            Dictionary<string, object> HandleDshInfo()
+            {
+                var share = HandleDshShare();
+                var names = share.ContainsKey("pluginNames") ? share["pluginNames"] : new List<string>();
+                return new Dictionary<string, object>
+                {
+                    { "ok", true }, { "plugins", names }, { "profileDir", share.ContainsKey("profileDir") ? share["profileDir"] : "" },
+                    { "gateway", share.ContainsKey("gateway") ? share["gateway"] : null }, { "nativeUrl", share.ContainsKey("nativeUrl") ? share["nativeUrl"] : "" }
+                };
             }
 
             static string EnsureInsideWorkspace(string rel)
@@ -1091,13 +1222,19 @@ namespace DshGo
                 try { resp = (HttpWebResponse)req.GetResponse(); }
                 catch (WebException we) { resp = we.Response as HttpWebResponse; if (resp == null) throw new Exception(we.Message); }
                 string respBody = "";
-                using (resp)
-                using (var rs = resp.GetResponseStream())
-                using (var sr = new StreamReader(rs, Encoding.UTF8))
-                    respBody = sr.ReadToEnd();
+                int status = 0;
                 var rh = new Dictionary<string, object>();
-                foreach (string key in resp.Headers.AllKeys) rh[key] = resp.Headers[key];
-                int status = (int)resp.StatusCode;
+                // 必须先读状态码与响应头，再释放 HttpWebResponse；否则读取已释放对象直接抛
+                // ObjectDisposedException（v3.5/v3.6 的 HTTP 桥接真实请求全部失败的根因）。
+                try
+                {
+                    status = (int)resp.StatusCode;
+                    foreach (string key in resp.Headers.AllKeys) rh[key] = resp.Headers[key];
+                    using (var rs = resp.GetResponseStream())
+                    using (var sr = new StreamReader(rs, Encoding.UTF8))
+                        respBody = sr.ReadToEnd();
+                }
+                finally { try { resp.Close(); } catch { } }
                 bool bodyTruncated = respBody.Length > 6000000;
                 if (bodyTruncated) respBody = respBody.Substring(0, 6000000);
                 return new Dictionary<string, object> { { "ok", true }, { "status", status }, { "headers", rh }, { "body", respBody }, { "truncated", bodyTruncated } };
@@ -1187,7 +1324,11 @@ namespace DshGo
                     }
                     if (create == null) throw new InvalidOperationException("CoreWebView2Environment.CreateAsync 重载缺失");
 
-                    var created = (System.Threading.Tasks.Task)create.Invoke(null, new object[] { null, dir, null });
+                    string extraArgs = "--allow-running-insecure-content --disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights";
+                    string dbgPort = Environment.GetEnvironmentVariable("KKGO_WEBVIEW2_DEBUG_PORT");
+                    if (!string.IsNullOrEmpty(dbgPort)) extraArgs += " --remote-debugging-port=" + dbgPort + " --remote-allow-origins=*";
+                    CoreWebView2EnvironmentOptions envOpts = new CoreWebView2EnvironmentOptions(extraArgs, null, null, false, null);
+                    var created = (System.Threading.Tasks.Task)create.Invoke(null, new object[] { null, dir, envOpts });
                     created.GetAwaiter().GetResult();
                     object result = created.GetType().GetProperty("Result").GetValue(created, null);
                     Program.Log("WebView2 用户数据目录: " + dir);
@@ -1292,15 +1433,34 @@ namespace DshGo
             {
                 try
                 {
-                    var ctl = _webCtl;
-                    if (ctl == null) return;
-                    var p = ctl.GetType().GetProperty("CoreWebView2");
-                    object core = p != null ? p.GetValue(ctl, null) : null;
-                    if (core == null) return;
-                    var m = core.GetType().GetMethod("ExecuteScriptAsync", new Type[] { typeof(string) });
-                    if (m != null) m.Invoke(core, new object[] { js });
+                    if (_core == null) { Program.Log("RunWebScript 跳过：WebView2 Core 尚未就绪"); return; }
+                    var task = _core.ExecuteScriptAsync(js);
+                    Program.Log("RunWebScript: " + js);
+                    if (task != null)
+                    {
+                        task.ContinueWith(delegate (Task<string> t)
+                        {
+                            if (t.IsFaulted) Program.Log("RunWebScript 失败: " + (t.Exception != null ? t.Exception.Message : "unknown"));
+                        });
+                    }
                 }
-                catch { }
+                catch (Exception ex) { Program.Log("RunWebScript 异常: " + ex.Message); }
+            }
+
+            /// <summary>原生工具栏 → 融合工作台的命令通道（比 ExecuteScriptAsync 更可靠）。</summary>
+            internal void SendNativeCommand(string cmd)
+            {
+                try
+                {
+                    if (_core != null)
+                    {
+                        _core.PostWebMessageAsJson(BridgeJson.Serialize(new Dictionary<string, object> { { "native", cmd } }));
+                        Program.Log("SendNativeCommand: " + cmd);
+                        return;
+                    }
+                }
+                catch (Exception ex) { Program.Log("SendNativeCommand 失败: " + ex.Message); }
+                RunWebScript("window.__kkgoNativeCommand && window.__kkgoNativeCommand('" + (cmd ?? "").Replace("'", "") + "')");
             }
 
             internal void ShowBanner(string text, int ms)

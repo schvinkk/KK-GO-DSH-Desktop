@@ -227,6 +227,34 @@ namespace DshGo
                 merged["DSH_HOME"] = dshHome;
                 try { Environment.SetEnvironmentVariable("DSH_HOME", dshHome, EnvironmentVariableTarget.Process); }
                 catch { }
+                // 用户数据/缓存全部落 DSH_HOME（默认 D 盘，不占 C 盘）：
+                // 临时目录、npm/uv/pip 缓存、Playwright/Puppeteer 浏览器缓存、XDG/HF 缓存。
+                // 会话、附件、插件、凭据、WebView2 本就在 DSH_HOME 下；这里把会默认写到
+                // C:\Users\...\AppData 的工具缓存也统一改到 DSH_HOME\cache，避免 C 盘被撑满。
+                try
+                {
+                    string cacheRoot = Path.Combine(dshHome, "cache");
+                    var cacheMap = new Dictionary<string, string>
+                    {
+                        { "TEMP", Path.Combine(cacheRoot, "temp") },
+                        { "TMP", Path.Combine(cacheRoot, "temp") },
+                        { "npm_config_cache", Path.Combine(cacheRoot, "npm") },
+                        { "UV_CACHE_DIR", Path.Combine(cacheRoot, "uv") },
+                        { "PIP_CACHE_DIR", Path.Combine(cacheRoot, "pip") },
+                        { "XDG_CACHE_HOME", Path.Combine(cacheRoot, "xdg") },
+                        { "PLAYWRIGHT_BROWSERS_PATH", Path.Combine(cacheRoot, "ms-playwright") },
+                        { "PUPPETEER_CACHE_DIR", Path.Combine(cacheRoot, "puppeteer") },
+                        { "HF_HOME", Path.Combine(cacheRoot, "huggingface") },
+                        { "TORCH_HOME", Path.Combine(cacheRoot, "torch") }
+                    };
+                    foreach (var kv in cacheMap)
+                    {
+                        try { Directory.CreateDirectory(kv.Value); } catch { }
+                        merged[kv.Key] = kv.Value;
+                        try { Environment.SetEnvironmentVariable(kv.Key, kv.Value, EnvironmentVariableTarget.Process); } catch { }
+                    }
+                }
+                catch { }
             }
             // pnpm store 对齐：pnpm 11 读取 pnpm_config_store_dir（同时兼容 npm_config_store_dir），
             // 且系统环境变量优先级高于 profile\.npmrc。插件安装/卸载/更新必须和
