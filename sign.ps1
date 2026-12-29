@@ -19,10 +19,24 @@ param(
 $ErrorActionPreference = "Stop"
 $ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SUBJECT = "CN=KK Go Code Signing"
+$signLog = Join-Path $ROOT "sign.log"
+function Write-SignLog([string]$msg) {
+    try { Add-Content -Path $signLog -Value ("[" + (Get-Date -Format "HH:mm:ss") + "] " + $msg) -Encoding UTF8 } catch { }
+}
 
 function Fail([string]$msg) {
+    Write-SignLog "FAIL: $msg"
     Write-Host "    [sign] ERROR: $msg" -ForegroundColor Red
     exit 1
+}
+Write-SignLog "start args targets=$($Targets.Count) certfile=$CertFile ps=$($PSVersionTable.PSEdition)"
+# Windows PowerShell 5.1 在父进程（pwsh 7）继承的 PSModulePath 下可能从 PowerShell 7 目录加载 Security 模块而失败；
+# 显式把系统自带 WindowsPowerShell 模块目录放到最前面并导入。
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $winpsMods = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+    $env:PSModulePath = $winpsMods + ';' + (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules') + ';' + (Join-Path $env:ProgramFiles 'PowerShell\Modules')
+    try { Import-Module (Join-Path $winpsMods 'Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -Force -ErrorAction Stop; Write-SignLog 'security module imported' }
+    catch { Write-SignLog "import security failed: $($_.Exception.Message)" }
 }
 
 if (-not $Targets -or $Targets.Count -eq 0) {
@@ -97,15 +111,17 @@ foreach ($t in $Targets) {
             $sig = Set-AuthenticodeSignature -FilePath $t -Certificate $cert -HashAlgorithm SHA256
         }
         if ($sig.Status -ne "Valid") {
-            Write-Host "    [sign] WARN: $([IO.Path]::GetFileName($t)) status=$($sig.Status) $($sig.StatusMessage)" -ForegroundColor Yellow
+            Write-SignLog ("not valid: " + [IO.Path]::GetFileName($t) + " status=" + $sig.Status + " msg=" + $sig.StatusMessage)
+        Write-Host "    [sign] WARN: $([IO.Path]::GetFileName($t)) status=$($sig.Status) $($sig.StatusMessage)" -ForegroundColor Yellow
         } else {
             $okCount++
             Write-Host "    [sign] signed: $([IO.Path]::GetFileName($t)) (SHA256, $($sig.SignerCertificate.Subject))" -ForegroundColor DarkGray
         }
     } catch {
+        Write-SignLog ("exception: " + [IO.Path]::GetFileName($t) + " " + $_.Exception.Message)
         Write-Host "    [sign] WARN: sign $([IO.Path]::GetFileName($t)) failed: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 if ($okCount -eq 0) { Fail "no file was signed" }
-Write-Host "    [sign] done ($okCount file(s))" -ForegroundColor DarkGray
+Write-SignLog "done ok=$okCount total=$($Targets.Count)"; Write-Host "    [sign] done ($okCount file(s))" -ForegroundColor DarkGray
 exit 0
