@@ -41,19 +41,23 @@
       <button class="new-chat-btn" data-action="newChat"><span>＋</span> 新对话 <kbd>Ctrl K</kbd></button>
 
       <nav class="sb-nav" id="sbNav">
-        <div class="nav-label">核心</div>
+        <div class="nav-label">常用</div>
         <button class="nav-item" data-action="nav" data-view="chat"><span class="ni">💬</span><span>对话</span><em id="navChatCount" class="nav-badge"></em></button>
-        <button class="nav-item" data-action="nav" data-view="tasks"><span class="ni">✓</span><span>任务看板</span><em id="navTaskCount" class="nav-badge"></em></button>
         <button class="nav-item" data-action="nav" data-view="workspace"><span class="ni">⌘</span><span>工作区与终端</span></button>
-        <button class="nav-item" data-action="nav" data-view="agents"><span class="ni">✦</span><span>智能体</span></button>
-
-        <div class="nav-label">连接</div>
         <button class="nav-item" data-action="nav" data-view="models"><span class="ni">◈</span><span>模型与 API</span><em id="navModelCount" class="nav-badge"></em></button>
-        <button class="nav-item" data-action="nav" data-view="connectors"><span class="ni">⇄</span><span>MCP 与连接器</span><em id="navMcpCount" class="nav-badge"></em></button>
         <button class="nav-item" data-action="nav" data-view="plugins"><span class="ni">▤</span><span>内置与插件</span></button>
 
-        <div class="nav-label">效率</div>
-        <button class="nav-item" data-action="nav" data-view="prompts"><span class="ni">❝</span><span>提示词库</span></button>
+        <button class="nav-item nav-more-btn" id="navMoreBtn" data-action="toggleMoreNav" aria-expanded="false">
+          <span class="ni">⋯</span><span>更多功能</span><em id="navMoreBadge" class="nav-badge"></em><span class="nm-chev" id="navMoreChev">▾</span>
+        </button>
+        <div class="nav-more" id="navMore" hidden>
+          <button class="nav-item" data-action="nav" data-view="tasks"><span class="ni">✓</span><span>任务看板</span><em id="navTaskCount" class="nav-badge"></em></button>
+          <button class="nav-item" data-action="nav" data-view="agents"><span class="ni">✦</span><span>智能体</span></button>
+          <button class="nav-item" data-action="nav" data-view="connectors"><span class="ni">⇄</span><span>MCP 与连接器</span><em id="navMcpCount" class="nav-badge"></em></button>
+          <button class="nav-item" data-action="nav" data-view="prompts"><span class="ni">❝</span><span>提示词库</span></button>
+        </div>
+
+        <div class="nav-label">系统</div>
         <button class="nav-item" data-action="nav" data-view="settings"><span class="ni">⚙</span><span>设置</span></button>
       </nav>
 

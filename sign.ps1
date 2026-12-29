@@ -54,9 +54,14 @@ if ($CertFile) {
     Write-Host "    [sign] using PFX certificate: $($cert.Subject)" -ForegroundColor DarkGray
 } else {
     try {
-        $cert = Get-ChildItem Cert:\CurrentUser\My |
-            Where-Object { $_.Subject -eq $SUBJECT -and $_.HasPrivateKey -and ($_.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq "1.3.6.1.5.5.7.3.3" }) } |
-            Sort-Object NotAfter -Descending | Select-Object -First 1
+        # 用 .NET X509Store 直接读证书库，避免子进程（Windows PowerShell 5.1）里 Cert: 驱动器/provider 未加载导致失败
+        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("My", "CurrentUser")
+        $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+        try {
+            $cert = $store.Certificates |
+                Where-Object { $_.Subject -eq $SUBJECT -and $_.HasPrivateKey -and ($_.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq "1.3.6.1.5.5.7.3.3" }) } |
+                Sort-Object NotAfter -Descending | Select-Object -First 1
+        } finally { $store.Close() }
     } catch { $cert = $null }
     if (-not $cert) {
         Write-Host "    [sign] creating self-signed code signing certificate ($SUBJECT)..." -ForegroundColor DarkGray

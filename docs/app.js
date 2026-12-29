@@ -4,7 +4,7 @@
  * 内置：多模型 API / OAuth PKCE / 本地编码代理工具 / MCP 客户端 / 任务 / 工作区 / PWA
  * 安全：密钥仅保存在本机 localStorage；DOM 输出全部转义；SW 不缓存 API 响应
  * ========================================================================= */
-const APP_VERSION = '3.7.1';
+const APP_VERSION = '3.8.0';
 const STORAGE_KEY = 'kkgo.fusion.v2';
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -173,6 +173,7 @@ let ui = {
   bridgeInfo: null,
   rpcSeq: 0,
   installPrompt: null,
+  moreOpen: false,
   booted: false
 };
 
@@ -329,6 +330,14 @@ function renderSidebar() {
   const tc = $('#navTaskCount'); if (tc) { const n = (state.tasks || []).filter((t) => t.status !== 'done').length; tc.textContent = n ? String(n) : ''; }
   const mc = $('#navModelCount'); if (mc) { const n = Object.values(state.providers || {}).filter(providerConnected).length; mc.textContent = n ? String(n) : ''; }
   const mcp = $('#navMcpCount'); if (mcp) { const n = (state.mcpServers || []).filter((s) => s.connected).length; mcp.textContent = n ? String(n) : ''; }
+  // 次级功能收进「更多功能」，常用项更少、小白不迷路；点进次级页时自动展开
+  const secondary = ['tasks', 'agents', 'connectors', 'prompts'];
+  if (secondary.indexOf(state.view) >= 0) ui.moreOpen = true;
+  const nm = $('#navMore'), nmb = $('#navMoreBtn'), nmc = $('#navMoreChev');
+  if (nm) nm.hidden = !ui.moreOpen;
+  if (nmb) nmb.setAttribute('aria-expanded', ui.moreOpen ? 'true' : 'false');
+  if (nmc) nmc.textContent = ui.moreOpen ? '▴' : '▾';
+  const mb = $('#navMoreBadge'); if (mb) { const n = (state.tasks || []).filter((t) => t.status !== 'done').length + (state.mcpServers || []).filter((s) => s.connected).length; mb.textContent = n ? String(n) : ''; }
   const sl = $('#sessionList');
   if (sl) {
     const list = (state.sessions || []).slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
@@ -342,6 +351,7 @@ function renderSidebar() {
   const nb = $('#nativeBtn'); if (nb) nb.style.display = Bridge.available ? '' : 'none';
   const ib = $('#installBtn'); if (ib) ib.hidden = !ui.installPrompt || window.matchMedia('(display-mode: standalone)').matches;
 }
+function toggleMoreNav() { ui.moreOpen = !ui.moreOpen; renderSidebar(); }
 
 function renderTopbar() {
   const meta = VIEW_META[state.view] || VIEW_META.chat;
@@ -474,18 +484,26 @@ function viewChat() {
   const msgs = s ? s.messages || [] : [];
   const p = activeProvider();
   const missingKey = p && !providerConnected(p);
+  const desktop = !!Bridge.available;
   const readyModels = Object.values(state.providers || {}).filter(providerConnected).reduce((n, x) => n + ((x.models || []).length || 1), 0);
-  const readyHint = p && providerConnected(p)
+  const readyHint = (desktop && p && providerConnected(p))
     ? '<div class="hero-ready">✅ 直接可用：已连接 <b>' + esc(state.activeModel || '默认模型') + '</b>' + (p.shared ? ' · 自动共用 DSH 已装插件的 ' + readyModels + ' 个模型（右上角可随时切换）' : '') + '</div>'
     : '';
+  const wsHint = (desktop && !state.workspace)
+    ? '<button class="hero-ws" data-action="pickWorkspace">📁 可选：授权一个工作区文件夹，让我能直接读写本地文件</button>'
+    : '';
+  const heroDesc = desktop
+    ? '不用配置任何东西——已自动接入本机 DSH 已装插件和模型，直接输入任务就能用；工作区、终端、MCP 与全部模型都在同一个界面里。'
+    : '在手机浏览器填入你自己的模型 API（或导入桌面端导出的备份）即可使用全部内置功能；对话、任务、提示词和 MCP 远程连接都可以直接用。';
   let inner = '';
   if (!msgs.length) {
     inner =
       '<div class="hero">' +
       '<div class="hero-orb"><img src="icons/brand-mark.png" alt="KK Go"></div>' +
       '<h2>KK Go，把 <span>所有 AI 助手</span> 融进一个工作台</h2>' +
-      '<p>不用配置任何东西——已自动接入本机 DSH 已装插件和模型，直接输入任务就能用；工作区文件、终端、MCP 与已装插件的全部模型都在同一个界面里。</p>' +
+      '<p>' + esc(heroDesc) + '</p>' +
       readyHint +
+      wsHint +
       (missingKey ? '<button class="hero-connect" data-action="nav" data-view="models">⚠ 尚未连接「' + esc(p.name.split(' ')[0]) + '」 · 点击配置模型 →</button>' : '') +
       '<div class="hero-grid">' +
       '<div class="hero-card" data-action="heroPrompt" data-prompt="请阅读当前工作区的项目结构，先给我一份简明导览，然后告诉我可以从哪里开始优化。"><span class="hc-ico">⌘</span><b>编码代理</b><span>读代码、改文件、跑测试，像 Claude Code / Codex 一样交付</span></div>' +
@@ -499,7 +517,7 @@ function viewChat() {
   const head =
     '<div class="chat-head">' +
     '<button class="agent-chip" data-action="nav" data-view="agents" title="切换智能体">' + esc(agent.icon) + ' ' + esc(agent.name) + ' <span class="chev">⌄</span></button>' +
-    '<span class="ws-chip" title="' + esc(state.workspace || '未选择工作区') + '">▣ ' + esc(state.workspace ? shortPath(state.workspace, 28) : (Bridge.available ? '未选择工作区' : '移动/网页版')) + '</span>' +
+    '<button class="ws-chip" data-action="pickWorkspace" title="点击选择/授权工作区文件夹">▣ ' + esc(state.workspace ? shortPath(state.workspace, 28) : (desktop ? '未选择工作区 · 点击选择' : '移动/网页版')) + '</button>' +
     '<span class="tag blue">' + (state.settings.agentMode ? '代理模式' : '纯聊天') + '</span>' +
     (missingKey ? '<button class="tag amber chip-btn" data-action="nav" data-view="models" title="点击配置模型">⚠ 未连接模型 · 去配置</button>' : '') +
     '<span class="grow"></span>' +
@@ -1594,6 +1612,8 @@ async function loadDshShare(forceRender) {
     ui.dshShare = info || {};
     state.dshPlugins = (info && Array.isArray(info.plugins) ? info.plugins : []).map((p) => (typeof p === 'string' ? { name: p } : p));
     save();
+    // 先把插件列表/共用中心渲染出来（不要等模型网关 20 秒同步超时），网关同步在后台继续
+    if (state.view === 'plugins' || state.view === 'native' || state.view === 'models') renderView();
     try { await syncDshGateway({ silent: true }); } catch (e) { console.warn('syncDshGateway failed', e); }
   } catch (e) { console.warn('dshShare failed', e); }
   ui.dshShareLoading = false;
@@ -1682,7 +1702,7 @@ function viewPlugins() {
     '<div class="plugin-link">' + esc(m.actionLabel || '打开') + ' →</div></div></button>'
   ).join('');
   const hub = !Bridge.available ? '<div class="callout"><span>⇄</span><div>DSH 插件共用与原生插件中心需要 KK Go 桌面端。手机版可直接使用已经同步到本机的 DSH 共用模型。</div></div>' :
-    '<div class="card mt16 dsh-hub"><div class="dsh-hub-head"><h3 class="card-title">DSH 插件共用中心 <span class="tag blue">真·共用</span></h3>' +
+    '<div class="card dsh-hub"><div class="dsh-hub-head"><h3 class="card-title">DSH 插件共用中心 <span class="tag blue">真·共用</span></h3>' +
       '<div class="row wrap gap8">' +
       '<button class="btn sm" data-action="refreshDsh">↻ 刷新插件</button>' +
       '<button class="btn sm primary" data-action="syncDshGateway">⇄ 同步 DSH 全部模型</button>' +
@@ -1707,9 +1727,9 @@ function viewPlugins() {
       '<button class="btn sm soft" data-action="openNative">打开使用</button></div></div>';
   }).join('') : '<div class="empty">' + (Bridge.available ? '正在读取 DSH 插件列表…' : '桌面端可查看并使用 DSH 原生插件') + '</div>';
   return '<div class="view-scroll">' +
-    '<div class="section-head"><div><h2>内置核心能力</h2><p>每张卡片都可以点击直接进入使用；它们直接写进 KK Go Fusion 本体，随安装包发布、不依赖 DSH 内核升级。</p></div><span class="tag green">' + BUILTIN_MODULES.length + ' 项内置 · 全部可用</span></div>' +
-    '<div class="grid-auto builtins-grid">' + builtinCards + '</div>' +
     hub +
+    '<div class="section-head mt16"><div><h2>内置核心能力</h2><p>每张卡片都可以点击直接进入使用；它们直接写进 KK Go Fusion 本体，随安装包发布、不依赖 DSH 内核升级。</p></div><span class="tag green">' + BUILTIN_MODULES.length + ' 项内置 · 全部可用</span></div>' +
+    '<div class="grid-auto builtins-grid">' + builtinCards + '</div>' +
     '<div class="card mt16"><h3 class="card-title">已安装的 DeepSeek Harness 插件（' + dsh.length + ' 个）</h3>' +
     '<p class="card-sub">下面展示的是当前 DSH 配置里真实安装的插件；带「模型已共用」的插件，其模型已进入融合工作台可选模型列表。点击「打开使用」进入原生 DSH 界面操作所有插件（登录 / 余额 / 插件市场 / 自动化任务等）。</p>' +
     '<div class="dsh-plugins mt12">' + pluginRows + '</div>' +
@@ -1803,10 +1823,11 @@ function openModelPicker() {
   let total = 0;
   let html = '<div class="modal-head"><h2>切换模型</h2><button class="icon-btn" data-action="closeModal">✕</button></div><div class="modal-body">';
   html += '<div class="field"><input class="input" id="modelSearchInput" data-input="modelSearch" placeholder="搜索模型 / 来源（如 nvidia、tokenbank）…" autocomplete="off"></div>';
-  html += '<div class="quick-model-list model-picker-list" id="modelPickerList">';
-  provs.forEach((p) => (p.models || []).forEach((m) => { total++; html += modelPickerItemHtml(p, m); }));
+  let idx = 0, itemsHtml = '';
+  provs.forEach((p) => (p.models || []).forEach((m) => { total++; idx++; itemsHtml += modelPickerItemHtml(p, m).replace('model-opt', 'model-opt' + (idx <= 80 ? '' : ' extra-model')); }));
+  html += '<div class="quick-model-list model-picker-list" id="modelPickerList" data-total="' + total + '">' + itemsHtml;
   if (!provs.length) html += '<div class="empty"><b>还没有已连接的模型</b>请先到「模型与 API」配置 API Key，或检查 DSH 模型网关是否已接入。</div>';
-  html += '</div></div><div class="modal-foot"><span class="muted small grow" id="modelCountHint">共 ' + total + ' 个可用模型</span><button class="btn" data-action="nav" data-view="models">管理模型</button></div>';
+  html += '</div></div><div class="modal-foot"><span class="muted small grow" id="modelCountHint">' + (total > 80 ? ('共 ' + total + ' 个可用模型 · 显示前 80 个，输入关键词搜索全部') : ('共 ' + total + ' 个可用模型')) + '</span><button class="btn" data-action="nav" data-view="models">管理模型</button></div>';
   openModal(html);
 }
 function openPwaInfo() {
@@ -1861,6 +1882,7 @@ const CLICK_ACTIONS = {
   copyPwaLink: async () => { try { await navigator.clipboard.writeText('https://schvinkk.github.io/KK-GO-DSH-Desktop/'); toast('已复制手机版地址', 'ok'); } catch (e) { toast('复制失败，请手动选择地址', 'err'); } },
   openPwaLink: async () => { const u = 'https://schvinkk.github.io/KK-GO-DSH-Desktop/'; if (Bridge.available) { try { await Bridge.call('openExternal', { url: u }); return; } catch (e) {} } try { window.open(u, '_blank', 'noopener'); } catch (e) {} },
   openSidebar: () => toggleSidebar(),
+  toggleMoreNav: () => toggleMoreNav(),
   toggleSidebar: () => toggleSidebar(),
   closeSidebar: () => closeSidebar(),
   toggleTheme: () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; state.settings.theme = state.theme; save(); applyTheme(); renderAll(); },
@@ -2003,9 +2025,13 @@ document.addEventListener('input', (e) => {
   }
   else if (t.dataset.input === 'modelSearch') {
     const q = t.value.trim().toLowerCase();
+    const list = $('#modelPickerList');
+    const total = list ? (parseInt(list.dataset.total || '0', 10) || 0) : 0;
+    if (list) list.classList.toggle('searching', !!q);
     let shown = 0;
     $$('#modelPickerList .model-opt').forEach((b) => { const ok = !q || (b.dataset.search || '').indexOf(q) >= 0 || b.innerText.toLowerCase().indexOf(q) >= 0; b.style.display = ok ? '' : 'none'; if (ok) shown++; });
-    const hint = $('#modelCountHint'); if (hint) hint.textContent = q ? ('匹配 ' + shown + ' 个模型') : hint.textContent.replace(/^匹配 \d+ 个模型$/, '');
+    const hint = $('#modelCountHint');
+    if (hint) hint.textContent = q ? ('匹配 ' + shown + ' 个模型') : (total > 80 ? ('共 ' + total + ' 个可用模型 · 显示前 80 个，输入关键词搜索全部') : ('共 ' + total + ' 个可用模型'));
   }
 });
 
@@ -2046,6 +2072,8 @@ window.addEventListener('appinstalled', () => { ui.installPrompt = null; renderS
 async function boot() {
   Bridge.init();
   applyTheme();
+  // 旧版可能把 state.view 持久化成了 native（桌面端内嵌 iframe 页）；桌面端 native 页面已改为直切原生模式，启动时回到对话
+  if (state.view === 'native' && Bridge.available) { state.view = 'chat'; save(); }
   renderAll();
   if (Bridge.available) {
     try {
@@ -2068,7 +2096,8 @@ async function boot() {
   // URL 快捷方式（PWA shortcuts）
   try {
     const act = new URLSearchParams(location.search).get('action');
-    if (act && VIEW_META[act]) { state.view = act; renderAll(); if (act === 'workspace') refreshWorkspace(); if (act === 'plugins' || act === 'native') loadDshShare(true); }
+    if (act === 'native' && Bridge.available) { actions.openNative(); }
+    else if (act && VIEW_META[act]) { state.view = act; renderAll(); if (act === 'workspace') refreshWorkspace(); if (act === 'plugins' || act === 'native') loadDshShare(true); }
   } catch (e) {}
   // Service Worker：桌面虚拟主机跳过注册（避免开发缓存），GitHub Pages/HTTPS 正常注册
   if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'kkgo.fusion') {
