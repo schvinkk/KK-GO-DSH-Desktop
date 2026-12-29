@@ -1,86 +1,79 @@
-# KK Go 桌面版 — 打包工程
+# KK Go 桌面版 · DeepSeek Harness 一体化 AI 工作台
 
-> DSH 内核 Windows 桌面客户端打包工程，内置 Node.js 运行时与全部依赖，普通用户可直接安装使用。
-> DSH kernel Windows desktop client packaging project with built-in Node.js runtime and all dependencies; ready for regular users to install and use.
+![KK Go 横幅](docs/assets/banner.png)
+
+> 把 DeepSeek Harness（DSH）内核封装成**普通用户双击即用的 Windows 客户端**，同时提供一套响应式 **PWA 手机版**。无边框一体化窗口、原生 DSH ↔ KK Fusion 融合工作台一键切换、DSH 插件与模型真共用、核心能力随包内置，安装即用，不需要任何开发环境。
+
+[![Release](https://img.shields.io/github/v/release/schvinkk/KK-GO-DSH-Desktop?label=release)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
+[![PWA](https://img.shields.io/badge/Mobile-PWA-6E56CF.svg)](https://schvinkk.github.io/KK-GO-DSH-Desktop/)
+[![version](https://img.shields.io/badge/version-v3.8.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.8.0)
+
+**下载最新安装包**：[Releases · v3.8.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.8.0)（`KKGo-Setup-3.8.0.exe`，约 163 MB，附 SHA-256）  
+**手机 / 浏览器体验**：[https://schvinkk.github.io/KK-GO-DSH-Desktop/](https://schvinkk.github.io/KK-GO-DSH-Desktop/)（支持「添加到主屏幕」）
+
+## 界面实拍（Windows 安装版 v3.8.0）
+
+| KK Fusion 融合工作台 · 首页 | 内置与插件 · DSH 插件共用中心 |
+| --- | --- |
+| ![KK Fusion 首页](docs/assets/fusion-home.png) | ![插件共用中心](docs/assets/fusion-plugins.png) |
+| **模型选择器（328 个模型，可搜索）** | **原生 DSH 顶层界面** |
+| ![模型选择器](docs/assets/model-picker.png) | ![原生 DSH 首页](docs/assets/native-home.png) |
+| **原生 DSH 插件页** | **手机 PWA（390×844）** |
+| ![原生 DSH 插件页](docs/assets/native-plugins.png) | ![手机 PWA](docs/assets/mobile-pwa.png) |
+
+<sub>以上均为真实运行界面截图；手机版为 390×844 实际视口截图。</sub>
+
+## 为什么是 KK Go
+
+- **一个窗口，两套界面，一键切换**：顶部模式胶囊在**原生 DSH**（完整官方界面，所有 DSH 插件原样可用）与 **KK Fusion 融合工作台**之间即时切换，共用同一套本地服务与数据。
+- **插件真共用，不是摆设**：融合工作台自动读取本机 DSH 模型网关（`profiles/web/.env`），把 DSH 里已安装插件聚合的模型同步进来（实测 **28 个插件 / 326–328 个模型**）；「打开原生插件中心」同窗口直进原生 DSH，插件自带的登录、查余额、插件市场、自动化全部可用。
+- **8 项内置能力随包发布**：多模型接入中心、MCP 客户端与 OAuth、本地编码工具链（工作区与终端）、智能体编排、任务看板、提示词库、内置与插件、移动版 PWA——直接打包进软件，不依赖插件市场，**内核升级后照样可用**。
+- **小白开箱即用**：安装包内置 Node.js 运行时、DSH 内核、全部依赖与 KK Go 品牌层；填入自己的模型 API Key，或登录 / 导入桌面端备份即可使用。首页直接展示「✅ 直接可用」状态并自动选中可用模型。
+- **把 Claude Code / Codex / Grok / WorkBuddy / Muse 式体验融进一套界面**：模型与 API 中心、MCP/OAuth 授权、本地文件与终端工具、智能体预设、任务看板、提示词库，一套工作台全都有。
+- **不占 C 盘**：数据目录默认放在非 C 盘的 `KK Go Data`，托盘可随时改到任意盘；DSH 服务与子进程的 TEMP、npm/uv/pip 缓存、Playwright/Puppeteer/HF/Torch 缓存全部重定向到数据目录。
+- **Windows 原生体验**：无边框一体化标题栏（高 DPI 自适应）、WebView2 原生窗口、托盘常驻、开机自启、单实例守护、崩溃自愈、日志轮转、端口 18632 与命令行 dsh 共存不冲突。
+- **手机 PWA 同源**：`docs/` 同时是响应式移动端应用（390 / 320 宽度无横向溢出、底部固定输入区、5 格导航安全区、触控目标 40–52px、输入框 16px 防 iOS 放大），配 manifest + Service Worker，HTTPS 访问即可添加到主屏。
+
+## 两种模式 · 一张表看懂
+
+| 能力 | 原生 DSH 模式 | KK Fusion 融合工作台 |
+| --- | --- | --- |
+| DSH 官方界面与全部插件 | ✅ 原样使用 | ✅ 通过「原生插件中心」同窗口直进 |
+| DSH 已装插件 / 模型 | ✅ | ✅ 自动同步共用（28 插件 / 326+ 模型） |
+| 多模型 API 中心 | 依赖插件配置 | ✅ 内置，支持 API Key 与 OAuth 授权 |
+| MCP 客户端 / OAuth 2.0 PKCE | 依赖插件 | ✅ 内置 |
+| 本地文件 / 终端工具链 | ✅ 内核工具 | ✅ 内置工作区与终端 |
+| 智能体编排 / 任务看板 / 提示词库 | 命令行配置 | ✅ 内置可视化界面 |
+| 飞书 / 自动化等插件登录与余额 | ✅ | ✅ 在原生插件中心内直接使用 |
+
+## 下载与安装
+
+1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.8.0.exe`（可对照 `.sha256` 校验）。
+2. 双击运行安装向导，选择安装目录（默认用户目录，无需管理员权限），可勾选开机自启。
+3. 首次启动会自动拉起本地服务并打开原生窗口；之后升级**直接双击新版安装包覆盖**，AppId 不变，会话、配置、API Key 全部保留。
+4. 首次填入模型 API Key 或登录已配置的模型账号即可开聊；已配置过本机 DSH 的可一键导入。
+
+> 安装包已做代码签名（自签证书 `KK Go Code Signing`）；跨机首次安装如遇 SmartScreen 提示「未知发布者」，点「仍要运行」即可。彻底消除提示需要商业 OV/EV 证书。详见 `app/docs/数字签名指南.md`。
+
+## 仓库是什么
+
+本仓库既是 **KK Go 桌面版发布仓库**（Release 安装包、PWA 静态站 `docs/`），也是**桌面端打包与融合工作台源码**：
+
+```
+build.ps1 / build.config.json   一键构建脚本与版本配置
+scripts/                        启动器 / 客户端窗口 / 图标 / 数字签名 / 版本工具源码
+runtime/kkgo-brand/             KK Go 品牌层插件与 profile overlay
+docs/                           PWA 静态站（同时是融合工作台前端）与构建产物
+installer/                      Inno Setup 安装脚本（中文向导 / 覆盖升级 / 卸载）
+icon/                           多尺寸应用图标
+app/docs/                       用户使用说明与数字签名指南
+```
+
+> **v3.0.0 补全说明（历史）**：本仓库此前只有构建脚本、缺少打包源文件；现已补齐 `scripts/Launcher.cs`、`scripts/DshClient.cs`、`scripts/app.manifest`、`scripts/make-icon.cjs`、`icon/whale.ico`、`installer/installer.iss` 等全部文件，并移除了指向虚构插件包的崩溃依赖，可以真正构建出安装包。
 
 ---
-
-# KK Go 桌面版 — 打包工程
-
-把 dsh 内核（`@deepseek-ai/dsh`）封装成**普通用户可直接安装使用的
-Windows 桌面客户端安装包**，与手机端 dsh-Go 同属一套「KK Go」品牌：安装包自带
-Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置黑色鲸鱼图标（由
-`scripts/make-icon.cjs` 零依赖生成）。
-
-> **v3.0.0 补全说明**：本仓库此前只有构建脚本、没有任何打包源文件，是个无法构建的
-> 空壳。现已补齐全部缺失文件（`scripts/Launcher.cs`、`scripts/DshClient.cs`、
-> `scripts/app.manifest`、`scripts/make-icon.cjs`、`icon/whale.ico`、
-> `installer/installer.iss`、`app/docs/数字签名指南.md`），并在 `build.ps1` 中移除了
-> 指向虚构插件包的依赖（那是启动即崩溃的根源）。现在可以真正打包出安装包。
-
-## v3.8.0 更新：界面减法与小白化 · 手机文案纠正 · 启动/加载修复
-
-- **侧栏精简**：常用 4 项（对话 / 工作区与终端 / 模型与 API / 内置与插件）+「⋯ 更多功能」折叠（任务看板 / 智能体 / MCP 与连接器 / 提示词库，带角标且进入时自动展开），系统组只留设置。
-- **首页紧凑化**：缩小 Logo/标题/说明/能力卡片占位，输入区不再挤压首屏；桌面未授权工作区时提供「📁 可选：授权一个工作区文件夹」与可点击的页头工作区按钮。
-- **手机文案纠正**：手机 PWA 说明改为「填入自己的模型 API 或导入桌面端备份即可使用全部内置功能」，不再误称已自动接入本机 DSH；桌面端保留「✅ 直接可用」状态条。
-- **插件页置顶共用中心**：进入即显示 DSH 插件共用中心（已装插件 / 已接入模型 / 网关状态），插件列表立即渲染，不再等网关 20 秒超时；内置 8 卡全部可点。
-- **启动修复**：旧版持久化的 native 视图自动回到对话；`?action=native` 桌面端直接切顶层原生 DSH。
-- **328+ 模型选择器提速**：默认只渲染前 80 个，输入关键词搜索全部。
-- **构建期签名修复**：`sign.ps1` 改用 .NET X509Store 读取证书，并在子进程显式加载系统 Security 模块，解决子进程找不到 `Cert:` 驱动器 / 无法加载 `Set-AuthenticodeSignature` 导致 `app\KK Go.exe` 未签名的问题（构建日志 9/9 签名成功）。
-
-## v3.7.1 修复：插件中心一键进原生 · 小白首屏直达可用
-
-- 「打开使用 / 打开原生插件中心」改为同窗口直接切顶层原生 DSH（修复 SameSite=Lax Cookie 跨站 iframe 被拦截导致认证失败的问题），插件登录 / 余额 / 插件市场 / 自动化全部可用，顶部胶囊一键切回融合。
-- 首页在已自动接入模型时显示「✅ 直接可用」状态条（当前模型 + DSH 共用模型数），新手无需配置即可开聊。
-- 模型搜索占位与手机宽度适配。
-
-## v3.7.0 新特性：插件真共用 · 模型直连 · 内置能力全可用
-
-- **DSH 插件模型自动共用**：自动读取本机 DSH 模型网关（`profiles/web/.env`），把已安装插件（TokenBank / NVIDIA / 灵犀·Tabbit / XD Pool / 免费模型 等）聚合的模型（实测 326 个）同步进融合工作台，自动选为当前模型；服务启动慢时自动重试；模型切换支持搜索全部模型。
-- **原生插件中心**：融合工作台内嵌完整原生 DSH 前端（带最新 token），插件自带的登录 / 余额 / 插件市场 / 自动化 / 模型面板全部可直接使用，和原生模式一致。
-- **8 项内置能力全部可点击**：卡片直接进入对应功能页；PWA 卡片提供手机安装指引。
-- **修复 HTTP 桥接致命 bug**（`HttpWebResponse` 提前释放导致所有真实网络请求抛「无法访问已释放的对象」）；修复工具栏设置按钮无响应；修复清空数据不清理工作区授权。
-- **C 盘减负**：DSH 服务及子进程的 TEMP、npm/uv/pip 缓存、Playwright/Puppeteer/HF/Torch 缓存全部重定向到 `DSH_HOME\cache`（默认 D 盘）；同时清理了 C 盘可安全删除的历史缓存与旧安装临时目录（实测 C 盘可用空间 16.2 GB → 18.6 GB，其余占用为全局 npm / uv 工具硬链接文件，删缓存不会释放）。
-
-## v3.6.0 新特性：UI/UX 深度适配与打磨
-
-- **高 DPI 全缩放**：无边框工具栏（品牌、文字、模式胶囊、功能按钮、窗口按钮、内边距）随系统 DPI 等比缩放，默认窗口按 DPI 自适应并限制在屏幕工作区；125% 缩放下实测 1725×1040 布局正常、文字清晰。
-- **移动端真适配**：390 / 320 宽度无横向溢出；底部固定输入区 + 5 格导航安全区适配；触控目标 40–52px；输入框 16px 防 iOS 放大；移动端设置项与弹窗自动换行铺满。
-- **体验修复**：未连接模型引导、桌面端侧栏可收起、侧栏导航紧凑不再截断、审批弹窗关闭不再卡死、最近对话嵌套按钮修复、工作区授权重启自动恢复、终端中文输出 UTF-8/GBK 智能解码。
-- 手机 PWA 与桌面融合工作台共用同一套 `docs/` 源码；GitHub Pages 发布地址：`https://schvinkk.github.io/KK-GO-DSH-Desktop/`。
-
-## v3.5.0 新特性：原生 × 融合双模式 + 移动版
-
-- **一体化无边框窗口**：自绘标题栏与工具栏融合，去掉系统标题栏/双层边框，模式切换、窗口按钮同排，窗口可拖动缩放。
-- **KK Fusion 融合工作台**：一键从原生 DSH 切换到融合工作台（`docs/` 目录，随安装包内置）。把 Claude Code / Codex / Grok / WorkBuddy / Muse 的能力融进一套界面：多模型 API / OAuth 授权、6 大智能体预设、本地文件与终端工具、MCP 客户端（Bearer / OAuth 2.0 PKCE）、任务看板、提示词库、工作区编辑与终端。
-- **内置核心能力**：模型中心、MCP 客户端、编码工具、任务看板、提示词库、文件/终端工作区全部随客户端发布，不依赖 DSH 插件市场，也不受内核升级影响；切回原生 DSH 后仍完整兼容原有 DSH 插件。
-- **移动版 PWA**：`docs/` 同时是响应式移动端应用（manifest + Service Worker + 离线壳 + 安全区/触控适配），通过 HTTPS 访问即可「添加到主屏幕」安装使用。GitHub Pages 发布地址：`https://schvinkk.github.io/KK-GO-DSH-Desktop/`。
-- **安全**：严格 CSP、全部输出转义、工作区路径越界校验、工具调用审批（每次询问 / 读写分级 / 完全自动）；密钥仅保存在本机；Service Worker 不缓存 API 数据。
-
-## 开箱即用：内置能力清单（不用你自己装任何插件）
-
-**核心卖点**：这个安装包**已经把 dsh 内核的全部常用官方能力内置好了**。用户下载、安装、双击打开，
-只要在「设置 → 模型」里填上自己的大模型（DeepSeek / OpenAI 兼容 / Anthropic / Gemini 等）的 API Key，
-下面这些功能**全部直接可用，无需再去开源平台找插件安装、无需任何开发环境**。
-
-内置能力（来自内核 `standard` preset + 品牌层，随包分发，启动即激活）：
-
-| 类别 | 内置能力 | 说明 |
-|---|---|---|
-| 对话与人格 | 角色人设（persona）、Agent 指令（agent-instructions）、时间上下文（time-context） | 开箱即对话 |
-| 终端执行 | PowerShell（Windows 上启用）、Bash（非 Windows 启用） | 能跑命令 |
-| 文件 | 读写/编辑文件（tool-fs）、文件搜索（tool-fs-search） | 操作本机文件 |
-| 任务与计划 | 定时任务（tool-jobs）、日程（tool-schedule）、目标（command-goal / tool-goal）、规划模式（plan-mode） | 长任务、计划 |
-| 技能 | 技能加载（tool-skill）、文件系统技能（skill-filesystem） | 内置 skills |
-| 上下文管理 | 自动压缩（compaction-basic / command-compact / tool-result-pruner） | 长对话不爆上下文 |
-| 子代理/工作流 | 子代理控制、子代理（spawn/fork）、workflow（tool-workflow / workflow-ptc） | 多代理协作 |
-| 交互 | 提问（tool-ask-user）、待办（tool-todo）、展示结果（present） | 交互式协作 |
-| 联网 | 网页获取 + 搜索（tool-web） | 联网查资料 |
-| 办公 | 办公文档（tool-office） | 处理文档 |
-| 插件管理 | 插件管理器（tool-plugin-manager） | 在界面内按需管理插件 |
-
-> 也就是说：**下载这个安装包 = 已经装好了上面整套能力**。用户唯一要做的就是配置自己的大模型。
-> 想要更多/第三方插件时，可在软件内的「插件管理」里安装，不是必须的。
 
 ## 版本更新（保姆级教程）
 
@@ -104,9 +97,9 @@ Node.js 运行时与全部依赖，无需用户安装任何开发环境；内置
 ## 功能特性
 
 - **桌面客户端（原生窗口）**：双击图标启动本地服务并弹出**原生客户端窗口**
-  （系统 WebView2 内核，无浏览器外壳），窗口与任务栏**统一黑色鲸鱼图标**；
-  WebView2 运行时缺失时回退到带鲸鱼图标的 Edge 应用窗口 / 默认浏览器
-- **托盘常驻**：启动后系统托盘常驻黑色鲸鱼图标 —— 打开窗口 / 重启服务 /
+  （系统 WebView2 内核，无浏览器外壳），窗口与任务栏**统一 KK Go 应用图标**；
+  WebView2 运行时缺失时回退到带 KK Go 图标的 Edge 应用窗口 / 默认浏览器
+- **托盘常驻**：启动后系统托盘常驻 KK Go 图标 —— 打开窗口 / 重启服务 /
   停止服务释放内存 / 更改数据目录 / 开机自启开关 / 检查更新 / 打开数据目录 /
   查看日志 / 关于 KK Go / 退出（完整功能，不是精简版）
 - **开机自启**：安装时可勾选，或托盘菜单随时开关（写入 HKCU 启动项，卸载自动清理）
@@ -235,8 +228,12 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版版本 **3.2.0 · Aurora 极光版**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go Aurora 品牌主题），Node 运行时 **v24.22.1**
-  - **v3.2.0 大更新**：① 全新二次元应用图标（替换旧黑鱼图标，exe/托盘/安装器/Web favicon 同步）；② Aurora 极光主题重做整个界面 + 原生窗口顶部工具条/深色标题栏/托盘菜单；③ 全新「更新中心」：软件更新检查、内核升级（内置 npm 暂存安装+自动打补丁+启动验证+失败自动回滚）、我的项目库（自有仓库最新 Release 与 NEW 提醒）、精选插件（23 个第三方插件一键补装）、更新记录；④ 修复重启服务/刷新界面失效、EADDRINUSE、config-manager js-yaml 覆写崩溃、停止残留 node 进程。详见 `app/docs/更新记录.md`。
+- 桌面版最新版本 **3.8.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.8.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.8.0)。
+  - **v3.8.0**：侧栏精简为常用 4 项 + 「更多功能」折叠；首页紧凑化；手机文案纠正（填入自己的模型 API 或导入桌面端备份即可使用全部内置功能）；插件页置顶 DSH 插件共用中心，进入即渲染；旧版持久化的 native 视图自动回到对话；模型选择器仅渲染前 80 个、可搜索全部；构建期签名 9/9 成功；修复 native 视图启动问题。
+  - **v3.7.x**：插件中心一键进原生 DSH（修复跨站 iframe Cookie 拦截）；DSH 插件模型自动共用（实测 326 个模型）；融合工作台内嵌完整原生 DSH 前端，插件登录 / 余额 / 插件市场 / 自动化全部可用；8 项内置能力全部可点；修复 HTTP 桥接、工具栏设置按钮、C 盘缓存重定向。
+  - **v3.6.0**：高 DPI 全缩放、移动端 390 / 320 宽度适配、底部输入区与安全区、触控目标 40–52px、输入框 16px 防 iOS 放大。
+  - **v3.5.0**：无边框一体化窗口、原生 × 融合双模式、KK Fusion 融合工作台、8 项内置能力打包、移动版 PWA。
+  - **v3.2.0 · Aurora 极光版**：全新应用图标、Aurora 主题、更新中心（软件更新检查、内核升级与失败回滚、我的项目库、精选插件、更新记录）。详见 `app/docs/更新记录.md`。
   - **v3.1.8 修复**：补齐代码签名脚本 `sign.ps1`（自签证书 `CN=KK Go Code Signing`，打包前签 `KK Go.exe`、出包后签安装包，本机受信任、签名状态 Valid）；功能与 v3.1.7 相同（插件市场兼容性 + pnpm store / cordis 自愈）。
   - **v3.1.7 修复**：① 插件市场「拒绝安装/更新」根因 —— pp\dsh\package.json 的 version 曾被写成 KK Go 应用版本（3.1.5），被市场当成宿主内核版本拒绝所有 ngines.dsh <0.3.0 的插件；现改为保持内核版本 0.2.2-rc.5 并校验；② 启动器自愈：ERR_PNPM_UNEXPECTED_STORE 自动对齐 .npmrc store-dir 到 
 ode_modules 已用 store；老 profile 自动补 pnpm.overrides（cordis 4.1.0）；③ 构建脚本图标/Inno 下载容错与版本同步。
