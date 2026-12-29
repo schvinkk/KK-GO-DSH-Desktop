@@ -1752,8 +1752,11 @@ namespace DshGo
                     }
                     else
                     {
-                        len = Math.Min(fs.Length, 262144);
-                        start = fs.Length - len;
+                        // dsh 启动时会把带 token 的访问地址打印在日志最开头；随后插件日志可能瞬间把文件撑到数 MB。
+                        // 旧版只读末尾 256KB，会漏掉启动地址，表现为「等待服务超时（150s）」或接管已有服务后长时间不开窗。
+                        // 因此未指定 offset 时从头读取前 1MB（兼容极长日志时再退化为读末尾 512KB）。
+                        len = Math.Min(fs.Length, 1024 * 1024);
+                        start = 0;
                     }
                     fs.Seek(start, SeekOrigin.Begin);
                     byte[] buf = new byte[len];
