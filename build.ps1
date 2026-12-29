@@ -263,6 +263,10 @@ if ($appManifest.dependencies.PSObject.Properties.Name -notcontains $brandName) 
     $appManifest.dependencies | Add-Member -NotePropertyName $brandName -NotePropertyValue $brandVersion
     $manifestChanged = $true
     Write-Host "    Registered brand plugin as installation dependency: $brandName@$brandVersion"
+} elseif ($appManifest.dependencies.$brandName -ne $brandVersion) {
+    $appManifest.dependencies.$brandName = $brandVersion
+    $manifestChanged = $true
+    Write-Host "    Updated brand plugin dependency: $brandName@$brandVersion"
 }
 if ($manifestChanged) {
     $json = $appManifest | ConvertTo-Json -Depth 20
@@ -376,14 +380,15 @@ New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
 Copy-Item (Join-Path $ROOT "runtime\profiles\kkgo.patch.yml") (Join-Path $APP "profiles\kkgo.patch.yml") -Force
 Write-Host "    Brand plugin installed: $brandDst"
 
-# ---------- 5.6 KK Fusion 融合工作台 + 移动 PWA（内置核心能力） ----------
-Step "5.6/8 Bundle KK Fusion workbench + installable mobile PWA"
-$fusionSrc = Join-Path $ROOT "docs"
-$fusionDst = Join-Path $APP "fusion"
-if (-not (Test-Path (Join-Path $fusionSrc "index.html"))) { throw "Missing KK Fusion source: $fusionSrc" }
-if (Test-Path $fusionDst) { Remove-Item $fusionDst -Recurse -Force }
-Copy-Item $fusionSrc $fusionDst -Recurse -Force
-Write-Host "    KK Fusion bundled: $fusionDst"
+# ---------- 5.6 v3.9.0：移除 KK Fusion 独立融合工作台（统一为原生 DSH 界面） ----------
+Step "5.6/8 Remove legacy KK Fusion workbench (native-only in v3.9+)"
+$legacyFusionDst = Join-Path $APP "fusion"
+if (Test-Path $legacyFusionDst) {
+    Remove-Item $legacyFusionDst -Recurse -Force
+    Write-Host "    Removed legacy fusion bundle: $legacyFusionDst"
+} else {
+    Write-Host "    Native-only mode: no fusion bundle bundled"
+}
 
 # 页面标题：上游 index.html 里写死 <title>DeepSeek Harness</title>，
 # 这是浏览器标签页 / 任务栏 / 窗口标题里用户唯一能看到的一行字，必须一起换掉。

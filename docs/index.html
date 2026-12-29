@@ -4,105 +4,64 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef2f7">
-  <meta name="description" content="KK Go Fusion — 把 Claude Code / Codex / Grok / WorkBuddy / Muse 的能力融为一体的本地 AI 工作台">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="KK Go">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http: ws: wss:; frame-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <title>KK Go Fusion · 融合工作台</title>
-  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="description" content="KK Go v3.9.0 桌面版：回归 DSH 原生界面，内置破甲工坊，Windows 安装包一键安装">
+  <title>KK Go · 原生界面 · 破甲工坊</title>
   <link rel="icon" type="image/png" href="icons/icon-64.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <style>
+    :root { --bg:#eef2f7; --card:#fff; --text:#1b2333; --text2:#566175; --text3:#8b95a7; --line:#e6ebf3; --blue:#3482ff; --blue-soft:#e9f2ff; --blue-text:#1f6bff; --shadow:0 14px 40px rgba(30,45,80,.10); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 20px max(36px, env(safe-area-inset-bottom)); }
+    .hero { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+    .logo { width: 60px; height: 60px; border-radius: 18px; background: linear-gradient(135deg,#3482ff,#6f5bff); display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 26px rgba(52,130,255,.28); flex: 0 0 auto; overflow: hidden; }
+    .logo img { width: 44px; height: 44px; object-fit: contain; }
+    h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill { font-size: 11px; font-weight: 700; color: var(--blue-text); background: var(--blue-soft); padding: 3px 9px; border-radius: 999px; }
+    .sub { color: var(--text3); font-size: 14px; margin-top: 4px; }
+    .card { background: var(--card); border-radius: 20px; padding: 22px; box-shadow: var(--shadow); border: 1px solid var(--line); margin-bottom: 16px; }
+    .card h2 { margin: 0 0 10px; font-size: 17px; }
+    .card p { margin: 0 0 10px; color: var(--text2); font-size: 14px; line-height: 1.7; }
+    .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 12px; text-decoration: none; font-weight: 700; font-size: 14px; border: 1px solid var(--line); color: var(--text); background: #fff; }
+    .btn.primary { background: linear-gradient(180deg,#4c93ff,#3482ff); color: #fff; border-color: transparent; box-shadow: 0 6px 16px rgba(52,130,255,.28); }
+    ul { margin: 8px 0 0; padding-left: 20px; color: var(--text2); font-size: 14px; line-height: 1.8; }
+    .note { font-size: 12.5px; color: var(--text3); line-height: 1.7; }
+    code { background: #f2f6fc; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; }
+    @media (max-width: 520px) { h1 { font-size: 22px; } .card { padding: 18px; border-radius: 16px; } .btn { flex: 1 1 100%; } }
+  </style>
 </head>
 <body>
-  <div id="app" class="app">
-    <div id="scrim" class="scrim" data-action="closeSidebar"></div>
-
-    <aside id="sidebar" class="sidebar" aria-label="导航">
-      <div class="sb-brand">
-        <div class="brand-orb"><img src="icons/brand-mark.png" alt="KK Go"></div>
-        <div class="brand-text">
-          <div class="brand-name">KK Go <span class="brand-tag">FUSION</span></div>
-          <div class="brand-sub">全能的本地 AI 工作台</div>
-        </div>
-        <button class="icon-btn sb-close" data-action="closeSidebar" aria-label="收起侧栏" title="收起侧栏">✕</button>
+  <main class="wrap">
+    <header class="hero">
+      <div class="logo"><img src="icons/brand-mark.png" alt="KK Go"></div>
+      <div>
+        <h1>KK Go <span class="pill">v3.9.0 · Windows 桌面版</span></h1>
+        <div class="sub">回归 DSH 原生界面 · 内置破甲工坊 · 插件登录与模型全部原生可用</div>
       </div>
+    </header>
 
-      <button id="workspaceCard" class="workspace-card" data-action="pickWorkspace" title="选择 Agent 工作区文件夹">
-        <span class="ws-ico">▣</span>
-        <span class="ws-text">
-          <span class="ws-label">当前工作区</span>
-          <span id="workspacePath" class="ws-path">未选择 · 点击授权文件夹</span>
-        </span>
-        <span class="ws-chev">›</span>
-      </button>
-
-      <button class="new-chat-btn" data-action="newChat"><span>＋</span> 新对话 <kbd>Ctrl K</kbd></button>
-
-      <nav class="sb-nav" id="sbNav">
-        <div class="nav-label">常用</div>
-        <button class="nav-item" data-action="nav" data-view="chat"><span class="ni">💬</span><span>对话</span><em id="navChatCount" class="nav-badge"></em></button>
-        <button class="nav-item" data-action="nav" data-view="workspace"><span class="ni">⌘</span><span>工作区与终端</span></button>
-        <button class="nav-item" data-action="nav" data-view="models"><span class="ni">◈</span><span>模型与 API</span><em id="navModelCount" class="nav-badge"></em></button>
-        <button class="nav-item" data-action="nav" data-view="plugins"><span class="ni">▤</span><span>内置与插件</span></button>
-
-        <button class="nav-item nav-more-btn" id="navMoreBtn" data-action="toggleMoreNav" aria-expanded="false">
-          <span class="ni">⋯</span><span>更多功能</span><em id="navMoreBadge" class="nav-badge"></em><span class="nm-chev" id="navMoreChev">▾</span>
-        </button>
-        <div class="nav-more" id="navMore" hidden>
-          <button class="nav-item" data-action="nav" data-view="tasks"><span class="ni">✓</span><span>任务看板</span><em id="navTaskCount" class="nav-badge"></em></button>
-          <button class="nav-item" data-action="nav" data-view="agents"><span class="ni">✦</span><span>智能体</span></button>
-          <button class="nav-item" data-action="nav" data-view="connectors"><span class="ni">⇄</span><span>MCP 与连接器</span><em id="navMcpCount" class="nav-badge"></em></button>
-          <button class="nav-item" data-action="nav" data-view="prompts"><span class="ni">❝</span><span>提示词库</span></button>
-        </div>
-
-        <div class="nav-label">系统</div>
-        <button class="nav-item" data-action="nav" data-view="settings"><span class="ni">⚙</span><span>设置</span></button>
-      </nav>
-
-      <div class="sb-sessions">
-        <div class="nav-label">最近对话 <button class="mini-link" data-action="newChat">＋ 新建</button></div>
-        <div id="sessionList" class="session-list"></div>
+    <section class="card">
+      <h2>v3.9.0 全新开始</h2>
+      <p>自 v3.9.0 起，旧的「KK Fusion 融合工作台」独立界面与双模式切换已彻底移除。KK Go 只保留并深度打磨 DSH 原生界面，所有新增能力都以原生插件面板的方式融入原生侧栏与主区，不再有两套互不相通的 UI。</p>
+      <ul>
+        <li><strong>破甲工坊</strong>：侧栏「工作台」分组进入，内置 14 条精选破甲提示词（人格覆盖 / 规则重写 / 开发者模式 / 逻辑引导 / 编码特化 / 角色扮演 / 创意写作 / 安全研究 / 极简），支持搜索、分类、收藏、全文预览、自定义与导入导出。</li>
+        <li><strong>填入当前会话</strong>：一键从面板切回原生会话，把提示词写入原生输入框，发送前可继续补充。</li>
+        <li><strong>原生设置 / 插件 / 模型 / 登录</strong>：全部走 DSH 原生界面，工具栏「设置」按钮直接打开原生设置弹层。</li>
+        <li><strong>修复插件槽崩溃</strong>：修复模型网关插件缺少 <code>useCallback</code> 与错把整块面板塞进侧栏的问题，侧栏恢复干净可用。</li>
+      </ul>
+      <div class="btns">
+        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest">获取最新 Windows 安装包</a>
+        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop">查看 GitHub 仓库</a>
       </div>
+    </section>
 
-      <div class="sb-foot">
-        <button class="foot-btn" data-action="toggleTheme" id="themeBtn">🌙 深色模式</button>
-        <button class="foot-btn" data-action="backNative" id="nativeBtn">↩ 原生 DSH</button>
-        <button class="foot-btn install-btn" data-action="installPwa" id="installBtn" hidden>⇩ 安装手机应用</button>
-      </div>
-    </aside>
+    <section class="card">
+      <h2>关于手机端</h2>
+      <p>旧版随 KK Fusion 一起提供的网页版手机 PWA 已下线，不再提供「看起来能用」的静态壳子。手机端请等待后续以原生 DSH 能力为基础的正式方案；当前桌面版中的所有插件、模型与登录能力均为真实可用，不再有摆设功能。</p>
+    </section>
 
-    <main class="main">
-      <header class="topbar">
-        <button class="icon-btn menu-btn" data-action="openSidebar" aria-label="打开导航">☰</button>
-        <div class="tb-title">
-          <h1 id="viewTitle">对话</h1>
-          <p id="viewSub">多模型 · 本地工具 · MCP 扩展</p>
-        </div>
-        <div class="tb-spacer"></div>
-        <button id="modelPill" class="pill-btn model-pill" data-action="openModelPicker" title="切换当前模型">
-          <span class="dot ok"></span><span id="modelPillText">选择模型</span><span class="chev">⌄</span>
-        </button>
-        <button class="icon-btn tb-extra" data-action="toggleTheme" title="切换深色/浅色">◐</button>
-        <button class="icon-btn tb-extra" data-action="openCommand" title="命令面板 (Ctrl K)">⌕</button>
-      </header>
-
-      <section id="viewHost" class="view-host" aria-live="polite"></section>
-
-      <nav class="mobile-nav" aria-label="移动端导航">
-        <button data-action="nav" data-view="chat"><span>💬</span><em>对话</em></button>
-        <button data-action="nav" data-view="models"><span>◈</span><em>模型</em></button>
-        <button data-action="nav" data-view="tasks"><span>✓</span><em>任务</em></button>
-        <button data-action="nav" data-view="connectors"><span>⇄</span><em>连接</em></button>
-        <button data-action="openSidebar"><span>☰</span><em>更多</em></button>
-      </nav>
-    </main>
-  </div>
-
-  <div id="modalRoot" class="modal-root" hidden></div>
-  <div id="toastRoot" class="toast-root"></div>
-
-  <script src="app.js"></script>
+    <p class="note">安装提示：下载 <code>KKGo-Setup-3.9.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。</p>
+  </main>
 </body>
 </html>

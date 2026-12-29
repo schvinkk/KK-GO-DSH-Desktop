@@ -31,8 +31,8 @@ namespace DshGo
         static MainForm _mainForm;
         static bool _serviceOnline;
         static string _serviceText = "服务连接中…";
-        static bool _openSettingsAfterNav;
         static string _workspace = LoadWorkspace();
+        // 工作区记忆（沿用历史文件名，保证老用户配置不丢）
         static string WorkspaceFile { get { return Path.Combine(Program.DataDir, "fusion-workspace.txt"); } }
         static string LoadWorkspace()
         {
@@ -60,28 +60,7 @@ namespace DshGo
         static string _oauthResult = "";
         static TcpListener _oauthListener;
         static readonly object _oauthLock = new object();
-        internal const string FusionUrl = "https://kkgo.fusion/index.html";
-        static readonly Color FusionBg = Color.FromArgb(238, 242, 247);
-
-        static bool LoadFusionMode()
-        {
-            try
-            {
-                string p = Path.Combine(Program.DataDir, "ui-mode.txt");
-                return File.Exists(p) && File.ReadAllText(p).Trim().ToLowerInvariant() == "fusion";
-            }
-            catch { return false; }
-        }
-
-        static void SaveFusionMode(bool fusion)
-        {
-            try
-            {
-                Directory.CreateDirectory(Program.DataDir);
-                File.WriteAllText(Path.Combine(Program.DataDir, "ui-mode.txt"), fusion ? "fusion" : "native", Encoding.UTF8);
-            }
-            catch { }
-        }
+        static readonly Color ShellBg = Color.FromArgb(238, 242, 247);
 
         /// <summary>由 TrayApp 注入：返回 service.log 里最新的带 token 地址。</summary>
         internal static Func<string> UrlProvider;
@@ -213,11 +192,9 @@ namespace DshGo
             internal Action LibraryClicked;
             internal Action HealthClicked;
             internal Action SettingsClicked;
-            internal Action ModeClicked;
             internal Action MinimizeClicked;
             internal Action MaximizeClicked;
             internal Action CloseClicked;
-            internal bool FusionMode;
             internal bool IsMaximized;
             internal bool Online;
             internal string StatusText = "服务连接中…";
@@ -236,10 +213,9 @@ namespace DshGo
             };
             int _hotKey = -1;
             int _hotCap = -1;
-            int _hotMode = 0;
             int _downCap = -1;
-            bool _downMode;
-            Rectangle _modeRect;
+            bool _compact;
+            bool _layoutLogged;
             readonly Rectangle[] _capRects = new Rectangle[3];
             readonly float _s = 1f;
 
@@ -263,7 +239,7 @@ namespace DshGo
                 catch { _s = 1f; }
                 Height = S(52);
                 Dock = DockStyle.Top;
-                BackColor = FusionBg;
+                BackColor = ShellBg;
                 Cursor = Cursors.Default;
                 try { _brandBmp = Aurora.LoadBrandBitmap(S(32)); } catch { }
             }
@@ -285,19 +261,43 @@ namespace DshGo
                 int right = capLeft - S(8);
                 int btnH = S(32);
                 int y = (Height - btnH) / 2;
+                int gap = S(5);
+                // 先按「图标 + 文字」计算总宽；极端窄窗口（如 1366 屏 + 150% 缩放）放不下时
+                // 自动切换为图标模式，保证「设置 / 健康」等功能按钮与窗口控制按钮永不被挤出屏幕。
+                if (!_layoutLogged)
+                {
+                    _layoutLogged = true;
+                    try { Program.Log("[toolbar] Width=" + Width + " Height=" + Height + " s=" + _s + " capLeft=" + capLeft + " dpi=" + (int)Math.Round(_s * 96)); } catch { }
+                }
+                int total = 0;
                 for (int i = 0; i < _btns.Length; i++)
                 {
                     var b = _btns[i];
-                    int w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? S(22) : S(34));
-                    if (b.Accent) w += S(8);
-                    b.Rect = new Rectangle(right - w, y, w, btnH);
-                    right -= w + S(5);
+                    total += TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? S(22) : S(34)) + (b.Accent ? S(8) : 0) + (i > 0 ? gap : 0);
                 }
-                int brandW = TextRenderer.MeasureText("KK Go", Aurora.FontTitle).Width + S(6);
-                int verW = TextRenderer.MeasureText("v" + Program.AppVersion, Aurora.FontTiny).Width + S(16);
-                string st0 = Online ? "在线" : (StatusText != null && StatusText.Contains("启动") ? "启动中…" : "离线");
-                int stW = TextRenderer.MeasureText(st0, Aurora.FontTiny).Width + S(28);
-                _modeRect = new Rectangle(S(14) + S(32) + S(8) + brandW + verW + stW + S(24), (Height - S(28)) / 2, S(116), S(28));
+                _compact = total > Math.Max(0, (capLeft - S(8) - S(8)));
+                for (int i = 0; i < _btns.Length; i++)
+                {
+                    var b = _btns[i];
+                    int w;
+                    if (_compact && !string.IsNullOrEmpty(b.Icon))
+                        w = S(34);
+                    else
+                    {
+                        w = TextRenderer.MeasureText(b.Label, Aurora.FontBold).Width + (string.IsNullOrEmpty(b.Icon) ? S(22) : S(34));
+                        if (b.Accent) w += S(8);
+                    }
+                    b.Rect = new Rectangle(right - w, y, w, btnH);
+                    right -= w + gap;
+                }
+                if (capLeft < S(132)) { /* 窗口极窄时窗口控制区仍保留在右上角，允许覆盖空白品牌区 */ }
+                try { if (Environment.GetEnvironmentVariable("KKGO_UI_DEBUG") == "1") { var sb = new System.Text.StringBuilder(); sb.Append("[toolbar-btn] W=" + Width + " capLeft=" + capLeft + " s=" + _s + " compact=" + _compact); foreach (var bb in _btns) sb.Append(" " + bb.Key + "=" + bb.Rect.X + ".." + bb.Rect.Right); Program.Log(sb.ToString()); } } catch { }
+            }
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                LayoutButtons();
             }
 
             protected override void OnResize(EventArgs e)
@@ -312,11 +312,10 @@ namespace DshGo
                 base.OnMouseMove(e);
                 int hit = HitTest(e.Location);
                 int cap = CapHit(e.Location);
-                int mode = _modeRect.Contains(e.Location) ? 1 : 0;
-                if (hit != _hotKey || cap != _hotCap || mode != _hotMode)
+                if (hit != _hotKey || cap != _hotCap)
                 {
-                    _hotKey = hit; _hotCap = cap; _hotMode = mode;
-                    Cursor = (hit >= 0 || cap >= 0 || mode == 1) ? Cursors.Hand : Cursors.Default;
+                    _hotKey = hit; _hotCap = cap;
+                    Cursor = (hit >= 0 || cap >= 0) ? Cursors.Hand : Cursors.Default;
                     Invalidate();
                 }
             }
@@ -324,9 +323,9 @@ namespace DshGo
             protected override void OnMouseLeave(EventArgs e)
             {
                 base.OnMouseLeave(e);
-                if (_hotKey != -1 || _hotCap != -1 || _hotMode != 0)
+                if (_hotKey != -1 || _hotCap != -1)
                 {
-                    _hotKey = -1; _hotCap = -1; _hotMode = 0; Cursor = Cursors.Default; Invalidate();
+                    _hotKey = -1; _hotCap = -1; Cursor = Cursors.Default; Invalidate();
                 }
             }
 
@@ -350,7 +349,6 @@ namespace DshGo
                 if (e.Button != MouseButtons.Left) return;
                 int cap = CapHit(e.Location);
                 if (cap >= 0) { _downCap = cap; Invalidate(); return; }
-                if (_modeRect.Contains(e.Location)) { _downMode = true; Invalidate(); return; }
                 int hit = HitTest(e.Location);
                 if (hit >= 0) { _btns[hit].Down = true; Invalidate(); return; }
                 // 空白区域 = 窗口标题栏：拖动窗口
@@ -369,7 +367,7 @@ namespace DshGo
             protected override void OnMouseDoubleClick(MouseEventArgs e)
             {
                 base.OnMouseDoubleClick(e);
-                if (e.Button == MouseButtons.Left && HitTest(e.Location) < 0 && CapHit(e.Location) < 0 && !_modeRect.Contains(e.Location))
+                if (e.Button == MouseButtons.Left && HitTest(e.Location) < 0 && CapHit(e.Location) < 0)
                 {
                     try { if (MaximizeClicked != null) MaximizeClicked(); } catch { }
                 }
@@ -393,13 +391,6 @@ namespace DshGo
                         }
                         catch { }
                     }
-                    return;
-                }
-                if (_downMode)
-                {
-                    bool inside = _modeRect.Contains(e.Location);
-                    _downMode = false; Invalidate();
-                    if (inside && e.Button == MouseButtons.Left) { try { if (ModeClicked != null) ModeClicked(); } catch { } }
                     return;
                 }
                 int hit = HitTest(e.Location);
@@ -431,9 +422,9 @@ namespace DshGo
                 var g = e.Graphics;
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-                using (var bg = new SolidBrush(FusionBg)) g.FillRectangle(bg, 0, 0, Width, Height);
+                using (var bg = new SolidBrush(ShellBg)) g.FillRectangle(bg, 0, 0, Width, Height);
 
-                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态 + 模式切换（随 DPI 缩放）
+                // 品牌区：圆角徽标 + KK Go + 版本胶囊 + 在线状态（随 DPI 缩放）
                 int x = S(14);
                 int brandSize = S(32);
                 if (_brandBmp != null)
@@ -461,25 +452,6 @@ namespace DshGo
                 Aurora.DrawText(g, st, Aurora.FontTiny, Online ? Color.FromArgb(21, 132, 82) : Color.FromArgb(178, 112, 8),
                     new Rectangle(sr.X + S(17), sr.Y, sr.Width - S(20), sr.Height), StringAlignment.Center, StringAlignment.Center);
 
-                // 模式切换胶囊：融合工作台 <-> 原生 DSH
-                var mr = _modeRect;
-                bool mHover = _hotMode == 1;
-                Color mbg = FusionMode ? Color.FromArgb(52, 130, 255) : (mHover ? Color.FromArgb(222, 235, 255) : Color.White);
-                Aurora.FillRound(g, mr, S(10), mbg);
-                Aurora.DrawRound(g, mr, S(10), FusionMode ? Aurora.Accent : (mHover ? Color.FromArgb(160, 197, 255) : Color.FromArgb(222, 228, 240)), Sf(1f));
-                string ml = FusionMode ? "原生 DSH" : "融合工作台";
-                Color mtc = FusionMode ? Color.White : Aurora.AccentDeep;
-                // 小图标：四角星
-                float mcx = mr.X + Sf(15f), mcy = mr.Y + mr.Height / 2f;
-                using (var mp = new Pen(mtc, Sf(1.5f)))
-                {
-                    g.DrawLine(mp, mcx, mcy - Sf(5f), mcx, mcy + Sf(5f));
-                    g.DrawLine(mp, mcx - Sf(5f), mcy, mcx + Sf(5f), mcy);
-                    g.DrawLine(mp, mcx - Sf(3f), mcy - Sf(3f), mcx + Sf(3f), mcy + Sf(3f));
-                    g.DrawLine(mp, mcx - Sf(3f), mcy + Sf(3f), mcx + Sf(3f), mcy - Sf(3f));
-                }
-                Aurora.DrawText(g, ml, Aurora.FontTiny, mtc, new Rectangle(mr.X + S(24), mr.Y, mr.Width - S(28), mr.Height), StringAlignment.Center, StringAlignment.Center);
-
                 // 右侧功能按钮
                 for (int i = 0; i < _btns.Length; i++)
                 {
@@ -502,8 +474,16 @@ namespace DshGo
                         Color tc = hover ? Aurora.AccentDeep : Aurora.Text;
                         if (!string.IsNullOrEmpty(b.Icon))
                         {
-                            KKIcons.Draw(g, b.Icon, new RectangleF(r.X + S(9), r.Y + (r.Height - S(15)) / 2f, S(15), S(15)), hover ? Aurora.Accent : Aurora.SubText, Sf(1.6f));
-                            Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + S(27), r.Y, r.Width - S(31), r.Height), StringAlignment.Center, StringAlignment.Center);
+                            if (_compact)
+                            {
+                                float isz = S(16);
+                                KKIcons.Draw(g, b.Icon, new RectangleF(r.X + (r.Width - isz) / 2f, r.Y + (r.Height - isz) / 2f, isz, isz), hover ? Aurora.Accent : Aurora.SubText, Sf(1.6f));
+                            }
+                            else
+                            {
+                                KKIcons.Draw(g, b.Icon, new RectangleF(r.X + S(9), r.Y + (r.Height - S(15)) / 2f, S(15), S(15)), hover ? Aurora.Accent : Aurora.SubText, Sf(1.6f));
+                                Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, new Rectangle(r.X + S(27), r.Y, r.Width - S(31), r.Height), StringAlignment.Center, StringAlignment.Center);
+                            }
                         }
                         else Aurora.DrawText(g, b.Label, Aurora.FontBold, tc, r, StringAlignment.Center, StringAlignment.Center);
                     }
@@ -562,28 +542,33 @@ namespace DshGo
             Control _webCtl;
             CoreWebView2 _core;
             bool _ready;
-            bool _fusionMode;
             int _pad = 4;
 
             internal MainForm(string url, string title, Icon icon)
             {
                 Name = "DshWindow";
-                _fusionMode = LoadFusionMode();
-                Text = _fusionMode ? "KK Go · 融合工作台" : "KK Go";
+                Text = "KK Go";
                 Icon = icon;
+                // 关键：本窗体所有尺寸（窗体宽高、工具条、内边距、按钮）已经按系统 DPI 手动缩放，
+                // 必须关闭 WinForms 的自动 Font/DPI 二次缩放，否则在 125%/150% 缩放的笔记本上
+                // 窗体与工具条会被放大两次：窗口超出屏幕、右侧「设置/健康/最小化/关闭」全部被挤出可见区。
+                AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
                 FormBorderStyle = FormBorderStyle.None;
                 float dpiScale = 1f;
                 try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = Math.Max(1f, Math.Min(2.25f, g.DpiX / 96f)); } catch { }
                 int pad = (int)Math.Round(4 * dpiScale);
                 _pad = pad;
                 Padding = new Padding(pad, pad, pad, pad);
-                BackColor = FusionBg;
-                StartPosition = FormStartPosition.CenterScreen;
+                BackColor = ShellBg;
                 Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-                int wantW = (int)Math.Round(1380 * dpiScale), wantH = (int)Math.Round(880 * dpiScale);
-                Width = Math.Max(Math.Min((int)Math.Round(960 * dpiScale), wa.Width), Math.Min(wantW, wa.Width - 40));
-                Height = Math.Max(Math.Min((int)Math.Round(640 * dpiScale), wa.Height), Math.Min(wantH, wa.Height - 40));
-                MinimumSize = new Size(Math.Min((int)Math.Round(980 * dpiScale), wa.Width - 40), Math.Min((int)Math.Round(660 * dpiScale), wa.Height - 40));
+                // 计算最终窗口尺寸并把窗口钳制在所在屏幕的工作区内（不超出任务栏/屏幕边缘）
+                int winW = Math.Max(Math.Min((int)Math.Round(960 * dpiScale), wa.Width), Math.Min((int)Math.Round(1380 * dpiScale), wa.Width - 40));
+                int winH = Math.Max(Math.Min((int)Math.Round(640 * dpiScale), wa.Height), Math.Min((int)Math.Round(880 * dpiScale), wa.Height - 40));
+                Width = Math.Min(winW, wa.Width);
+                Height = Math.Min(winH, wa.Height);
+                StartPosition = FormStartPosition.Manual;
+                Location = new Point(wa.Left + Math.Max(0, (wa.Width - Width) / 2), wa.Top + Math.Max(0, (wa.Height - Height) / 2));
+                MinimumSize = new Size(Math.Min((int)Math.Round(980 * dpiScale), Math.Max(320, wa.Width - 40)), Math.Min((int)Math.Round(660 * dpiScale), Math.Max(240, wa.Height - 40)));
                 MaximizedBounds = wa;
                 DoubleBuffered = true;
 
@@ -591,17 +576,12 @@ namespace DshGo
                 _toolbar.AppIcon = icon;
                 _toolbar.Online = _serviceOnline;
                 _toolbar.StatusText = _serviceText;
-                _toolbar.FusionMode = _fusionMode;
                 _toolbar.RefreshClicked = delegate { RefreshFromUrl(true); };
                 _toolbar.RestartClicked = delegate { if (RestartHandler != null) RestartHandler(); };
                 _toolbar.UpdateCenterClicked = delegate { if (OpenUpdateCenterHandler != null) OpenUpdateCenterHandler(); };
                 _toolbar.LibraryClicked = delegate { if (ProjectLibraryHandler != null) ProjectLibraryHandler(); };
                 _toolbar.HealthClicked = delegate { if (HealthCenterHandler != null) HealthCenterHandler(); };
-                _toolbar.SettingsClicked = delegate {
-                    if (_fusionMode) { SendNativeCommand("openSettings"); }
-                    else { _openSettingsAfterNav = true; SetFusionMode(true); }
-                };
-                _toolbar.ModeClicked = delegate { SetFusionMode(!_fusionMode); };
+                _toolbar.SettingsClicked = delegate { OpenNativeSettings(); };
                 _toolbar.MinimizeClicked = delegate { WindowState = FormWindowState.Minimized; };
                 _toolbar.MaximizeClicked = delegate { ToggleMaximize(); };
                 _toolbar.CloseClicked = delegate { Close(); };
@@ -621,7 +601,7 @@ namespace DshGo
 
                 _webHostPanel = new Panel();
                 _webHostPanel.Dock = DockStyle.Fill;
-                _webHostPanel.BackColor = FusionBg;
+                _webHostPanel.BackColor = ShellBg;
 
                 Controls.Add(_webHostPanel);
                 Controls.Add(_banner);
@@ -630,6 +610,7 @@ namespace DshGo
                 _webHost = _webHostPanel;
 
                 _lastUrl = url;
+                try { Program.Log("[mainform] W=" + Width + " H=" + Height + " Bounds=" + Bounds + " Dpi=" + DeviceDpi + " AutoScale=" + AutoScaleMode + " screen=" + wa); } catch { }
                 Load += delegate { InitializeWebView(); };
             }
 
@@ -669,33 +650,6 @@ namespace DshGo
                 }
                 _toolbar.IsMaximized = WindowState == FormWindowState.Maximized;
                 _toolbar.Invalidate();
-            }
-
-            internal void SetFusionMode(bool fusion)
-            {
-                if (IsDisposed) return;
-                _fusionMode = fusion;
-                SaveFusionMode(fusion);
-                _toolbar.FusionMode = fusion;
-                _toolbar.Invalidate();
-                Text = fusion ? "KK Go · 融合工作台" : "KK Go";
-                if (!_ready) return;
-                if (fusion)
-                {
-                    NavigateCore(FusionUrl);
-                    Program.Log("界面模式：融合工作台");
-                }
-                else
-                {
-                    string fresh = _lastUrl;
-                    if (UrlProvider != null)
-                    {
-                        try { string u = UrlProvider(); if (!string.IsNullOrEmpty(u)) { fresh = u; _lastUrl = u; } }
-                        catch { }
-                    }
-                    NavigateCore(fresh);
-                    Program.Log("界面模式：原生 DSH");
-                }
             }
 
             protected override void WndProc(ref Message m)
@@ -766,7 +720,7 @@ namespace DshGo
                                 if (IsDisposed) return;
                                 _ready = true;
                                 SetupBridge(ctl);
-                                NavigateCore(_fusionMode ? FusionUrl : _lastUrl);
+                                NavigateCore(_lastUrl);
                             };
                             if (ctl.InvokeRequired) ctl.BeginInvoke(navigate);
                             else navigate();
@@ -782,7 +736,7 @@ namespace DshGo
             }
 
             // ============================================================
-            // KK Fusion 桥接：WebView2 页面 <-> 本机能力（文件、终端、HTTP、OAuth）
+            // WebView2 核心引用（原生界面：仅用于工具栏「设置」调用页面内脚本）
             // ============================================================
             static readonly JavaScriptSerializer BridgeJson = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
 
@@ -795,31 +749,10 @@ namespace DshGo
                     _core = coreObj as CoreWebView2;
                     if (_core == null)
                     {
-                        Program.Log("WebView2 Core 对象不可用，Fusion 桥接未启用");
+                        Program.Log("WebView2 Core 对象不可用");
                         return;
                     }
-                    _core.WebMessageReceived += OnWebMessageReceived;
-                    try
-                    {
-                        _core.NavigationCompleted += delegate(object s2, CoreWebView2NavigationCompletedEventArgs e2)
-                        {
-                            if (_openSettingsAfterNav && _fusionMode && e2.IsSuccess)
-                            {
-                                _openSettingsAfterNav = false;
-                                SendNativeCommand("openSettings");
-                            }
-                        };
-                    }
-                    catch { }
                     try { _core.Settings.IsStatusBarEnabled = false; } catch { }
-                    try
-                    {
-                        string fusionDir = Path.Combine(Program.AppDir, "fusion");
-                        Directory.CreateDirectory(fusionDir);
-                        _core.SetVirtualHostNameToFolderMapping("kkgo.fusion", fusionDir, CoreWebView2HostResourceAccessKind.Allow);
-                        Program.Log("Fusion 虚拟主机映射: " + fusionDir);
-                    }
-                    catch (Exception ex) { Program.Log("Fusion 虚拟主机映射失败: " + ex.Message); }
                 }
                 catch (Exception ex) { Program.Log("SetupBridge 失败: " + ex.Message); }
             }
@@ -850,7 +783,6 @@ namespace DshGo
                         else ReplyBridge(id, Fail("工作区目录不存在：" + p));
                         return;
                     }
-                    if (method == "switchMode") { string mode = StrOf(prm, "mode"); SetFusionMode(mode == "fusion"); ReplyBridge(id, Ok()); return; }
                     if (method == "oauthStart") { StartOAuth(StrOf(prm, "authUrl"), IntOf(prm, "port", 53682)); ReplyBridge(id, Ok()); return; }
                     if (method == "oauthCancel") { CancelOAuth(); ReplyBridge(id, Ok()); return; }
                     if (method == "oauthPoll") { ReplyBridge(id, HandleOAuthPoll()); return; }
@@ -917,7 +849,7 @@ namespace DshGo
             {
                 using (var dlg = new FolderBrowserDialog())
                 {
-                    dlg.Description = "选择 KK Fusion 的工作区文件夹（Agent 只能在此目录内读写与执行命令）";
+                    dlg.Description = "选择工作区文件夹（Agent 只能在此目录内读写与执行命令）";
                     dlg.ShowNewFolderButton = true;
                     try { if (!string.IsNullOrEmpty(_workspace)) dlg.SelectedPath = _workspace; } catch { }
                     if (dlg.ShowDialog(this) == DialogResult.OK)
@@ -936,7 +868,7 @@ namespace DshGo
                 {
                     { "ok", true }, { "version", Program.AppVersion }, { "appDir", Program.AppDir },
                     { "dataDir", Program.DataDir }, { "workspace", _workspace ?? "" },
-                    { "fusion", _fusionMode }, { "platform", "desktop" }, { "bridge", true }
+                    { "platform", "desktop" }, { "bridge", true }
                 };
             }
 
@@ -1390,18 +1322,6 @@ namespace DshGo
             internal void RefreshFromUrl(bool userInitiated)
             {
                 if (IsDisposed) return;
-                if (_fusionMode)
-                {
-                    if (!_ready || _webCtl == null)
-                    {
-                        if (userInitiated) ShowBanner("融合工作台正在初始化…", 3000);
-                        return;
-                    }
-                    ReloadCore();
-                    Program.Log("刷新界面（融合工作台）" + (userInitiated ? "：Reload" : ""));
-                    if (userInitiated) ShowBanner("融合工作台已刷新 · " + DateTime.Now.ToString("HH:mm:ss"), 3000);
-                    return;
-                }
                 string fresh = _lastUrl;
                 if (UrlProvider != null)
                 {
@@ -1447,20 +1367,11 @@ namespace DshGo
                 catch (Exception ex) { Program.Log("RunWebScript 异常: " + ex.Message); }
             }
 
-            /// <summary>原生工具栏 → 融合工作台的命令通道（比 ExecuteScriptAsync 更可靠）。</summary>
-            internal void SendNativeCommand(string cmd)
+            /// <summary>原生工具栏「设置」：调用品牌插件暴露的 window.__kkgoOpenSettings()，打开原生设置弹层。</summary>
+            internal void OpenNativeSettings()
             {
-                try
-                {
-                    if (_core != null)
-                    {
-                        _core.PostWebMessageAsJson(BridgeJson.Serialize(new Dictionary<string, object> { { "native", cmd } }));
-                        Program.Log("SendNativeCommand: " + cmd);
-                        return;
-                    }
-                }
-                catch (Exception ex) { Program.Log("SendNativeCommand 失败: " + ex.Message); }
-                RunWebScript("window.__kkgoNativeCommand && window.__kkgoNativeCommand('" + (cmd ?? "").Replace("'", "") + "')");
+                if (!_ready || _core == null) { ShowBanner("界面正在加载，稍后再打开设置…", 3000); return; }
+                RunWebScript("(function(){try{return (window.__kkgoOpenSettings && window.__kkgoOpenSettings()) || 'no-hook';}catch(e){return 'err:'+e.message;}})()");
             }
 
             internal void ShowBanner(string text, int ms)
