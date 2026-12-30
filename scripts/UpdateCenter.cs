@@ -69,7 +69,6 @@ namespace DshGo
         {
             "KK-GO-DSH-Desktop",
             "dsh-xiaokai-token-bank",
-            "dsh-go-pocket",
             "dsh-lingxi-tabbit-models",
             "dsh-examboost-ai"
         };
@@ -161,8 +160,27 @@ namespace DshGo
             }
 
             string url = "https://api.github.com/repos/schvinkk/" + repo + "/releases?per_page=6";
-            string json = Aurora.HttpGet(url, 15000, "application/vnd.github+json", null);
-            var parsed = ParseReleases(repo, json);
+            List<RepoRelease> parsed = null;
+            try
+            {
+                string json = Aurora.HttpGet(url, 15000, "application/vnd.github+json", null);
+                parsed = ParseReleases(repo, json);
+            }
+            catch (Exception apiEx)
+            {
+                // 匿名调用 GitHub API 经常被共享出口 IP 限流（403）。此时回退到不需要 API 配额的
+                // releases.atom 订阅源，至少把最新版本号/发布说明/发布页显示出来，不再直接报错。
+                try
+                {
+                    parsed = FetchReleasesAtom(repo);
+                    Program.Log("GitHub API 检查失败，已回退 releases.atom: " + apiEx.Message);
+                }
+                catch (Exception atomEx)
+                {
+                    Program.Log("GitHub API 与 releases.atom 均失败: " + apiEx.Message + " / " + atomEx.Message);
+                    throw new Exception(apiEx.Message);
+                }
+            }
             if (parsed == null) parsed = new List<RepoRelease>();
 
             lock (CacheLock)
@@ -242,6 +260,42 @@ namespace DshGo
         {
             object o;
             return d.TryGetValue(key, out o) && o != null ? Convert.ToString(o) : "";
+        }
+
+        static string XmlInner(string s, string tag)
+        {
+            var m = Regex.Match(s, "(?s)<" + tag + "[^>]*>(.*?)</" + tag + ">");
+            return m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : "";
+        }
+
+        static List<RepoRelease> FetchReleasesAtom(string repo)
+        {
+            string xml = Aurora.HttpGet("https://github.com/schvinkk/" + repo + "/releases.atom", 15000, "application/atom+xml", null);
+            var result = new List<RepoRelease>();
+            foreach (Match em in Regex.Matches(xml, "(?s)<entry>(.*?)</entry>"))
+            {
+                string e = em.Groups[1].Value;
+                var r = new RepoRelease();
+                r.Repo = repo;
+                string id = XmlInner(e, "id");
+                int slash = id.LastIndexOf('/');
+                r.Tag = slash >= 0 ? id.Substring(slash + 1).Trim() : XmlInner(e, "title").Trim();
+                if (string.IsNullOrEmpty(r.Tag)) continue;
+                r.Name = XmlInner(e, "title");
+                r.PublishedAt = XmlInner(e, "updated");
+                string link = "";
+                var lm = Regex.Match(e, "<link[^>]*rel=\"alternate\"[^>]*href=\"([^\"]+)\"");
+                if (!lm.Success) lm = Regex.Match(e, "<link[^>]*href=\"([^\"]+)\"[^>]*rel=\"alternate\"");
+                if (lm.Success) link = WebUtility.HtmlDecode(lm.Groups[1].Value);
+                r.ReleasePageUrl = string.IsNullOrEmpty(link) ? "https://github.com/schvinkk/" + repo + "/releases/tag/" + r.Tag : link;
+                string notes = XmlInner(e, "content");
+                notes = Regex.Replace(notes, "(?s)<[^>]+>", " ");
+                notes = Regex.Replace(notes, @"[ \t]+", " ").Trim();
+                r.Notes = notes;
+                result.Add(r);
+                if (result.Count >= 6) break;
+            }
+            return result;
         }
 
         static List<RepoRelease> ParseReleases(string repo, string json)
@@ -965,6 +1019,7 @@ namespace DshGo
             "查看每个版本更新了什么"
         };
         Panel _content, _pageHead, _pageBody;
+        Control[] _pages;
         ConsoleNavItem[] _nav;
         int _currentTab = -1;
 
@@ -1153,12 +1208,20 @@ namespace DshGo
             Controls.Add(_content);
             Controls.Add(side);
 
-            _pageBody.Controls.Add(BuildSoftwarePage());
-            _pageBody.Controls.Add(BuildKernelPage());
-            _pageBody.Controls.Add(BuildProjectsPage());
-            _pageBody.Controls.Add(BuildPluginsPage());
-            _pageBody.Controls.Add(BuildHealthPage());
-            _pageBody.Controls.Add(BuildChangelogPage());
+            // 注意：WinForms 的 Controls 集合顺序就是 Z 序，BringToFront() 会把控件移到索引 0，
+            // 因此绝不能再用 Controls[idx] 当页面索引（否则第一次切到「健康中心」后，
+            // 再点「软件更新」等任意标签都会错位显示健康中心页面）。这里用固定数组保存页面引用。
+            _pages = new Control[]
+            {
+                BuildSoftwarePage(), BuildKernelPage(), BuildProjectsPage(),
+                BuildPluginsPage(), BuildHealthPage(), BuildChangelogPage()
+            };
+            for (int i = 0; i < _pages.Length; i++)
+            {
+                _pages[i].Dock = DockStyle.Fill;
+                _pages[i].Visible = false;
+                _pageBody.Controls.Add(_pages[i]);
+            }
         }
 
         void ShowKey(string tabKey)
@@ -1171,12 +1234,11 @@ namespace DshGo
 
         void SelectTab(int idx)
         {
-            if (idx < 0 || idx >= _pageBody.Controls.Count) return;
+            if (_pages == null || idx < 0 || idx >= _pages.Length) return;
             _currentTab = idx;
             for (int i = 0; i < _nav.Length; i++) { _nav[i].Active = i == idx; _nav[i].Invalidate(); }
-            for (int i = 0; i < _pageBody.Controls.Count; i++)
-                _pageBody.Controls[i].Visible = i == idx;
-            _pageBody.Controls[idx].BringToFront();
+            for (int i = 0; i < _pages.Length; i++) _pages[i].Visible = i == idx;
+            _pages[idx].BringToFront();
             _pageHead.Invalidate();
             if (idx == 0 && !_swAutoChecked) { _swAutoChecked = true; CheckSoftware(false); }
             if (idx == 1 && !_kernelAutoLoaded) { _kernelAutoLoaded = true; LoadKernelCatalog(); }
