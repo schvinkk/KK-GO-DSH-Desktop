@@ -843,6 +843,79 @@ namespace DshGo
         }
     }
 
+    // 启动进度窗：DSH 插件多时冷启动要 1~3 分钟，以前双击后长时间没有任何界面，
+    // 用户会以为「打开就卡死」。这里在等待服务就绪期间显示一个轻量进度窗，实时告诉用户当前阶段。
+    internal sealed class StartupSplash : Form
+    {
+        readonly System.Windows.Forms.Timer _timer;
+        string _status = "正在启动本地服务…";
+        float _phase;
+
+        internal StartupSplash()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            Width = 470;
+            Height = 196;
+            BackColor = Color.White;
+            DoubleBuffered = true;
+            TopMost = true;
+            Text = "KK Go 正在启动";
+            try { Icon = Aurora.LoadAppIcon(); } catch { }
+            _timer = new System.Windows.Forms.Timer();
+            _timer.Interval = 40;
+            _timer.Tick += delegate
+            {
+                _phase += 0.022f;
+                if (_phase > 1f) _phase -= 1f;
+                Invalidate();
+            };
+            _timer.Start();
+        }
+
+        internal void SetStatus(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s == _status) return;
+            _status = s;
+            try { if (!IsDisposed) Invalidate(); } catch { }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (var bg = new SolidBrush(Color.White)) g.FillRectangle(bg, 0, 0, Width, Height);
+            var card = new Rectangle(0, 0, Width - 1, Height - 1);
+            Aurora.DrawRound(g, card, 16, Aurora.Line, 1f);
+            try
+            {
+                using (var bmp = Aurora.LoadBrandBitmap(44))
+                    if (bmp != null) g.DrawImage(bmp, 28, 26, 44, 44);
+            }
+            catch { }
+            Aurora.DrawText(g, "KK Go", Aurora.FontTitle, Aurora.Text, new Rectangle(86, 24, 240, 30), StringAlignment.Near, StringAlignment.Center);
+            Aurora.DrawText(g, "v" + Program.AppVersion + "  ·  内核 " + Program.CurrentKernelVersion, Aurora.FontTiny, Aurora.Muted,
+                new Rectangle(87, 52, 320, 18), StringAlignment.Near, StringAlignment.Center);
+            Aurora.DrawText(g, _status, Aurora.FontBold, Aurora.Text, new Rectangle(28, 96, Width - 56, 26), StringAlignment.Near, StringAlignment.Center);
+            var track = new Rectangle(28, 146, Width - 57, 8);
+            Aurora.FillRound(g, track, 4, Aurora.SoftBlue);
+            int segW = 96;
+            int travel = track.Width - segW;
+            int sx = track.X + (int)(Math.Max(0, travel) * (0.5f - 0.5f * (float)Math.Cos(_phase * Math.PI * 2)));
+            Aurora.FillRoundGradient(g, new Rectangle(sx, track.Y, segW, track.Height), 4, Aurora.Accent, Aurora.AccentHover, 0f);
+            Aurora.DrawText(g, "正在准备本地服务与界面，就绪后会自动打开主窗口", Aurora.FontSmall, Aurora.SubText,
+                new Rectangle(28, 162, Width - 56, 22), StringAlignment.Near, StringAlignment.Center);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            try { _timer.Stop(); _timer.Dispose(); } catch { }
+            base.OnFormClosed(e);
+        }
+    }
+
     // 托盘应用：服务进程监护 + 自愈重启 + WebView2 窗口
     internal sealed class TrayApp : ApplicationContext
     {
@@ -851,6 +924,7 @@ namespace DshGo
         // UI 线程锚点：在 STA 主线程构造，OpenWindow 从后台线程经它切回 UI 线程，
         // 保证 WebView2/WinForms 控件始终在 STA 线程创建（否则 MTA 线程建窗体失败或空白）。
         readonly Control _uiAnchor;
+        StartupSplash _splash;
         NativeLauncher.ServiceProcess _service;
         internal bool IsServiceOnline
         {
@@ -1792,6 +1866,13 @@ namespace DshGo
         internal void BeginWaitAndOpen()
         {
             if (_startupOnly || Program.NoOpen) return;
+            // 立刻给出可见反馈，避免用户双击后长时间看不到任何东西而误以为卡死
+            try
+            {
+                _splash = new StartupSplash();
+                _splash.Show();
+            }
+            catch (Exception ex) { Program.Log("显示启动进度窗失败: " + ex.Message); _splash = null; }
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 int waited = 0;
@@ -1805,6 +1886,18 @@ namespace DshGo
                         if (!DshClient.HasWindow) OpenWindow();
                         return;
                     }
+                    // 根据启动阶段更新进度窗文案
+                    try
+                    {
+                        string st;
+                        bool portUp = IsPortOpen();
+                        if (portUp) st = waited >= 60 ? "服务已启动，仍在加载插件（首次较慢，请再稍候）…" : "服务已启动，正在加载插件…";
+                        else if (waited >= 45) st = "正在启动 DSH 内核（插件较多，首次可能需要 1~3 分钟）…";
+                        else if (waited >= 12) st = "正在启动本地服务进程…";
+                        else st = "正在启动本地服务…";
+                        ShowOnUi(delegate { try { if (_splash != null && !_splash.IsDisposed) _splash.SetStatus(st); } catch { } });
+                    }
+                    catch { }
                     if (waited == 150 || waited == 300)
                     {
                         Program.Log("服务仍在启动（已等待 " + waited + " 秒，进程仍在运行），继续等待…");
@@ -1813,6 +1906,8 @@ namespace DshGo
                     waited++;
                     Thread.Sleep(1000);
                 }
+                // 服务在等待期间退出：关闭进度窗（托盘/日志中已有错误提示）
+                ShowOnUi(delegate { try { if (_splash != null && !_splash.IsDisposed) _splash.Close(); _splash = null; } catch { } });
             });
         }
 
@@ -1941,6 +2036,7 @@ namespace DshGo
         {
             try
             {
+                try { if (_splash != null && !_splash.IsDisposed) _splash.Close(); _splash = null; } catch { }
                 bool online = IsPortOpen();
                 DshClient.SetServiceState(online, online ? "服务在线 · :" + Program.Port : "服务启动中…");
                 DshClient.OpenWindow(ClientUrl(), Program.AppName, LoadIcon());
