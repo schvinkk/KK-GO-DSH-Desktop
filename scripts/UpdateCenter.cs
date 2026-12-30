@@ -289,6 +289,275 @@ namespace DshGo
     }
 
     // ============================================================
+    // Node.js 运行时管理：与 DSH 内核解耦，独立下载 / 切换 / 回退
+    // ============================================================
+    internal sealed class NodeChoice
+    {
+        internal string Version;
+        internal string Lts;
+        internal bool Installed;
+        internal bool Active;
+        internal string DirName;
+        public override string ToString()
+        {
+            string s = Version;
+            if (!string.IsNullOrEmpty(Lts)) s += "  LTS " + Lts;
+            if (Active) s += "   ← 当前使用";
+            else if (Installed) s += "   （已下载，可切换）";
+            return s;
+        }
+    }
+
+    internal static class NodeRuntime
+    {
+        internal static string ActiveDirName()
+        {
+            try
+            {
+                if (!File.Exists(Program.NodeActiveFile)) return "";
+                string name = File.ReadAllText(Program.NodeActiveFile).Trim();
+                if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("..")) return "";
+                return File.Exists(Path.Combine(Program.NodeRuntimeRoot, name, "node.exe")) ? name : "";
+            }
+            catch { return ""; }
+        }
+
+        internal static string DescribeCurrent()
+        {
+            try
+            {
+                string node = Program.NodeExe;
+                string v = RunNodeVersion(node);
+                if (string.IsNullOrEmpty(v)) v = "未知版本";
+                string active = ActiveDirName();
+                string where = active.Length > 0 ? "独立升级 (" + active + ")" : "随包内置 (runtime\\node.exe)";
+                return "Node " + v + " · " + where;
+            }
+            catch (Exception ex) { return "Node 运行时（检测失败：" + ex.Message + "）"; }
+        }
+
+        internal static string RunNodeVersion(string nodeExe)
+        {
+            if (!File.Exists(nodeExe)) return "";
+            try
+            {
+                var psi = new ProcessStartInfo(nodeExe, "-v");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.WorkingDirectory = Path.GetDirectoryName(nodeExe);
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd().Trim();
+                    string e = p.StandardError.ReadToEnd().Trim();
+                    if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } return ""; }
+                    return p.ExitCode == 0 ? o : (o + " " + e).Trim();
+                }
+            }
+            catch { return ""; }
+        }
+
+        internal static List<NodeChoice> Fetch()
+        {
+            string json = null;
+            Exception last = null;
+            string[] urls = new string[]
+            {
+                "https://registry.npmmirror.com/-/binary/node/index.json",
+                "https://npmmirror.com/mirrors/node/index.json",
+                "https://nodejs.org/dist/index.json"
+            };
+            foreach (string u in urls)
+            {
+                try { json = Aurora.HttpGet(u, 15000, "application/json", null); if (!string.IsNullOrEmpty(json) && json.IndexOf("\"version\"", StringComparison.Ordinal) >= 0) break; }
+                catch (Exception ex) { last = ex; }
+            }
+            if (string.IsNullOrEmpty(json)) throw new Exception("无法获取 Node.js 版本列表" + (last != null ? "：" + last.Message : ""));
+            var list = new List<NodeChoice>();
+            string active = ActiveDirName();
+            foreach (Match m in Regex.Matches(json, "\\{\"version\":\"(v\\d+\\.\\d+\\.\\d+)\"[^{}]*\\}"))
+            {
+                string ver = m.Groups[1].Value;
+                string obj = m.Value;
+                string lts = "";
+                var lm = Regex.Match(obj, "\"lts\":\"([^\"]+)\"");
+                if (lm.Success) lts = lm.Groups[1].Value;
+                string dirName = "node-" + ver + "-win-x64";
+                string dir = Path.Combine(Program.NodeRuntimeRoot, dirName);
+                var nc = new NodeChoice();
+                nc.Version = ver;
+                nc.Lts = lts;
+                nc.DirName = dirName;
+                nc.Installed = File.Exists(Path.Combine(dir, "node.exe"));
+                nc.Active = active.Length > 0 && string.Equals(active, dirName, StringComparison.OrdinalIgnoreCase);
+                list.Add(nc);
+                if (list.Count >= 60) break;
+            }
+            return list;
+        }
+
+        internal static bool Install(string version, Action<string> report, out string error)
+        {
+            error = null;
+            try
+            {
+                if (string.IsNullOrEmpty(version)) { error = "未选择 Node 版本"; return false; }
+                if (!version.StartsWith("v")) version = "v" + version;
+                if (!Regex.IsMatch(version, "^v\\d+\\.\\d+\\.\\d+$")) { error = "版本号不合法：" + version; return false; }
+                string dirName = "node-" + version + "-win-x64";
+                string targetDir = Path.Combine(Program.NodeRuntimeRoot, dirName);
+                string targetNode = Path.Combine(targetDir, "node.exe");
+                if (!(File.Exists(targetNode) && RunNodeVersion(targetNode).Contains(version)))
+                {
+                    string staging = Path.Combine(Program.AppDir, ".kkgo", "node-staging");
+                    try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
+                    Directory.CreateDirectory(staging);
+                    string zip = Path.Combine(staging, "node.zip");
+                    string extractDir = Path.Combine(staging, "extract");
+                    string file = "node-" + version + "-win-x64.zip";
+                    string[] urls = new string[]
+                    {
+                        "https://npmmirror.com/mirrors/node/" + version + "/" + file,
+                        "https://nodejs.org/dist/" + version + "/" + file
+                    };
+                    Exception last = null;
+                    bool downloaded = false;
+                    foreach (string url in urls)
+                    {
+                        try
+                        {
+                            report("正在下载 " + version + "（约 30 MB）…");
+                            DownloadTo(url, zip);
+                            if (File.Exists(zip) && new FileInfo(zip).Length > 10L * 1024 * 1024) { downloaded = true; break; }
+                        }
+                        catch (Exception ex) { last = ex; }
+                    }
+                    if (!downloaded) { error = "下载 Node " + version + " 失败：" + (last != null ? last.Message : "文件不完整"); return false; }
+                    report("正在解压 Node " + version + "…");
+                    System.IO.Compression.ZipFile.ExtractToDirectory(zip, extractDir);
+                    string[] found = Directory.GetFiles(extractDir, "node.exe", SearchOption.AllDirectories);
+                    if (found.Length == 0) { error = "压缩包里没有找到 node.exe"; return false; }
+                    string top = Path.GetDirectoryName(found[0]);
+                    if (!File.Exists(Path.Combine(top, "node_modules", "npm", "bin", "npm-cli.js"))) { error = "Node 压缩包不完整（缺少 npm）"; return false; }
+                    string stagedVersion = RunNodeVersion(found[0]);
+                    if (!stagedVersion.Contains(version)) { error = "新 Node 自检失败（输出：" + stagedVersion + "）"; return false; }
+                    report("正在用 DSH 内核验证 Node " + version + " 兼容性…");
+                    string detail;
+                    if (!VerifyCompatible(found[0], staging, out detail))
+                    {
+                        error = "Node " + version + " 与当前 DSH 内核不兼容，已取消切换：" + detail;
+                        return false;
+                    }
+                    Directory.CreateDirectory(Program.NodeRuntimeRoot);
+                    try { if (Directory.Exists(targetDir)) Directory.Delete(targetDir, true); } catch { }
+                    Directory.Move(top, targetDir);
+                    try { Directory.Delete(staging, true); } catch { }
+                }
+                else
+                {
+                    string detail;
+                    string verifyDir = Path.Combine(Program.AppDir, ".kkgo", "node-verify");
+                    try { Directory.CreateDirectory(verifyDir); } catch { }
+                    if (!VerifyCompatible(targetNode, verifyDir, out detail))
+                    {
+                        error = "已下载的 Node " + version + " 与当前 DSH 内核不兼容，已取消切换：" + detail;
+                        return false;
+                    }
+                    report("检测到已下载的 " + version + "，直接切换…");
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(Program.NodeActiveFile));
+                File.WriteAllText(Program.NodeActiveFile, dirName, new UTF8Encoding(false));
+                report("已切换到 Node " + version + "。");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        internal static void UseBundled()
+        {
+            try { if (File.Exists(Program.NodeActiveFile)) File.Delete(Program.NodeActiveFile); } catch { }
+        }
+
+        internal static void Activate(string dirName)
+        {
+            if (string.IsNullOrEmpty(dirName)) { UseBundled(); return; }
+            string node = Path.Combine(Program.NodeRuntimeRoot, dirName, "node.exe");
+            if (!File.Exists(node)) throw new Exception("该版本目录中缺少 node.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(Program.NodeActiveFile));
+            File.WriteAllText(Program.NodeActiveFile, dirName, new UTF8Encoding(false));
+        }
+
+        internal static void DeleteVersion(string dirName)
+        {
+            if (string.IsNullOrEmpty(dirName) || dirName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || dirName.Contains("..")) return;
+            if (string.Equals(ActiveDirName(), dirName, StringComparison.OrdinalIgnoreCase)) UseBundled();
+            string dir = Path.Combine(Program.NodeRuntimeRoot, dirName);
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+        }
+
+        static bool VerifyCompatible(string nodeExe, string stagingDir, out string detail)
+        {
+            detail = "";
+            try
+            {
+                string bin = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");
+                string verifyHome = Path.Combine(stagingDir, "verify-home");
+                Directory.CreateDirectory(verifyHome);
+                var psi = new ProcessStartInfo(nodeExe, "\"" + bin + "\" --version");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.WorkingDirectory = Program.AppDir;
+                psi.EnvironmentVariables["NODE_PATH"] = Path.Combine(Program.AppDir, "dsh", "node_modules");
+                psi.EnvironmentVariables["DSH_HOME"] = verifyHome;
+                psi.EnvironmentVariables["NODE_OPTIONS"] = "";
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    string e = p.StandardError.ReadToEnd();
+                    if (!p.WaitForExit(20000))
+                    {
+                        try { p.Kill(); } catch { }
+                        detail = "DSH 版本自检超时（20 秒）";
+                        return false;
+                    }
+                    if (p.ExitCode != 0)
+                    {
+                        detail = (e + " " + o).Trim();
+                        if (detail.Length > 300) detail = detail.Substring(0, 300);
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            catch (Exception ex) { detail = ex.Message; return false; }
+        }
+
+        static void DownloadTo(string url, string dest)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "KKGo-HyperOS/3.10";
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 60000;
+            req.AllowAutoRedirect = true;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var s = resp.GetResponseStream())
+            using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+            }
+        }
+    }
+
+    // ============================================================
     // 内核目录：npm 镜像版本列表 + 升级引擎
     // ============================================================
     internal static class KernelCatalog
@@ -438,8 +707,8 @@ namespace DshGo
             try
             {
                 Program.Log("内核升级: 开始准备 " + version);
-                string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
-                string npmCli = Path.Combine(Program.AppDir, "runtime", "node_modules", "npm", "bin", "npm-cli.js");
+                string node = Program.NodeExe;
+                string npmCli = Program.NpmCli;
                 if (!File.Exists(node) || !File.Exists(npmCli))
                 {
                     error = "安装包缺少内置 npm 运行时，请重新安装 KK Go 3.2.0+ 完整版。";
@@ -1216,7 +1485,7 @@ namespace DshGo
             };
             _lblKernelCur = MakeLabel("内核 @deepseek-ai/dsh", Aurora.FontH1, Aurora.Text);
             _lblKernelCur.SetBounds(22, 14, 620, 28); _lblKernelCur.Parent = top;
-            var hint = MakeLabel("内核就是 KK Go 的「发动机」。这里可以直接升级到 npm 上的新版内核：自动下载 → 打 KK Go 补丁 → 切换 → 启动验证，失败自动回滚旧版。", Aurora.FontSmall, Aurora.SubText);
+            var hint = MakeLabel("内核（DSH）与 Node.js 运行时互相独立、都能单独升级：升级内核自动下载 → 打 KK Go 补丁 → 切换 → 启动验证，失败自动回滚；点右侧「Node.js 运行时…」可单独下载/切换/回退 Node 版本。", Aurora.FontSmall, Aurora.SubText);
             hint.SetBounds(22, 44, 880, 22); hint.Parent = top;
             _lblKernelPick = MakeLabel("请从下方列表选择要升级到的版本。", Aurora.FontBold, Aurora.AccentDeep);
             _lblKernelPick.SetBounds(22, 72, 900, 24); _lblKernelPick.Parent = top;
@@ -1278,9 +1547,13 @@ namespace DshGo
             _pbKernel.Size = new Size(120, 8);
             _pbKernel.Location = new Point(308, 25);
             _pbKernel.Visible = false;
+            var _btnNodeRuntime = MakeButton("Node.js 运行时…", "secondary", 150);
+            _btnNodeRuntime.Location = new Point(444, 12);
+            _btnNodeRuntime.Click += delegate { ShowNodeRuntimeDialog(); };
             bar.Controls.Add(_btnKernelReload);
             bar.Controls.Add(_btnKernelInstall);
             bar.Controls.Add(_pbKernel);
+            bar.Controls.Add(_btnNodeRuntime);
 
             var logBox = new Panel();
             logBox.Dock = DockStyle.Fill;
@@ -1305,7 +1578,7 @@ namespace DshGo
             _kernelBusy = true;
             UI(delegate
             {
-                _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion;
+                _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion + "   ｜   " + NodeRuntime.DescribeCurrent();
                 _lblKernelStatus.Text = "正在拉取 npm 版本列表…";
                 _btnKernelReload.Enabled = false;
                 _btnKernelInstall.Enabled = false;
@@ -1327,7 +1600,7 @@ namespace DshGo
                             if (string.Equals(list[i].Version, Program.CurrentKernelVersion, StringComparison.OrdinalIgnoreCase)) { curIdx = i; break; }
                         if (list.Count > 0) _lbKernel.SelectedIndex = curIdx;
                         _lblKernelStatus.Text = "共找到 " + list.Count + " 个可用版本。当前内核 " + Program.CurrentKernelVersion + "。";
-                        _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion;
+                        _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion + "   ｜   " + NodeRuntime.DescribeCurrent();
                     });
                 }
                 catch (Exception ex)
@@ -1402,7 +1675,7 @@ namespace DshGo
                     {
                         _pbKernel.Visible = false;
                         _btnKernelReload.Enabled = true;
-                        _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion;
+                        _lblKernelCur.Text = "内核 @deepseek-ai/dsh  ·  当前 " + Program.CurrentKernelVersion + "   ｜   " + NodeRuntime.DescribeCurrent();
                         if (ok)
                         {
                             _lblKernelStatus.Text = "✔ 内核已成功升级到 " + ver + "，服务已用新内核重启并刷新界面。\r\n旧内核备份已清理。\r\n如需回到旧版本，在列表中选择 " + old + " 再点一次「升级到所选版本」即可。";
@@ -1416,6 +1689,203 @@ namespace DshGo
                     });
                 }
             });
+        }
+
+        // ============================================================
+        // Node.js 运行时管理对话框
+        // ============================================================
+        void ShowNodeRuntimeDialog()
+        {
+            var dlg = new Form();
+            dlg.Text = "Node.js 运行时管理（独立于 DSH 内核）";
+            dlg.Size = new Size(636, 530);
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.BackColor = Aurora.BgDeep;
+            dlg.ForeColor = Aurora.Text;
+            dlg.Font = new Font("Microsoft YaHei UI", 9f);
+
+            var lblCur = MakeLabel("当前：" + NodeRuntime.DescribeCurrent(), Aurora.FontBold, Aurora.Text);
+            lblCur.SetBounds(20, 16, 580, 24);
+            dlg.Controls.Add(lblCur);
+
+            var lblTip = MakeLabel("Node.js 与 DSH 内核互相独立，可分别升级：这里下载官方 Windows x64 版 Node，切换前先用当前 DSH 内核做兼容性自检；切换后自动重启服务，随时可一键切回随包内置的 Node。", Aurora.FontSmall, Aurora.SubText);
+            lblTip.SetBounds(20, 44, 580, 44);
+            dlg.Controls.Add(lblTip);
+
+            var lb = new ListBox();
+            lb.SetBounds(20, 94, 580, 252);
+            Aurora.StyleListBox(lb);
+            dlg.Controls.Add(lb);
+
+            var lblStatus = MakeLabel("正在读取已下载的 Node 版本…", Aurora.FontSmall, Aurora.AccentDeep);
+            lblStatus.SetBounds(20, 354, 580, 54);
+            dlg.Controls.Add(lblStatus);
+
+            var btnRefresh = MakeButton("刷新列表", "secondary", 108);
+            btnRefresh.Location = new Point(20, 420); btnRefresh.Size = new Size(108, 36);
+            dlg.Controls.Add(btnRefresh);
+            var btnInstall = MakeButton("下载并切换所选", "primary", 176);
+            btnInstall.Location = new Point(138, 420); btnInstall.Size = new Size(176, 36);
+            dlg.Controls.Add(btnInstall);
+            var btnBundled = MakeButton("切回内置 Node", "secondary", 136);
+            btnBundled.Location = new Point(324, 420); btnBundled.Size = new Size(136, 36);
+            dlg.Controls.Add(btnBundled);
+            var btnDelete = MakeButton("删除所选", "secondary", 100);
+            btnDelete.Location = new Point(470, 420); btnDelete.Size = new Size(100, 36);
+            dlg.Controls.Add(btnDelete);
+
+            Action<Action> onUi = delegate (Action a)
+            {
+                try { if (!dlg.IsDisposed) dlg.BeginInvoke(a); } catch { }
+            };
+            Action refresh = null;
+            refresh = delegate
+            {
+                btnRefresh.Enabled = false;
+                lblStatus.Text = "正在获取 Node.js 版本列表…";
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string err = null;
+                    List<NodeChoice> list = null;
+                    try { list = NodeRuntime.Fetch(); }
+                    catch (Exception ex) { err = ex.Message; }
+                    var local = new List<NodeChoice>();
+                    try
+                    {
+                        string active = NodeRuntime.ActiveDirName();
+                        if (Directory.Exists(Program.NodeRuntimeRoot))
+                        {
+                            foreach (string dir in Directory.GetDirectories(Program.NodeRuntimeRoot))
+                            {
+                                string node = Path.Combine(dir, "node.exe");
+                                if (!File.Exists(node)) continue;
+                                string name = Path.GetFileName(dir);
+                                bool exists = false;
+                                if (list != null) foreach (var c in list) if (string.Equals(c.DirName, name, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                                if (exists) continue;
+                                var nc = new NodeChoice();
+                                nc.DirName = name;
+                                nc.Version = name.StartsWith("node-") ? name.Substring(5) : name;
+                                nc.Installed = true;
+                                nc.Active = string.Equals(active, name, StringComparison.OrdinalIgnoreCase);
+                                local.Add(nc);
+                            }
+                        }
+                    }
+                    catch { }
+                    onUi(delegate
+                    {
+                        try
+                        {
+                            if (dlg.IsDisposed) return;
+                            lb.BeginUpdate();
+                            lb.Items.Clear();
+                            if (local.Count > 0)
+                            {
+                                foreach (var c in local) lb.Items.Add(c);
+                            }
+                            if (list != null)
+                            {
+                                foreach (var c in list) lb.Items.Add(c);
+                            }
+                            lb.EndUpdate();
+                            if (lb.Items.Count > 0)
+                            {
+                                int pick = 0;
+                                for (int i = 0; i < lb.Items.Count; i++)
+                                {
+                                    var c = lb.Items[i] as NodeChoice;
+                                    if (c != null && c.Active) { pick = i; break; }
+                                }
+                                lb.SelectedIndex = pick;
+                            }
+                            lblStatus.Text = (list != null
+                                ? "共 " + lb.Items.Count + " 个版本（含已下载版本）。选择版本后点「下载并切换所选」。"
+                                : "在线列表获取失败（" + (err ?? "网络错误") + "），仍可切换/删除已下载的 Node 版本。");
+                            lblCur.Text = "当前：" + NodeRuntime.DescribeCurrent();
+                        }
+                        catch { }
+                        finally { try { btnRefresh.Enabled = true; } catch { } }
+                    });
+                });
+            };
+
+            btnRefresh.Click += delegate { refresh(); };
+            btnInstall.Click += delegate
+            {
+                var c = lb.SelectedItem as NodeChoice;
+                if (c == null) { lblStatus.Text = "请先在列表中选择一个 Node 版本。"; return; }
+                if (c.Active) { lblStatus.Text = c.Version + " 已经是当前正在使用的 Node。"; return; }
+                if (MessageBox.Show(dlg, "即将切换到 Node " + c.Version + "：\r\n\r\n· 如未下载会自动下载官方 Windows x64 压缩包（约 30 MB）\r\n· 切换前用当前 DSH 内核做版本自检\r\n· 切换后自动重启 KK Go 服务\r\n\r\n继续吗？", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                btnInstall.Enabled = false; btnBundled.Enabled = false; btnRefresh.Enabled = false; btnDelete.Enabled = false;
+                lblStatus.Text = "正在准备 Node " + c.Version + " …";
+                Action<string> report = delegate (string msg)
+                {
+                    Program.Log("Node 运行时: " + msg);
+                    onUi(delegate { try { lblStatus.Text = msg; } catch { } });
+                };
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string err = null; bool ok = false;
+                    try { ok = NodeRuntime.Install(c.Version, report, out err); }
+                    catch (Exception ex) { err = ex.Message; }
+                    if (ok)
+                    {
+                        onUi(delegate
+                        {
+                            try
+                            {
+                                if (Program.Tray != null) Program.Tray.RestartService();
+                                lblStatus.Text = "✔ 已切换到 Node " + c.Version + "，服务已重启。";
+                                lblCur.Text = "当前：" + NodeRuntime.DescribeCurrent();
+                                Program.Log("Node 运行时切换成功: " + c.Version);
+                            }
+                            catch (Exception ex) { lblStatus.Text = "已切换，但重启服务失败：" + ex.Message; }
+                            btnInstall.Enabled = true; btnBundled.Enabled = true; btnRefresh.Enabled = true; btnDelete.Enabled = true;
+                            refresh();
+                        });
+                    }
+                    else
+                    {
+                        onUi(delegate
+                        {
+                            lblStatus.Text = "✘ 切换失败：" + (err ?? "未知错误");
+                            btnInstall.Enabled = true; btnBundled.Enabled = true; btnRefresh.Enabled = true; btnDelete.Enabled = true;
+                        });
+                    }
+                });
+            };
+            btnBundled.Click += delegate
+            {
+                if (NodeRuntime.ActiveDirName().Length == 0)
+                {
+                    lblStatus.Text = "当前已经在使用随包内置的 Node。";
+                    return;
+                }
+                if (MessageBox.Show(dlg, "切回随安装包内置的 Node.js 运行时并重启服务？\r\n已下载的独立版本会保留，随时可以再切回去。", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                NodeRuntime.UseBundled();
+                try { if (Program.Tray != null) Program.Tray.RestartService(); } catch { }
+                lblCur.Text = "当前：" + NodeRuntime.DescribeCurrent();
+                lblStatus.Text = "✔ 已切回随包内置 Node，服务已重启。";
+                refresh();
+            };
+            btnDelete.Click += delegate
+            {
+                var c = lb.SelectedItem as NodeChoice;
+                if (c == null) { lblStatus.Text = "请先选择要删除的版本。"; return; }
+                if (!c.Installed) { lblStatus.Text = "该版本尚未下载，无需删除。"; return; }
+                if (c.Active) { lblStatus.Text = "正在使用的 Node 不能删除，请先切回内置 Node 或其他版本。"; return; }
+                if (MessageBox.Show(dlg, "删除已下载的 Node " + c.Version + "？\r\n只删除升级目录中的文件，不影响随包内置运行时。", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                NodeRuntime.DeleteVersion(c.DirName);
+                lblStatus.Text = "已删除 Node " + c.Version + "。";
+                refresh();
+            };
+
+            dlg.Shown += delegate { refresh(); };
+            dlg.ShowDialog(this);
         }
 
         // ============================================================
@@ -1612,7 +2082,8 @@ namespace DshGo
             { "dsh-nvidia-models-panel", "NVIDIA 模型面板：快速切换 NIM 模型" },
             { "dsh-tabbit", "Tabbit 模型接入面板" },
             { "dsh-doubao-image", "豆包生图：在对话里直接生成图片" },
-            { "@ebony-vinyl/dsh-our-free-model", "免费模型聚合接入" },
+            { "@ebony-vinyl/dsh-our-free-model", "免费模型聚合接入（内置）" },
+            { "dsh-xdpool", "XD Pool 免费模型池（内置，登录即用）" },
             { "dsh-unlag", "流畅度优化：减少界面卡顿" },
             { "dsh-cost-meter", "费用统计：按会话 / 模型统计花费" },
             { "dsh-ops", "运维面板：服务状态、日志与诊断" },
@@ -1638,7 +2109,7 @@ namespace DshGo
                 Aurora.DrawCard(e.Graphics, r, 18);
                 Aurora.DrawText(e.Graphics, "精选插件  ·  官方自带之外，这些第三方插件特别有用", Aurora.FontH1, Aurora.Text,
                     new Rectangle(20, 8, 760, 28), StringAlignment.Near, StringAlignment.Center);
-                Aurora.DrawText(e.Graphics, "勾选后点「安装所选插件」即可通过随包内置的 pnpm 装进当前 profile，装完自动重启服务生效。绿色 = 已安装。", Aurora.FontSmall, Aurora.SubText,
+                Aurora.DrawText(e.Graphics, "安装包已内置 24 个免费模型 / 效率插件（绿色 = 已安装）；缺失的勾选后点「安装所选插件并重启」即可通过内置 pnpm 一键补装。", Aurora.FontSmall, Aurora.SubText,
                     new Rectangle(20, 40, 900, 24), StringAlignment.Near, StringAlignment.Center);
             };
 
@@ -1789,7 +2260,7 @@ namespace DshGo
                 try
                 {
                     UI(delegate { _lblPlugStatus.Text = "正在安装插件（" + names.Count + " 个），可能需要 1-3 分钟…"; });
-                    string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+                    string node = Program.NodeExe;
                     string pnpmCmd = Path.Combine(Program.AppDir, "tools", "pnpm", "pnpm.cmd");
                     if (!File.Exists(pnpmCmd) || !File.Exists(node))
                     {
@@ -2083,8 +2554,9 @@ namespace DshGo
             sb.AppendLine();
             sb.AppendLine("一、程序与运行时");
             sb.AppendLine("----------------------------------------");
-            string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
-            AppendCheck(sb, "内置 Node.js 运行时", File.Exists(node), false, File.Exists(node) ? "runtime\\node.exe 正常" : "缺少 runtime\\node.exe，请重新安装 KK Go", ref f);
+            string node = Program.NodeExe;
+            string nodeInfo = NodeRuntime.DescribeCurrent();
+            AppendCheck(sb, "Node.js 运行时", File.Exists(node), false, File.Exists(node) ? nodeInfo : "缺少 " + node + "，请重新安装 KK Go", ref f);
             string binJs = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");
             AppendCheck(sb, "DSH 内核文件", File.Exists(binJs), false, "当前内核版本：" + Program.CurrentKernelVersion, ref f);
             string pnpmCjs = Path.Combine(Program.AppDir, "tools", "pnpm", "bin", "pnpm.cjs");

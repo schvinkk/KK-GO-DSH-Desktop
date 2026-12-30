@@ -12,7 +12,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,7 +29,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.9.1";
+        internal const string AppVersion = "3.11.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -70,6 +72,57 @@ namespace DshGo
         // 注意：build.ps1 用 .NET Framework 4.0 自带的 csc.exe（C# 5），
         // 不支持 C# 6 表达式体属性（=>），故一律写成传统 get 访问器。
         internal static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+
+        // ── Node.js 运行时（可独立升级 / 切换 / 回退，与 DSH 内核解耦）──────────────
+        // 默认使用随安装包内置的 runtime\node.exe；用户在「更新中心 → 内核升级 → Node 运行时」
+        // 下载新版后写入 .kkgo\node-runtime.txt（值为 runtime-versions 下的目录名），
+        // 启动、健康修复、手机访问桥、内核升级全部走 NodeExe，不绑死某一个 Node 版本。
+        internal static string NodeRuntimeRoot { get { return Path.Combine(AppDir, "runtime-versions"); } }
+        internal static string NodeActiveFile { get { return Path.Combine(AppDir, ".kkgo", "node-runtime.txt"); } }
+        internal static string NodeRuntimeDir
+        {
+            get
+            {
+                try
+                {
+                    if (File.Exists(NodeActiveFile))
+                    {
+                        string name = File.ReadAllText(NodeActiveFile).Trim();
+                        if (name.Length > 0 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                            && name.IndexOf("..", StringComparison.Ordinal) < 0)
+                        {
+                            string dir = Path.Combine(NodeRuntimeRoot, name);
+                            if (File.Exists(Path.Combine(dir, "node.exe"))) return dir;
+                        }
+                    }
+                }
+                catch { }
+                return Path.Combine(AppDir, "runtime");
+            }
+        }
+        internal static string NodeExe { get { return Path.Combine(NodeRuntimeDir, "node.exe"); } }
+        internal static string NpmCli
+        {
+            get
+            {
+                string p = Path.Combine(NodeRuntimeDir, "node_modules", "npm", "bin", "npm-cli.js");
+                if (File.Exists(p)) return p;
+                return Path.Combine(AppDir, "runtime", "node_modules", "npm", "bin", "npm-cli.js");
+            }
+        }
+        internal static bool IsOurNodePath(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (string.Equals(full, Path.GetFullPath(Path.Combine(AppDir, "runtime", "node.exe")), StringComparison.OrdinalIgnoreCase))
+                    return true;
+                string root = Path.GetFullPath(NodeRuntimeRoot) + Path.DirectorySeparatorChar;
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Path.GetFileName(full), "node.exe", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
 
         // 数据目录（DSH_HOME）解析，优先级从高到低：
         //   1) 安装目录下 .kkgo\datadir.txt 里用户自定义的路径（托盘"更改数据目录"写入）
@@ -383,6 +436,7 @@ namespace DshGo
         // 停止服务：按 pid 杀进程树
         internal static void StopServiceAndExit()
         {
+            StopMobileBridgeFromPidFile();
             try
             {
                 if (File.Exists(PidPath))
@@ -405,6 +459,7 @@ namespace DshGo
         // 顺序很重要：先杀服务（它锁着 runtime\node.exe），再杀主进程。
         internal static void ShutdownEverything()
         {
+            StopMobileBridgeFromPidFile();
             try
             {
                 // 1) dsh 服务进程（独立 node.exe），连同其子孙一起杀
@@ -432,6 +487,31 @@ namespace DshGo
             catch (Exception ex) { Log("shutdown 失败: " + ex.Message); }
         }
 
+        // 手机访问桥（mobile\kkgo-mobile-bridge.cjs）的 pid 文件清理：只杀本安装目录的 runtime\node.exe，
+        // 避免 pid 被系统复用后误杀别的进程。
+        internal static void StopMobileBridgeFromPidFile()
+        {
+            try
+            {
+                string pf = Path.Combine(AppDir, "mobile-bridge.pid");
+                if (!File.Exists(pf)) return;
+                int pid;
+                if (int.TryParse(File.ReadAllText(pf).Trim(), out pid) && pid > 0)
+                {
+                    try
+                    {
+                        var p = Process.GetProcessById(pid);
+                        string path = p.MainModule.FileName;
+                        if (Program.IsOurNodePath(path))
+                            KillProcessTree(pid);
+                    }
+                    catch { }
+                }
+                try { File.Delete(pf); } catch { }
+            }
+            catch { }
+        }
+
         // 用 taskkill /T 杀整棵进程树：dsh 服务下面还可能挂着别的 node 子进程，
         // 只杀父进程的话子进程会变孤儿并继续占着文件句柄。
         internal static void KillProcessTree(int pid)
@@ -457,12 +537,29 @@ namespace DshGo
         static void EnsureProfileTemplate()
         {
             string src = Path.Combine(AppDir, "profiles", "web");
+            string zip = Path.Combine(AppDir, "profiles", "web.zip");
             string dst = Path.Combine(DataDir, "profiles", "web");
-            if (!Directory.Exists(src) || Directory.Exists(dst)) return;
+            if (Directory.Exists(dst)) return;
+            if (!Directory.Exists(src) && !File.Exists(zip)) return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                CopyDir(src, dst);
+                if (!Directory.Exists(src) && File.Exists(zip))
+                {
+                    // 安装包把 1.1 万个 profile 文件压成单个 web.zip（Inno 逐文件解压 1 万+ 小文件要十几分钟，
+                    // 单文件解压只需 1-2 分钟），首次启动在这里用 .NET ZipFile 解压到用户数据目录。
+                    string tmp = dst + ".extracting";
+                    try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+                    ZipFile.ExtractToDirectory(zip, tmp);
+                    string extracted = Path.Combine(tmp, "web");
+                    if (!Directory.Exists(extracted)) throw new Exception("web.zip 结构不正确（缺少 web/ 根目录）");
+                    Directory.Move(extracted, dst);
+                    try { Directory.Delete(tmp, true); } catch { }
+                }
+                else
+                {
+                    CopyDir(src, dst);
+                }
                 FirstRunTemplate = true;
                 Log("已初始化 profile 模板 -> " + dst);
             }
@@ -768,6 +865,11 @@ namespace DshGo
         bool _startupFailed;
         const int MaxRestartFailures = 5;
         const int RestartDelayMs = 1500;
+        // 手机访问：局域网透明转发桥（监听 0.0.0.0，转发到本机 127.0.0.1:Program.Port）
+        const int MobileBridgeBasePort = 18633;
+        Process _mobileBridge;
+        int _mobileBridgePort;
+        int _mobileBridgeTargetPort;
 
         internal TrayApp(string[] args)
         {
@@ -802,6 +904,7 @@ namespace DshGo
             menu.Items.Add("内核升级…", null, (s, e) => OpenUpdateCenter("kernel"));
             menu.Items.Add("我的项目库 / 新包", null, (s, e) => OpenUpdateCenter("projects"));
             menu.Items.Add("精选插件…", null, (s, e) => OpenUpdateCenter("plugins"));
+            menu.Items.Add("手机访问（连接 KK Go 手机版）…", null, (s, e) => ShowMobileAccess());
             menu.Items.Add(new ToolStripSeparator());
             var dataDirItem = new ToolStripMenuItem("更改数据目录", null, (s, e) => ChangeDataDir());
             dataDirItem.ToolTipText = "把会话/配置/插件等数据存到别的盘（不占 C 盘），重启服务后生效";
@@ -909,7 +1012,7 @@ namespace DshGo
         {
             try
             {
-                string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+                string node = Program.NodeExe;
                 if (!File.Exists(node)) { Program.Log("找不到内置 node.exe，跳过防火墙修复"); return false; }
                 // 用 PowerShell 的 New-NetFirewallRule：单引号里的路径可以带空格，
                 // 整条命令用双引号包住交给 powershell 自己解析，避免多层转义出错。
@@ -1020,7 +1123,7 @@ namespace DshGo
                 int alt = FindFreePort(Program.Port + 1, 19000);
                 if (alt > 0) Program.OverridePort(alt);
             }
-            string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+            string node = Program.NodeExe;
             string bin = Path.Combine(Program.AppDir, "dsh", "lib", "bin.js");
             if (!File.Exists(node) || !File.Exists(bin))
             {
@@ -1095,6 +1198,8 @@ namespace DshGo
                             Program.Log(wait >= 16 ? "服务已打印地址但端口暂不可达（疑似本机防火墙拦截）" : "服务启动完成 url=" + u);
                             _startupFailed = false;
                             DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
+                            // 服务就绪后顺带拉起手机访问桥：手机 App 连上即可用，无需用户手动开任何开关
+                            EnsureMobileBridge();
                             if (DshClient.HasWindow) DshClient.Refresh();
                             return;
                         }
@@ -1272,9 +1377,10 @@ namespace DshGo
                     {
                         MessageBox.Show(
                             "KK Go 还没有连接你的 DeepSeek 账号。\r\n\r\n" +
-                            "完成一次登录（DeepSeek 账号或 API Key）后，对话、命令、技能与插件等" +
-                            "全部功能即可使用；你的项目和文件始终保存在本机。\r\n\r\n" +
-                            "在窗口中央的「开始使用」弹窗里点「登录」完成授权即可。",
+                            "本安装包已内置免费模型插件（TokenBank、Our Free Model、XD Pool、WorkBuddy、" +
+                            "NVIDIA NIM、灵犀 / Tabbit、小开 Token 银行 等）：可在侧栏打开对应插件，登录账号后" +
+                            "直接用免费额度模型；也可以点窗口中央的「登录」连接 DeepSeek 账号（或填 API Key）。\r\n\r\n" +
+                            "你的项目和文件始终保存在本机。",
                             Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     });
                 }
@@ -1462,7 +1568,7 @@ namespace DshGo
                     File.WriteAllText(npmrc, rc, new UTF8Encoding(false));
                 }
 
-                string node = Path.Combine(Program.AppDir, "runtime", "node.exe");
+                string node = Program.NodeExe;
                 string pnpmCjs = Path.Combine(Program.AppDir, "tools", "pnpm", "bin", "pnpm.cjs");
                 if (!File.Exists(node) || !File.Exists(pnpmCjs))
                 {
@@ -1518,6 +1624,7 @@ namespace DshGo
         /// <summary>停止服务整棵进程树并等端口释放（不改变 _manualRestart）。</summary>
         void StopServiceTree()
         {
+            StopMobileBridge();
             _stopping = true;
             try
             {
@@ -1549,8 +1656,7 @@ namespace DshGo
                     {
                         var p = Process.GetProcessById(owner);
                         string path = p.MainModule.FileName;
-                        string expected = Path.Combine(Program.AppDir, "runtime", "node.exe");
-                        ours = string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+                        ours = Program.IsOurNodePath(path);
                     }
                     catch { }
                     if (ours)
@@ -1916,6 +2022,254 @@ namespace DshGo
                 System.Diagnostics.Process.Start("notepad.exe", "\"" + log + "\"");
             }
             catch (Exception ex) { Program.Log("打开日志失败: " + ex.Message); }
+        }
+
+        // ---------- 手机访问（局域网转发桥） ----------
+        // 为什么要有桥：DSH 只监听 127.0.0.1，手机在局域网里连不上；又不想改 DSH 的监听地址
+        // （Launcher/信任围栏/插件都按 127.0.0.1 写死）。所以用内置 Node 起一个只做转发的桥，
+        // 监听 0.0.0.0:<手机端口>，把 Host/Origin/Referer 重写回 127.0.0.1:<服务端口> 后转发，
+        // 包含 WebSocket 升级。安装器已经为本目录的 runtime\node.exe 放行防火墙，任意端口都可入站。
+        void EnsureMobileBridge()
+        {
+            try
+            {
+                if (_mobileBridge != null && !_mobileBridge.HasExited && _mobileBridgeTargetPort == Program.Port) return;
+                StopMobileBridge();
+                string script = Path.Combine(Program.AppDir, "mobile", "kkgo-mobile-bridge.cjs");
+                string node = Program.NodeExe;
+                if (!File.Exists(script) || !File.Exists(node))
+                {
+                    Program.Log("手机访问桥缺少文件: " + script);
+                    return;
+                }
+                int port = 0;
+                for (int p = MobileBridgeBasePort; p < MobileBridgeBasePort + 20; p++)
+                {
+                    if (!Program.IsPortBound(p)) { port = p; break; }
+                }
+                if (port == 0) { Program.Log("手机访问桥找不到空闲端口"); return; }
+                var psi = new ProcessStartInfo(node, "\"" + script + "\" " + port + " " + Program.Port);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.WorkingDirectory = Program.AppDir;
+                var p2 = Process.Start(psi);
+                if (p2 == null) return;
+                _mobileBridge = p2;
+                _mobileBridgePort = port;
+                _mobileBridgeTargetPort = Program.Port;
+                try { File.WriteAllText(Path.Combine(Program.AppDir, "mobile-bridge.pid"), p2.Id.ToString()); } catch { }
+                Program.Log("手机访问桥已启动 pid=" + p2.Id + " 监听=" + port + " -> 127.0.0.1:" + Program.Port);
+            }
+            catch (Exception ex) { Program.Log("启动手机访问桥失败: " + ex.Message); }
+        }
+
+        void StopMobileBridge()
+        {
+            try { if (_mobileBridge != null && !_mobileBridge.HasExited) _mobileBridge.Kill(); } catch { }
+            _mobileBridge = null;
+            _mobileBridgePort = 0;
+            _mobileBridgeTargetPort = 0;
+            Program.StopMobileBridgeFromPidFile();
+        }
+
+        static string GetLanIp()
+        {
+            try
+            {
+                string fallback = null;
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        string ip = ua.Address.ToString();
+                        if (ip.StartsWith("169.254.")) continue;
+                        if (ip.StartsWith("192.168.") || ip.StartsWith("10.") || ip.StartsWith("172.")) return ip;
+                        if (fallback == null) fallback = ip;
+                    }
+                }
+                return fallback ?? "";
+            }
+            catch { return ""; }
+        }
+
+        internal string BuildMobileUrl()
+        {
+            EnsureMobileBridge();
+            int mp = _mobileBridgePort > 0 ? _mobileBridgePort : MobileBridgeBasePort;
+            string ip = GetLanIp();
+            if (string.IsNullOrEmpty(ip)) ip = "127.0.0.1";
+            string token = "";
+            var m = Regex.Match(ClientUrl(), "[?&]token=([^&#]+)");
+            if (m.Success) token = m.Groups[1].Value;
+            string url = "http://" + ip + ":" + mp + "/";
+            if (!string.IsNullOrEmpty(token)) url += "?token=" + token;
+            return url;
+        }
+
+        void ShowMobileAccess()
+        {
+            ShowOnUi(delegate
+            {
+                try
+                {
+                    string url = BuildMobileUrl();
+                    bool bridgeOk = _mobileBridge != null && !_mobileBridge.HasExited;
+                    string apkDir = Path.Combine(Program.AppDir, "mobile");
+                    string apkPath = "";
+                    try
+                    {
+                        var apks = Directory.GetFiles(apkDir, "KKGo-Mobile-*.apk");
+                        if (apks.Length > 0) { Array.Sort(apks); apkPath = apks[apks.Length - 1]; }
+                    }
+                    catch { }
+
+                    using (var f = new Form())
+                    {
+                        f.Text = "手机访问 · KK Go 手机版";
+                        f.StartPosition = FormStartPosition.CenterScreen;
+                        f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                        f.MaximizeBox = false;
+                        f.MinimizeBox = false;
+                        f.ShowInTaskbar = false;
+                        f.BackColor = Aurora.BgPanel;
+                        f.ForeColor = Aurora.Text;
+                        f.Font = Aurora.FontBase;
+                        f.ClientSize = new Size(600, 430);
+                        f.TopMost = true;
+
+                        var title = new Label();
+                        title.Text = "📱 手机连接 KK Go（同一个 Wi-Fi 即可）";
+                        title.Font = new Font(Aurora.UiFont, 12F, FontStyle.Bold);
+                        title.ForeColor = Aurora.Text;
+                        title.AutoSize = true;
+                        title.Location = new Point(20, 18);
+                        f.Controls.Add(title);
+
+                        var tip = new Label();
+                        tip.Text = "电脑端已经自动开启手机访问。手机安装 KK Go 手机版 APK 后，把下面地址粘贴进 App（或复制后发到手机粘贴）：";
+                        tip.ForeColor = Color.FromArgb(170, 180, 200);
+                        tip.Location = new Point(20, 58);
+                        tip.Size = new Size(560, 40);
+                        f.Controls.Add(tip);
+
+                        var urlBox = new TextBox();
+                        urlBox.Text = url;
+                        urlBox.ReadOnly = true;
+                        urlBox.Multiline = true;
+                        urlBox.WordWrap = true;
+                        urlBox.BackColor = Color.FromArgb(18, 24, 44);
+                        urlBox.ForeColor = Color.FromArgb(125, 211, 252);
+                        urlBox.BorderStyle = BorderStyle.FixedSingle;
+                        urlBox.Font = new Font("Consolas", 10.5F);
+                        urlBox.Location = new Point(20, 102);
+                        urlBox.Size = new Size(560, 56);
+                        urlBox.Click += delegate { try { urlBox.SelectAll(); } catch { } };
+                        f.Controls.Add(urlBox);
+
+                        var info = new Label();
+                        info.Text = "手机 App 已内置：选择手机文件/相册上传、下载保存到「下载/KKGo」、复制与分享、录音授权、扫码或粘贴地址连接。";
+                        info.ForeColor = Color.FromArgb(170, 180, 200);
+                        info.Location = new Point(20, 170);
+                        info.Size = new Size(560, 36);
+                        f.Controls.Add(info);
+
+                        var steps = new Label();
+                        steps.Text = "三步开始：① 手机和电脑连同一个 Wi-Fi   ② 安装 APK   ③ 粘贴地址点「连接」";
+                        steps.ForeColor = Aurora.Text;
+                        steps.Location = new Point(20, 212);
+                        steps.Size = new Size(560, 24);
+                        f.Controls.Add(steps);
+
+                        var apkLabel = new Label();
+                        apkLabel.Text = apkPath.Length > 0
+                            ? "APK 已在电脑上：" + apkPath
+                            : "APK 下载：GitHub Release（schvinkk/KK-GO-DSH-Desktop）";
+                        apkLabel.ForeColor = Color.FromArgb(140, 150, 170);
+                        apkLabel.Location = new Point(20, 242);
+                        apkLabel.Size = new Size(560, 36);
+                        f.Controls.Add(apkLabel);
+
+                        var warn = new Label();
+                        if (!bridgeOk)
+                        {
+                            warn.Text = "⚠ 手机访问桥未启动：请确认安装完整（mobile\\kkgo-mobile-bridge.cjs）后重启 KK Go。";
+                            warn.ForeColor = Color.FromArgb(248, 113, 113);
+                            warn.Location = new Point(20, 282);
+                            warn.Size = new Size(560, 34);
+                            f.Controls.Add(warn);
+                        }
+                        else
+                        {
+                            warn.Text = "打不开时：确认手机与电脑同一 Wi-Fi，且路由器未开启「AP 隔离」；电脑首次可能弹防火墙提示，请点允许。";
+                            warn.ForeColor = Color.FromArgb(140, 150, 170);
+                            warn.Location = new Point(20, 282);
+                            warn.Size = new Size(560, 34);
+                            f.Controls.Add(warn);
+                        }
+
+                        var copyBtn = new Button();
+                        copyBtn.Text = "复制手机连接地址";
+                        copyBtn.FlatStyle = FlatStyle.Flat;
+                        copyBtn.FlatAppearance.BorderSize = 0;
+                        copyBtn.BackColor = Aurora.AccentDeep;
+                        copyBtn.ForeColor = Color.White;
+                        copyBtn.Font = new Font(Aurora.UiFont, 9.5F, FontStyle.Bold);
+                        copyBtn.Location = new Point(20, 340);
+                        copyBtn.Size = new Size(170, 38);
+                        copyBtn.Click += delegate
+                        {
+                            try { Clipboard.SetText(url); } catch { }
+                            copyBtn.Text = "已复制 ✓";
+                        };
+                        f.Controls.Add(copyBtn);
+
+                        var openBtn = new Button();
+                        openBtn.Text = "在本机浏览器预览";
+                        openBtn.FlatStyle = FlatStyle.Flat;
+                        openBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 110);
+                        openBtn.BackColor = Color.FromArgb(28, 36, 62);
+                        openBtn.ForeColor = Aurora.Text;
+                        openBtn.Location = new Point(200, 340);
+                        openBtn.Size = new Size(160, 38);
+                        openBtn.Click += delegate { try { Process.Start(url); } catch { } };
+                        f.Controls.Add(openBtn);
+
+                        var folderBtn = new Button();
+                        folderBtn.Text = "打开 APK 目录";
+                        folderBtn.FlatStyle = FlatStyle.Flat;
+                        folderBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 110);
+                        folderBtn.BackColor = Color.FromArgb(28, 36, 62);
+                        folderBtn.ForeColor = Aurora.Text;
+                        folderBtn.Location = new Point(370, 340);
+                        folderBtn.Size = new Size(120, 38);
+                        folderBtn.Click += delegate { try { if (Directory.Exists(apkDir)) Process.Start("explorer.exe", "\"" + apkDir + "\""); } catch { } };
+                        f.Controls.Add(folderBtn);
+
+                        var closeBtn = new Button();
+                        closeBtn.Text = "关闭";
+                        closeBtn.FlatStyle = FlatStyle.Flat;
+                        closeBtn.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 110);
+                        closeBtn.BackColor = Color.FromArgb(28, 36, 62);
+                        closeBtn.ForeColor = Aurora.Text;
+                        closeBtn.Location = new Point(500, 340);
+                        closeBtn.Size = new Size(80, 38);
+                        closeBtn.Click += delegate { f.Close(); };
+                        f.Controls.Add(closeBtn);
+                        f.CancelButton = closeBtn;
+
+                        f.ShowDialog();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Program.Log("打开手机访问窗口失败: " + ex.Message);
+                    MessageBox.Show("打开手机访问窗口失败：" + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            });
         }
 
         // 关于：显示版本、内核、数据目录、端口

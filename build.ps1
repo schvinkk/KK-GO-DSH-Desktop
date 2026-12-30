@@ -177,6 +177,23 @@ if (Test-Path $toolsSrc) {
     }
     Write-Host "    Runtime helper scripts: $toolsDst"
 }
+# 手机访问桥 + KK Go 手机版 APK：随桌面安装包一起分发（托盘「手机访问」可直接复制地址 / 打开 APK 目录）
+$mobileSrc = Join-Path $ROOT "mobile"
+if (Test-Path (Join-Path $mobileSrc "bridge\kkgo-mobile-bridge.cjs")) {
+    $mobileDst = Join-Path $APP "mobile"
+    if (Test-Path $mobileDst) { Remove-Item $mobileDst -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $mobileDst | Out-Null
+    Copy-Item (Join-Path $mobileSrc "bridge\kkgo-mobile-bridge.cjs") (Join-Path $mobileDst "kkgo-mobile-bridge.cjs") -Force
+    $mobileApk = Get-ChildItem (Join-Path $mobileSrc "dist") -Filter "KKGo-Mobile-*.apk" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($mobileApk) {
+        Copy-Item $mobileApk.FullName (Join-Path $mobileDst $mobileApk.Name) -Force
+        if (Test-Path ($mobileApk.FullName + ".sha256")) { Copy-Item ($mobileApk.FullName + ".sha256") (Join-Path $mobileDst ($mobileApk.Name + ".sha256")) -Force }
+        Write-Host "    Mobile bundle: bridge + $($mobileApk.Name)" -ForegroundColor DarkGray
+    } else {
+        Write-Host "    Mobile bundle: bridge only (run mobile\build-apk.ps1 to build APK)" -ForegroundColor Yellow
+    }
+}
 # 运行时补丁脚本也随包带一份：内核升级后更新中心要对新内核重新打补丁
 $kkgoTools = Join-Path $APP "tools\kkgo"
 New-Item -ItemType Directory -Force -Path $kkgoTools | Out-Null
@@ -304,17 +321,31 @@ if (-not ($wvDlls | Where-Object { Test-Path (Join-Path $APP $_) } | Select-Obje
     Copy-Item (Join-Path $wvEx "runtimes\win-x64\native\WebView2Loader.dll") $APP -Force
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles\web") | Out-Null
-if (-not (Test-Path (Join-Path $APP "profiles\web\package.json"))) {
-    # 注意：必须用无 BOM 的 UTF-8 写盘。PowerShell 5.1 的 -Encoding utf8 会带 BOM，
-    # 上游 JSON.parse 遇到 BOM 直接抛 Unexpected token '﻿'，服务起不来（3.1.5 线上事故根因）。
-    # pnpm 11 已忽略 package.json 的 pnpm.overrides，cordis=4.1.0 改写到 pnpm-workspace.yaml。
-    $profileManifest = '{"name":"dsh-profile-web","private":true,"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}'
-    [System.IO.File]::WriteAllText((Join-Path $APP "profiles\web\package.json"), $profileManifest, (New-Object System.Text.UTF8Encoding $false))
+$profileDir = Join-Path $APP "profiles\web"
+$profileZip = Join-Path $APP "profiles\web.zip"
+if (Test-Path (Join-Path $profileDir "package.json")) {
+    # 内置免费模型插件模板：把 1.1 万个文件打成单个 web.zip 再进安装包。
+    # 直接放进 Inno 的话，安装时逐文件释放 1 万+ 小文件会被杀毒软件拖到十几分钟；
+    # 单文件 zip 由启动器首次启动时用 .NET ZipFile 解压（约 1 分钟），安装包也小很多。
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path $profileZip) { Remove-Item $profileZip -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($profileDir, $profileZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    Remove-Item $profileDir -Recurse -Force
+    Write-Host "    Profile template packed -> web.zip ($([math]::Round((Get-Item $profileZip).Length/1MB,1)) MB, includes full free-model plugin suite)"
 }
-if (-not (Test-Path (Join-Path $APP "profiles\web\pnpm-workspace.yaml"))) {
-    $wsManifest = "packages:`n  - .`n`noverrides:`n  '@deepseek-ai/cordis': '4.1.0'`n"
-    [System.IO.File]::WriteAllText((Join-Path $APP "profiles\web\pnpm-workspace.yaml"), $wsManifest, (New-Object System.Text.UTF8Encoding $false))
+if (-not (Test-Path $profileZip)) {
+    New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+    if (-not (Test-Path (Join-Path $profileDir "package.json"))) {
+        # 注意：必须用无 BOM 的 UTF-8 写盘。PowerShell 5.1 的 -Encoding utf8 会带 BOM，
+        # 上游 JSON.parse 遇到 BOM 直接抛 Unexpected token '﻿'，服务起不来（3.1.5 线上事故根因）。
+        # pnpm 11 已忽略 package.json 的 pnpm.overrides，cordis=4.1.0 改写到 pnpm-workspace.yaml。
+        $profileManifest = '{"name":"dsh-profile-web","private":true,"dependencies":{},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"]}}}'
+        [System.IO.File]::WriteAllText((Join-Path $profileDir "package.json"), $profileManifest, (New-Object System.Text.UTF8Encoding $false))
+    }
+    if (-not (Test-Path (Join-Path $profileDir "pnpm-workspace.yaml"))) {
+        $wsManifest = "packages:`n  - .`n`noverrides:`n  '@deepseek-ai/cordis': '4.1.0'`n"
+        [System.IO.File]::WriteAllText((Join-Path $profileDir "pnpm-workspace.yaml"), $wsManifest, (New-Object System.Text.UTF8Encoding $false))
+    }
 }
 # ---------- 4.0 版本注入：把本次构建的真实版本写进桌面壳 Launcher.cs ----------
 # 壳 exe 的「关于 KK Go」「检查更新」显示的是 Launcher.cs 里编译期常量 AppVersion /
@@ -360,6 +391,7 @@ $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     "/win32icon:$ICON\whale.ico" "/out:$APP\KK Go.exe" `
     /r:System.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
     "/r:$APP\Microsoft.Web.WebView2.Core.dll" "/r:$APP\Microsoft.Web.WebView2.WinForms.dll" `
+    /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
     (Join-Path $ROOT "scripts\Launcher.cs") (Join-Path $ROOT "scripts\DshClient.cs") (Join-Path $ROOT "scripts\NativeLauncher.cs") `
     (Join-Path $ROOT "scripts\UiKit.cs") (Join-Path $ROOT "scripts\UpdateCenter.cs")
 if ($LASTEXITCODE -ne 0) { throw "Launcher compile failed" }
@@ -499,7 +531,7 @@ try {
 $env:KKGO_MUTEX_SUFFIX = "-smoke-" + $PID
 $smokeProc = Start-Process -FilePath $smokeExe -ArgumentList "--startup" -PassThru -ErrorAction Stop
     $ready = $false
-    for ($i = 0; $i -lt 60; $i++) {
+    for ($i = 0; $i -lt 180; $i++) {
         Start-Sleep -Seconds 1
         if ($smokeProc.HasExited) {
             throw "Smoke launch failed: process exited with code $($smokeProc.ExitCode). Check Application event log for SideBySide errors."
@@ -522,7 +554,7 @@ $smokeProc = Start-Process -FilePath $smokeExe -ArgumentList "--startup" -PassTh
         if (Test-Path $smokeLog) {
             $svc = "`n--- service.log (tail) ---`n" + ((Read-SharedText $smokeLog) -split "`r?`n" | Select-Object -Last 25) -join "`n"
         }
-        throw "Smoke launch failed: dsh service did not report a listening URL within 60s. See $smokeLog$diag$svc"
+        throw "Smoke launch failed: dsh service did not report a listening URL within 180s. See $smokeLog$diag$svc"
     }
     Write-Host "    Smoke launch OK: PID=$($smokeProc.Id), dsh service listening"
 } finally {
