@@ -7,9 +7,9 @@
 [![Release](https://img.shields.io/github/v/release/schvinkk/KK-GO-DSH-Desktop?label=release)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
-[![version](https://img.shields.io/badge/version-v3.9.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.0)
+[![version](https://img.shields.io/badge/version-v3.9.1-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.1)
 
-**下载最新安装包**：[Releases · v3.9.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.0)（`KKGo-Setup-3.9.0.exe`，约 162 MB，附 SHA-256）
+**下载最新安装包**：[Releases · v3.9.1](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.1)（`KKGo-Setup-3.9.1.exe`，约 162 MB，附 SHA-256）
 
 ## 界面实拍（Windows 安装版 v3.9.0）
 
@@ -36,7 +36,7 @@
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.9.0.exe`（可对照 `.sha256` 校验）。
+1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.9.1.exe`（可对照 `.sha256` 校验）。
 2. 双击运行安装向导，选择安装目录（默认用户目录，无需管理员权限），可勾选开机自启。
 3. 首次启动会自动拉起本地服务并打开原生窗口；之后升级**直接双击新版安装包覆盖**，AppId 不变，会话、配置、API Key 全部保留；覆盖安装会自动清理旧版残留的 `fusion` 目录。
 4. 首次填入模型 API Key 或登录已配置的模型账号即可开聊；已配置过本机 DSH 的可一键导入。
@@ -100,7 +100,7 @@ app/docs/                       用户使用说明、更新记录与数字签名
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.9.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.9.1.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |
 | `app\runtime\node.exe` | 内置 Node.js v24.22.1 便携运行时（随包分发） |
@@ -171,7 +171,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版最新版本 **3.9.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.9.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.0)。
+- 桌面版最新版本 **3.9.1**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.9.1.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.9.1)。
+  - **v3.9.1**：底部输入区彻底解锁——移除写死的 660px 宽度，输入卡跟随窗口自适应居中/收窄；模型胶囊放宽到 `min(340px, 46vw)` 完整显示模型名与强度（「极高/高/中/低」不再被挤没）；工具行支持自动换行；token-saver 胶囊收成单行 22px 并与状态条互不重叠；修复输入区盒模型溢出导致的横向滚动条；安装脚本自动注入版本号。
   - **v3.9.0**：只保留 DSH 原生界面，彻底移除融合工作台/双模式；新增破甲工坊原生面板（14 条提示词、9 分类、搜索/收藏/自定义/导入导出、一键填入当前会话）；修复侧栏滚轮失效与滚动条太细（恢复原生 `scrollArea` 滚动 + 12px 命中热区/6px 圆条）；修复第三方插件面板（灵犀/Tabbit、模型网关、NVIDIA 模型等）被父容器裁切无法滚动的问题；修复模型网关插件侧栏崩溃与撑爆；125% DPI 工具栏紧凑模式与窗口钳制居中；覆盖安装自动清理旧 `fusion` 目录。
   - **v3.8.0**：侧栏精简、首页紧凑化、插件页置顶共用中心、模型选择器虚拟化、构建期签名修复（该版本的融合工作台已在 v3.9.0 移除）。
   - **v3.7.x**：插件中心一键进原生 DSH（SameSite Cookie 修复）；DSH 插件模型自动共用；修复 HTTP 桥接与 C 盘缓存重定向。
