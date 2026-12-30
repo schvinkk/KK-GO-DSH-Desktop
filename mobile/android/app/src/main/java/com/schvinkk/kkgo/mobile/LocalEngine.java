@@ -67,7 +67,7 @@ final class LocalEngine {
     private static final String ASSET_PYTHON = "glibc-python.tar.gz";
     private static final String ASSET_PYTHON_SUPPORT = "python-support.bin";
     private static final String ASSET_PNPM = "pnpm-runtime.bin";
-    private static final String READY_MARKER = ".kkgo-engine-v2";
+    private static final String READY_MARKER = ".kkgo-engine-v3";
     private static final String AGENTS_MARKER = "<!-- kkgo-mobile:managed -->";
     private static final String NPM_MIRROR = "https://registry.npmmirror.com/";
     private static final int DEFAULT_PORT = 18632;
@@ -259,7 +259,8 @@ final class LocalEngine {
             ensureGuestDirs();
             launchGuest();
         } catch (Throwable t) {
-            emitError("本机引擎启动失败：" + shortErr(t));
+            log("启动流程异常（完整堆栈）：\n" + android.util.Log.getStackTraceString(t));
+            emitError("本机引擎启动失败：" + describeError(t));
             stop();
         } finally {
             synchronized (this) {
@@ -282,8 +283,8 @@ final class LocalEngine {
             long free = stat.getAvailableBytes();
             if (free < MIN_FREE_BYTES) {
                 long freeMb = free / (1024L * 1024L);
-                throw new IOException("手机可用存储空间不足：首次启动至少需要 2 GB 空间，当前可用约 " + freeMb
-                        + " MB。请清理空间后重试。");
+                throw new IOException("手机可用存储空间不足：首次启动解压约需 1.7 GB，至少需要 2 GB 可用空间，当前可用约 " + freeMb
+                        + " MB。请清理手机存储后重试。");
             }
             log("存储空间检查通过：可用 " + (free / (1024L * 1024L)) + " MB");
         } catch (IOException e) {
@@ -293,96 +294,146 @@ final class LocalEngine {
         }
     }
 
+    /**
+     * 参考 dsh-Go 的安装流程：先解压到全新的暂存目录（ubuntu-staging），全部校验通过后再原子替换为 ubuntu。
+     * 任何一步失败都不会留下半成品 rootfs；重试时不用清理上 GB 的残留，也不会因为旧文件挡路
+     * 出现 “解压条目失败: …/@agentclientprotocol/sdk” 这类目录冲突。
+     */
     private void extractRuntime() throws IOException {
-        emitPhase("首次启动：正在解压本机 Linux 运行时（约 1.5 GB，请保持前台并留足存储空间）…", true, 0);
-        log("开始解压 " + ASSET_ROOTFS);
-        clearDir(rootfsDir);
-        // clearDir 只清空子项，rootfsDir 本身可能已存在（ensureDirs 刚创建过）；
-        // File.mkdirs() 对已存在的目录会返回 false，必须先判断 isDirectory 再决定是否创建。
-        if (!rootfsDir.isDirectory() && !rootfsDir.mkdirs()) {
-            throw new IOException("无法创建 rootfs 目录：" + rootfsDir);
+        File staging = new File(linuxDir, "ubuntu-staging");
+        File oldRoot = rootfsDir;
+        // 旧 rootfs 与上次残留的暂存目录都是无效数据：先彻底删掉，释放空间给本次解压
+        deleteTree(staging);
+        if (oldRoot.exists() || isSymlink(oldRoot)) {
+            log("清理旧的未完成运行时：" + oldRoot);
+            deleteTree(oldRoot);
         }
-        int e1 = TarGzExtractor.extract(ctx, ASSET_ROOTFS, rootfsDir, "系统基础环境", (phase, bytes, files) -> {
-            emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
-        });
-        log("解压 " + ASSET_ROOTFS + " 完成，异常条目=" + e1);
-        emitPhase("正在解压 DSH 内核与 Web 界面…", true, 0);
-        int e2 = TarGzExtractor.extract(ctx, ASSET_RUNTIME, rootfsDir, "DSH 内核", (phase, bytes, files) -> {
-            emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
-        });
-        log("解压 " + ASSET_RUNTIME + " 完成，异常条目=" + e2);
-        File node = new File(rootfsDir, "usr/local/bin/node");
-        File dsh = new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
-        if (!node.exists() || !dsh.isFile()) {
-            throw new IOException("运行时解压不完整（node=" + node.exists() + ", dsh=" + dsh.isFile()
-                    + ", 异常条目=" + (e1 + e2) + "），请确认手机剩余存储充足后重试");
+        if (staging.exists() || oldRoot.exists()) {
+            throw new IOException("无法清理旧的运行目录（" + oldRoot + "），请重启手机后再试");
         }
-        node.setExecutable(true, false);
-        emitPhase("正在安装内置 Python 与 pnpm 工具链…", true, 0);
-        int e3 = installBundledPython();
-        int e4 = installBundledPnpm();
-        log("安装 Python 异常条目=" + e3 + "，安装 pnpm 异常条目=" + e4);
+        checkFreeSpace();
+        emitPhase("首次启动：正在解压本机 Linux 运行时（约 1.6 GB，请保持前台并留足存储空间）…", true, 0);
+        log("开始解压 " + ASSET_ROOTFS + " → " + staging);
+        boolean swapped = false;
         try {
-            // 标记写到最后：中途失败下次会重新解压，不会留下“假就绪”状态
-            writeText(marker, "1\n");
-        } catch (IOException e) {
-            log("写就绪标记失败: " + e.getMessage());
+            if (!staging.mkdirs() && !staging.isDirectory()) {
+                throw new IOException("无法创建暂存目录：" + staging);
+            }
+            TarGzExtractor.Warn warn = msg -> log("[解包提示] " + msg);
+            int e1 = TarGzExtractor.extract(ctx, ASSET_ROOTFS, staging, "系统基础环境", (phase, bytes, files) -> {
+                emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
+            }, warn);
+            log("解压 " + ASSET_ROOTFS + " 完成，警告条目=" + e1);
+            emitPhase("正在解压 DSH 内核与 Web 界面…", true, 0);
+            int e2 = TarGzExtractor.extract(ctx, ASSET_RUNTIME, staging, "DSH 内核", (phase, bytes, files) -> {
+                emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
+            }, warn);
+            log("解压 " + ASSET_RUNTIME + " 完成，警告条目=" + e2);
+            File node = new File(staging, "usr/local/bin/node");
+            File dsh = new File(staging, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
+            if (!node.exists() || !dsh.isFile()) {
+                throw new IOException("运行时解压不完整（node=" + node.exists() + ", dsh=" + dsh.isFile()
+                        + "，警告条目=" + (e1 + e2) + "），请确认手机剩余存储充足后重试");
+            }
+            node.setExecutable(true, false);
+            emitPhase("正在安装内置 Python 与 pnpm 工具链…", true, 0);
+            int e3 = installBundledPython(staging);
+            int e4 = installBundledPnpm(staging);
+            log("安装 Python 警告条目=" + e3 + "，安装 pnpm 警告条目=" + e4);
+            checkStagedRuntime(staging);
+
+            // 替换：暂存目录 → 正式 ubuntu 目录（同一文件系统内 rename 是原子操作）
+            if (oldRoot.exists() || isSymlink(oldRoot)) deleteTree(oldRoot);
+            if (oldRoot.exists()) throw new IOException("无法移除旧运行目录：" + oldRoot);
+            if (!staging.renameTo(oldRoot)) {
+                throw new IOException("无法启用新解压的运行时（rename " + staging + " → " + oldRoot + " 失败）");
+            }
+            swapped = true;
+            try {
+                writeText(marker, "3\n"); // v3：staging 解包 + Os API
+            } catch (IOException e) {
+                log("写就绪标记失败: " + e.getMessage());
+                throw new IOException("写入就绪标记失败：" + e.getMessage(), e);
+            }
+            log("运行时安装完成并已切换就绪：" + oldRoot);
+        } finally {
+            if (!swapped) {
+                // 失败不留半成品，也不占用户上 GB 空间
+                try {
+                    deleteTree(staging);
+                } catch (Exception e) {
+                    log("清理暂存目录失败: " + e.getMessage());
+                }
+                log("解压失败，已清理暂存目录 " + staging);
+            }
         }
     }
 
-    /** 参考 DSHA 的原生启动准备：安装 Ubuntu glibc Python 3.12 与 SQLite/readline 动态库。
-     *  rootfs 自带的 Termux Python 依赖 Android 专属路径，无法可靠执行 register-builtin-plugins.py。 */
-    private int installBundledPython() throws IOException {
-        File py = new File(rootfsDir, "usr/bin/python3.12");
-        File enc = new File(rootfsDir, "usr/lib/python3.12/encodings/__init__.py");
+    private void checkStagedRuntime(File root) throws IOException {
+        File node = new File(root, "usr/local/bin/node");
+        File dsh = new File(root, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        File py = new File(root, "usr/bin/python3.12");
+        File pnpm = new File(root, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
+        if (!node.isFile() || !dsh.isFile() || !py.isFile() || !pnpm.isFile()) {
+            throw new IOException("运行时校验失败（node=" + node.isFile() + ", dsh=" + dsh.isFile()
+                    + ", python=" + py.isFile() + ", pnpm=" + pnpm.isFile() + "）");
+        }
+    }
+
+    /** 参考 dsh-Go 原生安装：安装 Ubuntu glibc Python 3.12 与 SQLite/readline 动态库。 */
+    private int installBundledPython(File root) throws IOException {
+        File py = new File(root, "usr/bin/python3.12");
+        File enc = new File(root, "usr/lib/python3.12/encodings/__init__.py");
         int errors = 0;
+        TarGzExtractor.Warn warn = msg -> log("[解包提示] " + msg);
         if (!py.isFile() || py.length() == 0 || !enc.isFile()) {
-            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON, rootfsDir, "Ubuntu Python", (phase, bytes, files) -> {
+            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON, root, "Ubuntu Python", (phase, bytes, files) -> {
                 emitPhase("正在解压 Ubuntu Python 环境… 已写入 " + mb(bytes) + " MB", true, 0);
-            });
+            }, warn);
         }
         if (!py.isFile() || !enc.isFile()) {
             throw new IOException("Ubuntu Python 运行环境不完整（python3.12=" + py.isFile()
                     + ", encodings=" + enc.isFile() + "，请确认手机存储充足后重试");
         }
-        File sqlite = new File(rootfsDir, "usr/lib/aarch64-linux-gnu/libsqlite3.so.0");
-        File readline = new File(rootfsDir, "usr/lib/aarch64-linux-gnu/libreadline.so.8");
+        File sqlite = new File(root, "usr/lib/aarch64-linux-gnu/libsqlite3.so.0");
+        File readline = new File(root, "usr/lib/aarch64-linux-gnu/libreadline.so.8");
         if (!sqlite.isFile() || sqlite.length() == 0 || !readline.isFile() || readline.length() == 0) {
-            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON_SUPPORT, rootfsDir, "Python 动态库", null);
+            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON_SUPPORT, root, "Python 动态库", null, warn);
         }
         if (!sqlite.isFile() || sqlite.length() == 0 || !readline.isFile() || readline.length() == 0) {
             throw new IOException("Python 动态库不完整（sqlite=" + sqlite.isFile() + ", readline=" + readline.isFile() + "）");
         }
         py.setExecutable(true, false);
-        File cmd = new File(rootfsDir, "usr/bin/python3");
+        File cmd = new File(root, "usr/bin/python3");
         try {
-            if (cmd.exists() || Files.isSymbolicLink(cmd.toPath())) {
-                //noinspection ResultOfMethodCallIgnored
-                cmd.delete();
-            }
+            deleteTree(cmd);
             Files.createSymbolicLink(cmd.toPath(), Paths.get("python3.12"));
         } catch (Exception e) {
-            copyFile(py, cmd);
-            cmd.setExecutable(true, false);
+            try {
+                copyFile(py, cmd);
+                cmd.setExecutable(true, false);
+            } catch (Exception e2) {
+                log("创建 python3 入口失败（忽略）: " + e2.getMessage());
+            }
         }
         try {
-            writeText(new File(rootfsDir, "root/.kkgo-python-version"), "3.12-glibc-arm64\n");
+            writeText(new File(root, "root/.kkgo-python-version"), "3.12-glibc-arm64\n");
         } catch (IOException ignored) {
         }
         return errors;
     }
 
     /** 离线安装 pnpm，供 DSH 插件管理与后续插件安装使用；不覆盖用户 npm 全局包。 */
-    private int installBundledPnpm() throws IOException {
-        int errors = TarGzExtractor.extract(ctx, ASSET_PNPM, rootfsDir, "pnpm", (phase, bytes, files) -> {
+    private int installBundledPnpm(File root) throws IOException {
+        int errors = TarGzExtractor.extract(ctx, ASSET_PNPM, root, "pnpm", (phase, bytes, files) -> {
             emitPhase("正在解压内置 pnpm… 已写入 " + mb(bytes) + " MB", true, 0);
-        });
-        File entry = new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
-        File dist = new File(rootfsDir, "usr/local/lib/dsha-pnpm/dist/pnpm.cjs");
+        }, msg -> log("[解包提示] " + msg));
+        File entry = new File(root, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
+        File dist = new File(root, "usr/local/lib/dsha-pnpm/dist/pnpm.cjs");
         if (!entry.isFile() || !dist.isFile()) {
             throw new IOException("内置 pnpm 不完整（entry=" + entry.isFile() + ", dist=" + dist.isFile() + "）");
         }
-        File wrapper = new File(rootfsDir, "root/dsh-bin/pnpm");
+        File wrapper = new File(root, "root/dsh-bin/pnpm");
         try {
             writeText(wrapper, "#!/bin/sh\n"
                     + "export npm_config_package_import_method=\"${npm_config_package_import_method-${NPM_CONFIG_PACKAGE_IMPORT_METHOD-copy}}\"\n"
@@ -882,12 +933,6 @@ final class LocalEngine {
                 br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
                 String line;
                 while ((line = br.readLine()) != null) {
-                    synchronized (tail) {
-                        tail.append(line).append('\n');
-                        if (tail.length() > LOG_LIMIT) {
-                            tail.delete(0, tail.length() - LOG_LIMIT);
-                        }
-                    }
                     log(line);
                     Matcher m = TOKEN_URL.matcher(line);
                     if (m.find()) {
@@ -986,7 +1031,7 @@ final class LocalEngine {
     String tailText() {
         synchronized (tail) {
             String s = tail.toString();
-            return s.length() > 1200 ? s.substring(s.length() - 1200) : s;
+            return s.length() > 12000 ? s.substring(s.length() - 12000) : s;
         }
     }
 
@@ -1001,6 +1046,11 @@ final class LocalEngine {
         try {
             String stamp = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
             synchronized (tail) {
+                // 本机引擎的阶段日志 / 解压错误也进入 tail：界面「查看引擎日志」与错误弹窗都能看到真正原因
+                tail.append(stamp).append(' ').append(line).append('\n');
+                if (tail.length() > LOG_LIMIT) {
+                    tail.delete(0, tail.length() - LOG_LIMIT);
+                }
                 if (!linuxDir.isDirectory()) linuxDir.mkdirs();
                 try {
                     if (logFile.length() > LOG_ROTATE_BYTES) {
@@ -1078,22 +1128,35 @@ final class LocalEngine {
     }
 
     private static void clearDir(File dir) {
-        if (dir == null || !dir.exists()) return;
+        if (dir == null) return;
         File[] kids = dir.listFiles();
         if (kids == null) return;
-        for (File k : kids) {
-            if (k.isDirectory() && !isSymlink(k)) clearDir(k);
-            //noinspection ResultOfMethodCallIgnored
-            k.delete();
+        for (File k : kids) deleteTree(k);
+    }
+
+    /** 递归删除（不跟随符号链接），返回目录是否已被彻底删除。 */
+    private static boolean deleteTree(File f) {
+        if (f == null) return true;
+        try {
+            if (isSymlink(f)) return f.delete() || !f.exists();
+            if (!f.exists()) return true;
+            if (f.isDirectory()) {
+                File[] kids = f.listFiles();
+                if (kids != null) {
+                    for (File k : kids) deleteTree(k);
+                }
+            }
+            return f.delete() || !f.exists();
+        } catch (Exception e) {
+            return !f.exists();
         }
     }
 
     private static boolean isSymlink(File f) {
         try {
-            File parent = f.getParentFile();
-            File canon = parent == null ? f : new File(parent.getCanonicalFile(), f.getName());
-            return !canon.getCanonicalFile().equals(canon.getAbsoluteFile());
-        } catch (IOException e) {
+            return (android.system.Os.lstat(f.getPath()).st_mode & android.system.OsConstants.S_IFMT)
+                    == android.system.OsConstants.S_IFLNK;
+        } catch (Exception e) {
             return false;
         }
     }
@@ -1105,6 +1168,23 @@ final class LocalEngine {
     private static String shortErr(Throwable t) {
         String m = t.getMessage();
         if (m == null || m.isEmpty()) m = t.getClass().getSimpleName();
-        return m.length() > 160 ? m.substring(0, 160) : m;
+        return m.length() > 500 ? m.substring(0, 500) : m;
+    }
+
+    /** 面向用户的根因描述：保留异常类名、完整 message 与 cause 链，不再截断到 160 字符把真正原因藏起来。 */
+    private static String describeError(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = t;
+        int depth = 0;
+        while (cur != null && depth < 5) {
+            if (sb.length() > 0) sb.append(" ← ");
+            sb.append(cur.getClass().getSimpleName());
+            String m = cur.getMessage();
+            if (m != null && !m.isEmpty()) sb.append(": ").append(m);
+            cur = cur.getCause();
+            depth++;
+        }
+        String s = sb.toString();
+        return s.length() > 800 ? s.substring(0, 800) + "…" : s;
     }
 }

@@ -1538,8 +1538,7 @@ namespace DshGo
                 if (a.Name != null && a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { exe = a; break; }
             if (exe == null)
             {
-                MessageBox.Show(this, "该 Release 没有可执行的安装包（.exe），请到发布页手动下载。", Program.AppName,
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                KkDialog.Info(this, "软件更新", "该 Release 没有可执行的安装包（.exe），已为你打开发布页，请手动下载。");
                 Aurora.OpenUrl(rel.ReleasePageUrl);
                 return;
             }
@@ -1547,10 +1546,10 @@ namespace DshGo
             foreach (var a in rel.Assets)
                 if (a.Name != null && a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)) { shaAsset = a; break; }
             string expectedSha = exe.Sha256 != null && exe.Sha256.Trim().Length == 64 ? exe.Sha256.Trim().ToLowerInvariant() : "";
-            var confirm = MessageBox.Show(this,
-                "即将下载并安装 v" + rel.Tag.TrimStart('v', 'V') + "：\r\n\r\n" + exe.Name +
-                "\r\n\r\n下载完成后会自动校验 SHA-256（直连 GitHub 失败时自动切换国内镜像）。\r\n安装程序会自动关闭当前 KK Go 并覆盖安装，你的会话、配置、插件和凭据都会保留。\r\n\r\n继续吗？",
-                "软件更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var confirm = KkDialog.Show(this, "安装软件更新 v" + rel.Tag.TrimStart('v', 'V'),
+                "即将下载并安装：\n" + exe.Name +
+                "\n\n下载完成后会自动校验 SHA-256（直连 GitHub 失败时自动切换国内镜像）。\n安装程序会自动关闭当前 KK Go 并覆盖安装，你的会话、配置、插件和凭据都会保留。",
+                "下载并安装", "取消", KkKind.Question, null);
             if (confirm != DialogResult.Yes) return;
 
             _btnSwInstall.Enabled = false;
@@ -1893,14 +1892,14 @@ namespace DshGo
             if (k == null) return;
             string ver = k.Version;
             string old = Program.CurrentKernelVersion;
-            var confirm = MessageBox.Show(this,
-                "即将把内核从 " + old + " 升级到 " + ver + "：\r\n\r\n" +
-                "1) 从 npmmirror 下载约 200MB 的新内核到暂存目录；\r\n" +
-                "2) 自动注入 KK Go 品牌皮肤并打补丁；\r\n" +
-                "3) 停止服务 → 备份旧内核 → 切换 → 启动验证；\r\n" +
-                "4) 新内核启动失败会自动回滚到 " + old + "，不会把软件弄坏。\r\n\r\n" +
-                "注意：若你安装的第三方插件只兼容旧内核，新内核下可能不可用（可再次切回旧版本）。\r\n\r\n继续升级吗？",
-                "内核升级", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var confirm = KkDialog.Show(this, "升级 DSH 内核到 " + ver,
+                "即将把内核从 " + old + " 升级到 " + ver + "：\n\n" +
+                "1) 从 npmmirror 下载约 200MB 的新内核到暂存目录；\n" +
+                "2) 自动注入 KK Go 品牌皮肤并打补丁；\n" +
+                "3) 停止服务 → 备份旧内核 → 切换 → 启动验证；\n" +
+                "4) 新内核启动失败会自动回滚到 " + old + "，不会把软件弄坏。\n\n" +
+                "注意：若你安装的第三方插件只兼容旧内核，新内核下可能不可用（可再次切回旧版本）。",
+                "开始升级", "取消", KkKind.Question, null);
             if (confirm != DialogResult.Yes) return;
             _kernelBusy = true;
             _btnKernelInstall.Enabled = false;
@@ -2083,7 +2082,9 @@ namespace DshGo
                 var c = lb.SelectedItem as NodeChoice;
                 if (c == null) { lblStatus.Text = "请先在列表中选择一个 Node 版本。"; return; }
                 if (c.Active) { lblStatus.Text = c.Version + " 已经是当前正在使用的 Node。"; return; }
-                if (MessageBox.Show(dlg, "即将切换到 Node " + c.Version + "：\r\n\r\n· 如未下载会自动下载官方 Windows x64 压缩包（约 30 MB）\r\n· 切换前用当前 DSH 内核做版本自检\r\n· 切换后自动重启 KK Go 服务\r\n\r\n继续吗？", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (KkDialog.Show(dlg, "切换到 Node " + c.Version,
+                    "即将切换到 Node " + c.Version + "：\n\n· 如未下载会自动下载官方 Windows x64 压缩包（约 30 MB）\n· 切换前用当前 DSH 内核做版本自检\n· 切换后自动重启 KK Go 服务",
+                    "切换", "取消", KkKind.Question, null) != DialogResult.Yes) return;
                 btnInstall.Enabled = false; btnBundled.Enabled = false; btnRefresh.Enabled = false; btnDelete.Enabled = false;
                 lblStatus.Text = "正在准备 Node " + c.Version + " …";
                 Action<string> report = delegate (string msg)
@@ -2129,7 +2130,9 @@ namespace DshGo
                     lblStatus.Text = "当前已经在使用随包内置的 Node。";
                     return;
                 }
-                if (MessageBox.Show(dlg, "切回随安装包内置的 Node.js 运行时并重启服务？\r\n已下载的独立版本会保留，随时可以再切回去。", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (KkDialog.Show(dlg, "切回内置 Node.js",
+                    "切回随安装包内置的 Node.js 运行时并重启服务？\n已下载的独立版本会保留，随时可以再切回去。",
+                    "切回内置版", "取消", KkKind.Question, null) != DialogResult.Yes) return;
                 NodeRuntime.UseBundled();
                 try { if (Program.Tray != null) Program.Tray.RestartService(); } catch { }
                 lblCur.Text = "当前：" + NodeRuntime.DescribeCurrent();
@@ -2142,7 +2145,9 @@ namespace DshGo
                 if (c == null) { lblStatus.Text = "请先选择要删除的版本。"; return; }
                 if (!c.Installed) { lblStatus.Text = "该版本尚未下载，无需删除。"; return; }
                 if (c.Active) { lblStatus.Text = "正在使用的 Node 不能删除，请先切回内置 Node 或其他版本。"; return; }
-                if (MessageBox.Show(dlg, "删除已下载的 Node " + c.Version + "？\r\n只删除升级目录中的文件，不影响随包内置运行时。", "Node.js 运行时", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (KkDialog.Show(dlg, "删除已下载的 Node " + c.Version,
+                    "删除已下载的 Node " + c.Version + "？\n只删除升级目录中的文件，不影响随包内置运行时。",
+                    "删除", "取消", KkKind.Warning, null) != DialogResult.Yes) return;
                 NodeRuntime.DeleteVersion(c.DirName);
                 lblStatus.Text = "已删除 Node " + c.Version + "。";
                 refresh();
@@ -2508,14 +2513,14 @@ namespace DshGo
             }
             if (names.Count == 0)
             {
-                MessageBox.Show(this, "还没有勾选任何插件。", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                KkDialog.Info(this, "精选插件", "还没有勾选任何插件。");
                 return;
             }
-            var confirm = MessageBox.Show(this,
-                "即将安装 " + names.Count + " 个插件：\r\n\r\n" + string.Join("、", names.ToArray()) +
-                (legacyKernel ? "\r\n\r\n（已自动锁定 dsh-ops@0.5.7 / dsh-univer-office@0.7.1 以兼容当前内核）" : "") +
-                "\r\n\r\n安装完成后会自动重启服务让插件生效（会中断正在运行的任务），过程中界面可能短暂显示刷新，请稍候。继续吗？",
-                "安装精选插件", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var confirm = KkDialog.Show(this, "安装精选插件（" + names.Count + " 个）",
+                "即将安装 " + names.Count + " 个插件：\n\n" + string.Join("、", names.ToArray()) +
+                (legacyKernel ? "\n\n（已自动锁定 dsh-ops@0.5.7 / dsh-univer-office@0.7.1 以兼容当前内核）" : "") +
+                "\n\n安装完成后会自动重启服务让插件生效（会中断正在运行的任务），过程中界面会短暂显示刷新。",
+                "安装并重启", "取消", KkKind.Question, null);
             if (confirm != DialogResult.Yes) return;
             _plugBusy = true;
             string logFile = Path.Combine(Program.AppDir, ".kkgo", "plugin-install.log");
@@ -2945,14 +2950,14 @@ namespace DshGo
         void FixHealth()
         {
             if (_healthBusy) return;
-            var confirm = MessageBox.Show(this,
-                "一键修复会自动完成：\r\n" +
-                "  1) 清理坏掉的 js-yaml / cordis 覆写，补齐 js-yaml 5.x；\r\n" +
-                "  2) 对齐 pnpm store，把不兼容当前内核的插件钉到兼容版本；\r\n" +
-                "  3) 用随包 pnpm 重新同步插件依赖；\r\n" +
-                "  4) 安全重启服务（会中断正在运行的任务）。\r\n\r\n" +
-                "所有修改前都会自动备份配置。继续修复吗？",
-                "健康中心 · 一键修复", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var confirm = KkDialog.Show(this, "健康中心 · 一键修复",
+                "一键修复会自动完成：\n" +
+                "  1) 清理坏掉的 js-yaml / cordis 覆写，补齐 js-yaml 5.x；\n" +
+                "  2) 对齐 pnpm store，把不兼容当前内核的插件钉到兼容版本；\n" +
+                "  3) 用随包 pnpm 重新同步插件依赖；\n" +
+                "  4) 安全重启服务（会中断正在运行的任务）。\n\n" +
+                "所有修改前都会自动备份配置。",
+                "开始修复", "取消", KkKind.Question, null);
             if (confirm != DialogResult.Yes) return;
             _healthBusy = true;
             UI(delegate

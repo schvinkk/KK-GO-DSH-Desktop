@@ -29,7 +29,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.13.0";
+        internal const string AppVersion = "3.14.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -924,6 +924,7 @@ namespace DshGo
         // UI 线程锚点：在 STA 主线程构造，OpenWindow 从后台线程经它切回 UI 线程，
         // 保证 WebView2/WinForms 控件始终在 STA 线程创建（否则 MTA 线程建窗体失败或空白）。
         readonly Control _uiAnchor;
+        internal Control UiAnchor { get { return _uiAnchor; } }
         StartupSplash _splash;
         NativeLauncher.ServiceProcess _service;
         internal bool IsServiceOnline
@@ -1183,11 +1184,11 @@ namespace DshGo
         {
             try
             {
-                DialogResult r = MessageBox.Show(
-                    "Windows 防火墙拦截了 KK Go 的本地服务端口（127.0.0.1:" + Program.Port + "），\r\n" +
-                    "服务已经在运行，但界面无法加载。\r\n\r\n" +
+                DialogResult r = KkDialog.Show(_uiAnchor, "Windows 防火墙拦截了本地服务",
+                    "Windows 防火墙拦截了 KK Go 的本地服务端口（127.0.0.1:" + Program.Port + "），\n" +
+                    "服务已经在运行，但界面无法加载。\n\n" +
                     "是否立即添加放行规则？需要管理员权限（会弹出一次 UAC 确认）。",
-                    Program.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    "立即放行", "暂不处理", KkKind.Warning, null);
                 return r == DialogResult.Yes;
             }
             catch (Exception ex)
@@ -1265,8 +1266,11 @@ namespace DshGo
             if (!File.Exists(node) || !File.Exists(bin))
             {
                 Program.Log("缺少 node.exe 或 bin.js，无法启动服务");
-                MessageBox.Show("安装不完整：缺少内置运行时或 dsh 内核，请重新安装。", Program.AppName,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowOnUi(delegate
+                {
+                    KkDialog.Error(_uiAnchor, Program.AppName + " · 安装不完整",
+                        "安装不完整：缺少内置运行时或 DSH 内核，请重新安装 KK Go。", null);
+                });
                 return false;
             }
             try
@@ -1323,13 +1327,16 @@ namespace DshGo
                 {
                     for (int i = 0; i < 600; i++)
                     {
-                        if (_stopping || _manualRestart) return;
+                        // 手动重启期间也要继续看护：以前这里遇到 _manualRestart 直接 return，
+                        // 一旦冷启动超过等待阈值就再也没人把界面切回新地址，用户只能看到“卡死”。
+                        if (_stopping) return;
                         if (!ReferenceEquals(svc, _service)) return;
                         string u; int port;
                         if (TryParseClientUrl(out u, out port) && !string.IsNullOrEmpty(u) && IsPortOpen())
                         {
                             Program.Log("服务启动完成 url=" + u);
                             _startupFailed = false;
+                            DshClient.HideRestarting();
                             DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
                             // 服务就绪后顺带拉起手机访问桥：手机 App 连上即可用，无需用户手动开任何开关
                             EnsureMobileBridge();
@@ -1340,12 +1347,20 @@ namespace DshGo
                         if (i == 180)
                         {
                             Program.Log("启动看护等待已超过 180 秒，进程仍在运行（pid=" + svc.ProcessId + "），继续等待…");
-                            DshClient.SetServiceState(false, "仍在启动，请稍候…");
+                            if (_manualRestart) DshClient.UpdateRestartingStatus("插件仍在加载，请继续稍候（进程运行正常）…");
+                            else DshClient.SetServiceState(false, "仍在启动，请稍候…");
                         }
                         if (i > 0 && i % 5 == 0)
                         {
-                            string tip = i < 15 ? "正在启动服务（" + i + "s）…" : "正在加载插件（" + i + "s）…";
-                            DshClient.SetServiceState(false, tip);
+                            if (_manualRestart)
+                            {
+                                if (i >= 30) DshClient.UpdateRestartingStatus("正在加载插件与界面资源（冷启动可能较慢）…");
+                            }
+                            else
+                            {
+                                string tip = i < 15 ? "正在启动服务（" + i + "s）…" : "正在加载插件（" + i + "s）…";
+                                DshClient.SetServiceState(false, tip);
+                            }
                         }
                         Thread.Sleep(1000);
                     }
@@ -1382,10 +1397,9 @@ namespace DshGo
             {
                 ShowOnUi(delegate
                 {
-                    MessageBox.Show(
-                        reason + "\r\n\r\n端口：" + Program.Port + "\r\n\r\n" +
-                        "详细信息（service.log 末尾）：\r\n" + tail,
-                        Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    KkDialog.Error(_uiAnchor, Program.AppName + " · 服务启动失败",
+                        reason + "\n\n端口：" + Program.Port + "\n\n详细信息（service.log 末尾）已显示在下方，可选中复制。",
+                        tail);
                 });
             }
             catch { }
@@ -1504,13 +1518,12 @@ namespace DshGo
                     Program.Log("未检测到 DeepSeek 凭据，显示首次运行引导");
                     ShowOnUi(delegate
                     {
-                        MessageBox.Show(
-                            "KK Go 还没有连接你的 DeepSeek 账号。\r\n\r\n" +
+                        KkDialog.Info(_uiAnchor, "欢迎使用 KK Go",
+                            "KK Go 还没有连接你的 DeepSeek 账号。\n\n" +
                             "本安装包已内置免费模型插件（TokenBank、Our Free Model、XD Pool、WorkBuddy、" +
                             "NVIDIA NIM、灵犀 / Tabbit、小开 Token 银行 等）：可在侧栏打开对应插件，登录账号后" +
-                            "直接用免费额度模型；也可以点窗口中央的「登录」连接 DeepSeek 账号（或填 API Key）。\r\n\r\n" +
-                            "你的项目和文件始终保存在本机。",
-                            Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            "直接用免费额度模型；也可以点窗口中央的「登录」连接 DeepSeek 账号（或填 API Key）。\n\n" +
+                            "你的项目和文件始终保存在本机。");
                     });
                 }
                 File.WriteAllText(marker, DateTime.Now.ToString("s"));
@@ -1568,23 +1581,54 @@ namespace DshGo
         /// <summary>托盘/工具条「重启服务」：先二次确认（会打断正在跑的任务），再后台执行。</summary>
         internal void RestartService()
         {
+            if (DshClient.RestartingLocked)
+            {
+                DshClient.ShowBanner("服务正在重启中，完成后会自动进入界面…");
+                return;
+            }
             if (!ConfirmRestart()) return;
+            RestartServiceConfirmed();
+        }
+
+        /// <summary>已获用户确认后的实际重启流程（数据目录切换等明确提示过的场景可直接调用）。</summary>
+        internal void RestartServiceConfirmed()
+        {
+            if (DshClient.RestartingLocked)
+            {
+                DshClient.ShowBanner("服务正在重启中，完成后会自动进入界面…");
+                return;
+            }
+            // 立刻盖住已失效的旧页面：显示 Aurora 进度卡片（旋转环 + 实时阶段 + 已等待秒数），
+            // 不再让用户对着无响应的 WebView 以为程序卡死。
+            DshClient.ShowRestarting("正在停止旧服务并释放端口…");
             DshClient.SetServiceState(false, "服务重启中…");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    _tray.ShowBalloonTip(2000, "KK Go", "正在重启服务，请稍候…", ToolTipIcon.Info);
-                    bool ok = RestartServiceSync(150);
-                    if (ok) _tray.ShowBalloonTip(2500, "KK Go", "服务已重启，界面已刷新。", ToolTipIcon.Info);
+                    bool ok = RestartServiceSync(420);
+                    if (ok)
+                    {
+                        DshClient.HideRestarting();
+                        _tray.ShowBalloonTip(2500, "KK Go", "服务已重启，界面已刷新。", ToolTipIcon.Info);
+                    }
                     else
                     {
+                        DshClient.HideRestarting();
                         Program.Log("手动重启服务失败");
                         DshClient.SetServiceState(false, "服务重启失败");
                         _tray.ShowBalloonTip(4000, "重启服务失败", "请到「健康中心 → 一键修复」处理，或查看 desktop.log。", ToolTipIcon.Warning);
+                        string detail = ReadServiceLogTail();
+                        KkDialog.Show(_uiAnchor, "服务重启失败",
+                            "KK Go 本地服务未能在预期时间内就绪。\n\n可以点「重试」再启动一次，或打开「更新中心 → 健康中心 → 一键修复」自动修复依赖与端口。\n\n当前端口：" + Program.Port,
+                            "重试", "关闭", KkKind.Error, detail);
                     }
                 }
-                catch (Exception ex) { Program.Log("重启服务异常: " + ex.Message); }
+                catch (Exception ex)
+                {
+                    DshClient.HideRestarting();
+                    Program.Log("重启服务异常: " + ex.Message);
+                }
             });
         }
 
@@ -1595,9 +1639,9 @@ namespace DshGo
             {
                 try
                 {
-                    var r = MessageBox.Show(
-                        "重启服务会中断当前正在运行的任务 / 会话（正在生成的回答会被停止）。\r\n\r\n确定要立即重启吗？",
-                        "重启 KK Go 服务", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                    var r = KkDialog.Show(_uiAnchor, "重启 KK Go 服务",
+                        "重启服务会中断当前正在运行的任务 / 会话（正在生成的回答会被停止）。\n\n确定要立即重启吗？",
+                        "立即重启", "取消", KkKind.Warning, null);
                     confirmed = r == DialogResult.Yes;
                 }
                 catch { confirmed = false; }
@@ -1640,11 +1684,20 @@ namespace DshGo
                 bool started = StartServiceCore();
                 if (!started) return false;
                 string u; int port;
-                bool ok = WaitForNewClientUrl(timeoutSeconds, out u, out port);
+                bool ok = WaitForNewClientUrl(timeoutSeconds, out u, out port, delegate(int elapsed)
+                {
+                    // 过渡卡片上实时显示阶段文字；本地计时由 RestartOverlay 自己每秒刷新
+                    string phase;
+                    if (elapsed < 8) phase = "正在停止旧服务并释放端口…";
+                    else if (elapsed < 30) phase = "正在拉起本地服务…";
+                    else phase = "正在加载插件与界面资源（冷启动可能较慢）…";
+                    DshClient.UpdateRestartingStatus(phase);
+                });
                 if (ok)
                 {
+                    // 界面切回新地址由 WatchStartup 在服务真正就绪时统一负责（隐藏过渡层 + Refresh）。
+                    // 这里不再重复 Refresh：否则同一时刻先 Navigate 新 token 地址、马上又 Reload 一次，既拖慢又可能打断首次加载。
                     DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
-                    if (DshClient.HasWindow) DshClient.Refresh();
                     Program.Log("重启服务成功 url=" + u);
                 }
                 else
@@ -1730,7 +1783,7 @@ namespace DshGo
             catch (Exception ex) { error = ex.Message; return false; }
         }
 
-        bool WaitForNewClientUrl(int timeoutSeconds, out string url, out int port)
+        bool WaitForNewClientUrl(int timeoutSeconds, out string url, out int port, Action<int> progress = null)
         {
             url = null; port = 0;
             int loops = Math.Max(1, timeoutSeconds * 2);
@@ -1744,6 +1797,10 @@ namespace DshGo
                     if (IsPortOpen()) return true;
                 }
                 if (_service != null && _service.HasExited && !sawToken) return false;
+                if (progress != null && (i % 4) == 0)
+                {
+                    try { progress(i / 2); } catch { }
+                }
                 Thread.Sleep(500);
             }
             // token 已出现但端口仍不可达：多半是防火墙，后续 EnsureLocalAccess 会引导放行
@@ -1901,11 +1958,10 @@ namespace DshGo
                     File.WriteAllText(cfg, chosen);
                     Program.InvalidateDataDirCache(); // 让紧接着的 RestartService→StartService 读到新路径
                     Program.Log("数据目录已更改为 " + chosen + "，重启服务生效");
-                    MessageBox.Show(
-                        "已把数据目录设为：\r\n" + chosen +
-                        "\r\n\r\n正在重启服务使其生效。", Program.AppName,
-                        MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    RestartService();
+                    KkDialog.Info(_uiAnchor, "数据目录已更新",
+                        "已把数据目录设为：\n" + chosen +
+                        "\n\n正在重启服务使其生效，请稍候…");
+                    RestartServiceConfirmed();
                 }
             }
             catch (Exception ex) { Program.Log("更改数据目录失败: " + ex.Message); }
@@ -2063,13 +2119,12 @@ namespace DshGo
                         Program.Log("本地端口仍不可达，已开窗并给出处理办法");
                         ShowOnUi(delegate
                         {
-                            MessageBox.Show(
-                                "Windows 防火墙仍在拦截 KK Go 的本地服务端口（127.0.0.1:" + Program.Port + "）。\r\n" +
-                                "服务已经在运行，但界面暂时无法加载。\r\n\r\n" +
-                                "处理办法：打开「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」，\r\n" +
-                                "允许「KK Go」通过专用网络；或在安全软件中放行本程序目录下的 runtime\\node.exe。\r\n\r\n" +
-                                "放行后关闭并重新启动 KK Go 即可正常使用。",
-                                Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            KkDialog.Error(_uiAnchor, Program.AppName + " · 本地端口不可达",
+                                "Windows 防火墙仍在拦截 KK Go 的本地服务端口（127.0.0.1:" + Program.Port + "）。\n" +
+                                "服务已经在运行，但界面暂时无法加载。\n\n" +
+                                "处理办法：打开「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」，" +
+                                "允许「KK Go」通过专用网络；或在安全软件中放行本程序目录下的 runtime\\node.exe。\n\n" +
+                                "放行后关闭并重新启动 KK Go 即可正常使用。", null);
                         });
                         return;
                     }
@@ -2425,7 +2480,7 @@ namespace DshGo
                 catch (Exception ex)
                 {
                     Program.Log("打开手机访问窗口失败: " + ex.Message);
-                    MessageBox.Show("打开手机访问窗口失败：" + ex.Message, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    KkDialog.Error(_uiAnchor, "手机访问窗口", "打开手机访问窗口失败：" + ex.Message, null);
                 }
             });
         }
@@ -2435,14 +2490,13 @@ namespace DshGo
         {
             ShowOnUi(delegate
             {
-                MessageBox.Show(
-                    Program.AppName + " 桌面版  v" + Program.AppVersion + "\r\n" +
-                    "内核 @deepseek-ai/dsh  " + Program.CurrentKernelVersion + "\r\n\r\n" +
-                    "数据目录：" + Program.DataDir + "\r\n" +
-                    "服务端口：" + Program.Port + "\r\n" +
-                    "安装目录：" + Program.AppDir + "\r\n\r\n" +
-                    "托盘右键可检查更新、打开数据目录、查看日志。",
-                    "关于 " + Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                KkDialog.Info(_uiAnchor, "关于 " + Program.AppName,
+                    Program.AppName + " 桌面版  v" + Program.AppVersion + "\n" +
+                    "内核 @deepseek-ai/dsh  " + Program.CurrentKernelVersion + "\n\n" +
+                    "数据目录：" + Program.DataDir + "\n" +
+                    "服务端口：" + Program.Port + "\n" +
+                    "安装目录：" + Program.AppDir + "\n\n" +
+                    "托盘右键可检查更新、打开数据目录、查看日志。");
             });
         }
 

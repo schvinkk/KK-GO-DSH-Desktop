@@ -2,7 +2,6 @@ package com.schvinkk.kkgo.mobile;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
@@ -99,7 +98,7 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.3.0";
+    private static final String APP_VERSION = "2.3.1";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
 
     private static final int BG = 0xFF0A0F24;
@@ -676,15 +675,16 @@ public class MainActivity extends Activity {
         String msg = "本机引擎在后台执行任务时，部分手机的省电策略可能会限制它的网络或 CPU。\n\n"
                 + "建议把 KK Go 设为「无限制 / 允许后台运行」，并在最近任务里给它加锁。\n\n"
                 + "当前状态：" + (ignoring ? "已允许后台不受限制 ✓" : "仍受系统省电策略限制，建议去设置");
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("后台保活设置")
-                .setMessage(msg)
-                .setPositiveButton("去设置", (d, w) -> openBatteryOptimizationSettings())
-                .setNegativeButton("关闭", null);
         if (!ignoring) {
-            b.setNeutralButton("应用详情", (d, w) -> openAppDetailsSettings());
+            KkDialog.show(this, "后台保活设置", msg,
+                    "去设置", () -> openBatteryOptimizationSettings(),
+                    "关闭", null,
+                    "应用详情", () -> openAppDetailsSettings());
+        } else {
+            KkDialog.show(this, "后台保活设置", msg,
+                    "去设置", () -> openBatteryOptimizationSettings(),
+                    "关闭", null, null, null);
         }
-        b.show();
     }
 
     private void openBatteryOptimizationSettings() {
@@ -780,8 +780,7 @@ public class MainActivity extends Activity {
             String m = "本机引擎目前只内置 arm64-v8a（64 位 ARM）运行时，这台设备的 CPU 架构不受支持；可改用「连接电脑」模式。";
             localStatus.setText(m);
             localStatus.setTextColor(WARN);
-            if (manual) new AlertDialog.Builder(this).setTitle("无法本机运行").setMessage(m)
-                    .setPositiveButton("知道了", null).show();
+            if (manual) KkDialog.alert(this, "无法本机运行", m, "知道了", null);
             return;
         }
         localStarting = true;
@@ -838,17 +837,18 @@ public class MainActivity extends Activity {
                     }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
                     if (localStatus != null) {
-                        localStatus.setText(message);
+                        String shortMsg = message.length() > 420 ? message.substring(0, 420) + "…" : message;
+                        localStatus.setText(shortMsg);
                         localStatus.setTextColor(WARN);
                     }
                     if (localBtn != null) localBtn.setText("重试启动");
                     if (manual) {
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("本机引擎启动失败")
-                                .setMessage(message + "\n\n最近日志：\n" + briefTail(engine.tailText()))
-                                .setPositiveButton("知道了", null)
-                                .setNegativeButton("查看完整日志", (d, w) -> showEngineLogDialog())
-                                .show();
+                        String brief = briefTail(engine.tailText());
+                        String body = message + (TextUtils.isEmpty(brief) ? "" : "\n\n最近日志：\n" + brief);
+                        KkDialog.show(MainActivity.this, "本机引擎启动失败", body,
+                                "查看完整日志", () -> showEngineLogDialog(),
+                                "重试启动", () -> startLocalMode(true),
+                                "关闭", null);
                     }
                 });
             }
@@ -908,17 +908,8 @@ public class MainActivity extends Activity {
 
     private void showEngineLogDialog() {
         String log = LocalEngine.get(this).tailText();
-        if (TextUtils.isEmpty(log)) log = "暂无日志。启动一次本机引擎后这里会显示 proot / DSH 输出。";
-        ScrollView sv = new ScrollView(this);
-        TextView tv = text(log, 11, 0xFFD5DCFF, false);
-        tv.setPadding(dp(18), dp(12), dp(18), dp(12));
-        tv.setTextIsSelectable(true);
-        sv.addView(tv);
-        new AlertDialog.Builder(this)
-                .setTitle("本机引擎日志")
-                .setView(sv)
-                .setPositiveButton("关闭", null)
-                .show();
+        KkDialog.showLog(this, "本机引擎日志",
+                "解包器 / proot / DSH 完整输出 · 可上下滑动 · 点「复制日志」发给开发者", log);
     }
 
     private View featureRow(String emoji, String title, String desc) {
@@ -1014,11 +1005,7 @@ public class MainActivity extends Activity {
                 "   · 电脑防火墙需放行对应端口。\n\n" +
                 "④ token 每次重启服务都会变化，若提示 401/403 请重新复制最新地址。\n\n" +
                 "提示：也可以把地址做成 kkgo://connect?url=... 链接，点击直接打开本 App。";
-        new AlertDialog.Builder(this)
-                .setTitle("如何连接电脑上的 KK Go")
-                .setMessage(msg)
-                .setPositiveButton("知道了", null)
-                .show();
+        KkDialog.alert(this, "如何连接电脑上的 KK Go", msg, "知道了", null);
     }
 
     // ---------------------------------------------------------------------
@@ -1621,23 +1608,20 @@ public class MainActivity extends Activity {
     }
 
     private void showLatestDialog(AppUpdateManager.UpdateInfo info) {
-        new AlertDialog.Builder(this)
-                .setTitle("已是最新版本")
-                .setMessage("当前版本：v" + APP_VERSION + "\nGitHub 最新手机版：v" + info.mobileVersion
-                        + "\n检查通道：" + info.source + "\n\n你已经在使用最新版本，无需更新。")
-                .setPositiveButton("知道了", null)
-                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
-                .show();
+        String msg = "当前版本：v" + APP_VERSION + "\nGitHub 最新手机版：v" + info.mobileVersion
+                + "\n检查通道：" + info.source + "\n\n你已经在使用最新版本，无需更新。";
+        KkDialog.show(this, "已是最新版本", msg,
+                "知道了", null,
+                null, null,
+                "打开发布页", () -> openReleasePage());
     }
 
     private void showUpdateErrorDialog(String err) {
-        new AlertDialog.Builder(this)
-                .setTitle("检查更新失败")
-                .setMessage("无法连接 GitHub 更新服务：\n" + err + "\n\n请检查网络后重试；也可以打开发布页用浏览器手动下载安装。")
-                .setPositiveButton("重试", (d, w) -> checkForUpdates(true))
-                .setNegativeButton("关闭", null)
-                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
-                .show();
+        String msg = "无法连接 GitHub 更新服务：\n" + err + "\n\n请检查网络后重试；也可以打开发布页用浏览器手动下载安装。";
+        KkDialog.show(this, "检查更新失败", msg,
+                "重试", () -> checkForUpdates(true),
+                "关闭", null,
+                "打开发布页", () -> openReleasePage());
     }
 
     private void openReleasePage() {
@@ -1671,13 +1655,10 @@ public class MainActivity extends Activity {
         if (info.apkSize > 0) sb.append("（").append(AppUpdateManager.formatSize(info.apkSize)).append("）");
         sb.append("\n更新通道：").append(info.source);
         sb.append("\n\n更新说明：\n").append(notes);
-        new AlertDialog.Builder(this)
-                .setTitle("发现新版本 v" + info.mobileVersion)
-                .setMessage(sb.toString())
-                .setPositiveButton("立即更新", (d, w) -> startUpdateFlow())
-                .setNegativeButton("稍后再说", null)
-                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
-                .show();
+        KkDialog.show(this, "发现新版本 v" + info.mobileVersion, sb.toString(),
+                "立即更新", () -> startUpdateFlow(),
+                "稍后再说", null,
+                "打开发布页", () -> openReleasePage());
     }
 
     private void startUpdateFlow() {

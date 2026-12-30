@@ -124,6 +124,51 @@ namespace DshGo
         /// <summary>兼容旧调用：防火墙放行后把错误页刷掉。</summary>
         internal static void Reload() { Refresh(); }
 
+        // ============================================================
+        // 重启服务过渡层：重启/冷启动期间不再让 WebView 停在已失效的旧页面（看起来像卡死），
+        // 而是显示 Aurora 风格的进度卡片（旋转指示 + 实时阶段 + 已等待秒数），服务就绪后自动进入界面。
+        // ============================================================
+        static volatile bool _restartingLock;
+        internal static bool RestartingLocked { get { return _restartingLock; } }
+
+        internal static void ShowRestarting(string status)
+        {
+            _restartingLock = true;
+            var f = _mainForm;
+            if (f == null || f.IsDisposed) return;
+            try
+            {
+                if (f.InvokeRequired) f.BeginInvoke(new Action(delegate { f.ShowRestartOverlay(status); }));
+                else f.ShowRestartOverlay(status);
+            }
+            catch { }
+        }
+
+        internal static void UpdateRestartingStatus(string status)
+        {
+            var f = _mainForm;
+            if (f == null || f.IsDisposed) return;
+            try
+            {
+                if (f.InvokeRequired) f.BeginInvoke(new Action(delegate { f.UpdateRestartOverlay(status); }));
+                else f.UpdateRestartOverlay(status);
+            }
+            catch { }
+        }
+
+        internal static void HideRestarting()
+        {
+            _restartingLock = false;
+            var f = _mainForm;
+            if (f == null || f.IsDisposed) return;
+            try
+            {
+                if (f.InvokeRequired) f.BeginInvoke(new Action(delegate { f.HideRestartOverlay(); }));
+                else f.HideRestartOverlay();
+            }
+            catch { }
+        }
+
         internal static void SetServiceState(bool online, string text)
         {
             _serviceOnline = online;
@@ -531,6 +576,138 @@ namespace DshGo
         // ============================================================
         // 主窗口
         // ============================================================
+        // ============================================================
+        // 重启服务 / 冷启动过渡卡片：替代“旧页面无响应”的假死观感
+        // ============================================================
+        sealed class RestartOverlay : Control
+        {
+            internal string Status = "正在重启服务…";
+            readonly System.Windows.Forms.Timer _timer;
+            readonly Font _titleFont, _statusFont, _elapsedFont, _hintFont;
+            readonly float _s = 1f;
+            float _angle;
+            DateTime _shownAt = DateTime.Now;
+
+            internal RestartOverlay()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) _s = Math.Max(1f, Math.Min(2.25f, g.DpiX / 96f)); }
+                catch { _s = 1f; }
+                _titleFont = new Font(Aurora.UiFont, 15F, FontStyle.Bold);
+                _statusFont = new Font(Aurora.UiFont, 10.5F);
+                _elapsedFont = new Font(Aurora.UiFont, 9F);
+                _hintFont = new Font(Aurora.UiFont, 8.6F);
+                _timer = new System.Windows.Forms.Timer();
+                _timer.Interval = 33;
+                _timer.Tick += delegate { _angle = (_angle + 5f) % 360f; Invalidate(); };
+                BackColor = ShellBg;
+            }
+
+            int S(float v) { return (int)Math.Round(v * _s); }
+
+            internal void ShowOverlay()
+            {
+                Visible = true;
+                BringToFront();
+                _shownAt = DateTime.Now;
+                _angle = 0;
+                try { _timer.Start(); } catch { }
+                Invalidate();
+            }
+
+            internal void HideOverlay()
+            {
+                try { _timer.Stop(); } catch { }
+                Visible = false;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    try { _timer.Stop(); _timer.Dispose(); } catch { }
+                    try { _titleFont.Dispose(); _statusFont.Dispose(); _elapsedFont.Dispose(); _hintFont.Dispose(); } catch { }
+                }
+                base.Dispose(disposing);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                int W = Width, H = Height;
+                if (W <= 0 || H <= 0) return;
+                using (var bg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.FromArgb(245, 248, 252), Color.FromArgb(231, 238, 248), LinearGradientMode.Vertical))
+                    g.FillRectangle(bg, 0, 0, W, H);
+                // 极光氛围装饰
+                using (var b1 = new SolidBrush(Color.FromArgb(22, 52, 130, 255)))
+                    g.FillEllipse(b1, W - S(260), -S(90), S(340), S(340));
+                using (var b2 = new SolidBrush(Color.FromArgb(16, 110, 170, 255)))
+                    g.FillEllipse(b2, -S(120), H - S(220), S(300), S(300));
+
+                int cardW = Math.Min(S(540), Math.Max(S(300), W - S(40)));
+                int cardH = Math.Min(S(318), Math.Max(S(240), H - S(40)));
+                int x = (W - cardW) / 2;
+                int y = (H - cardH) / 2;
+
+                // 柔和投影
+                for (int i = 3; i >= 1; i--)
+                {
+                    using (var sp = Aurora.Round(new Rectangle(x, y + S(4 + i * 2), cardW, cardH), S(22)))
+                    using (var sb = new SolidBrush(Color.FromArgb(10 + (3 - i) * 4, 30, 60, 120)))
+                        g.FillPath(sb, sp);
+                }
+                Rectangle card = new Rectangle(x, y, cardW, cardH);
+                using (var cp = Aurora.Round(card, S(22)))
+                {
+                    using (var cb = new SolidBrush(Color.White)) g.FillPath(cb, cp);
+                    using (var pen = new Pen(Color.FromArgb(226, 233, 243), 1f)) g.DrawPath(pen, cp);
+                }
+
+                // 旋转指示环
+                int cx = x + cardW / 2;
+                int cy = y + S(74);
+                int rad = S(24);
+                Rectangle ring = new Rectangle(cx - rad, cy - rad, rad * 2, rad * 2);
+                using (var track = new Pen(Color.FromArgb(229, 236, 246), S(5))) g.DrawEllipse(track, ring);
+                using (var arc = new Pen(Aurora.Accent, S(5)))
+                {
+                    arc.StartCap = LineCap.Round;
+                    arc.EndCap = LineCap.Round;
+                    g.DrawArc(arc, ring, _angle, 105f);
+                }
+                using (var arc2 = new Pen(Color.FromArgb(120, 92, 158, 255), S(5)))
+                {
+                    arc2.StartCap = LineCap.Round;
+                    arc2.EndCap = LineCap.Round;
+                    g.DrawArc(arc2, ring, _angle + 150f, 42f);
+                }
+
+                // 标题
+                Rectangle tr = new Rectangle(x + S(24), y + S(108), cardW - S(48), S(36));
+                TextRenderer.DrawText(g, "正在重启 KK Go 服务", _titleFont, tr, Aurora.Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                // 实时阶段
+                string status = string.IsNullOrEmpty(Status) ? "正在重启服务…" : Status;
+                Rectangle sr = new Rectangle(x + S(34), y + S(148), cardW - S(68), S(58));
+                TextRenderer.DrawText(g, status, _statusFont, sr, Aurora.SubText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+
+                // 已等待时间（本地计时，每秒跳动，用户能确认程序没卡死）
+                int sec = Math.Max(0, (int)(DateTime.Now - _shownAt).TotalSeconds);
+                Rectangle er = new Rectangle(x + S(24), y + S(212), cardW - S(48), S(24));
+                TextRenderer.DrawText(g, "已等待 " + sec + " 秒 · 服务就绪后自动进入界面", _elapsedFont, er, Aurora.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                // 底部提示
+                Rectangle hr = new Rectangle(x + S(24), y + cardH - S(44), cardW - S(48), S(28));
+                TextRenderer.DrawText(g, "首次加载插件可能需要 1–3 分钟，请保持窗口打开，无需任何操作", _hintFont, hr, Aurora.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+        }
+
         sealed class MainForm : Form
         {
             readonly Control _webHost;
@@ -538,6 +715,7 @@ namespace DshGo
             readonly Label _banner;
             readonly System.Windows.Forms.Timer _bannerTimer;
             readonly AuroraToolbar _toolbar;
+            readonly RestartOverlay _overlay;
             Type _webViewType;
             Control _webCtl;
             CoreWebView2 _core;
@@ -573,6 +751,7 @@ namespace DshGo
                 DoubleBuffered = true;
 
                 _toolbar = new AuroraToolbar();
+                _toolbar.Dock = DockStyle.None; // 由 MainForm.LayoutContent 统一精确排版，避免 Dock 与遮挡层互相打架
                 _toolbar.AppIcon = icon;
                 _toolbar.Online = _serviceOnline;
                 _toolbar.StatusText = _serviceText;
@@ -587,7 +766,7 @@ namespace DshGo
                 _toolbar.CloseClicked = delegate { Close(); };
 
                 _banner = new Label();
-                _banner.Dock = DockStyle.Top;
+                _banner.Dock = DockStyle.None;
                 _banner.Height = 0;
                 _banner.Visible = false;
                 _banner.BackColor = Aurora.SoftBlue;
@@ -597,21 +776,27 @@ namespace DshGo
                 _banner.Padding = new Padding(18, 0, 0, 0);
                 _bannerTimer = new System.Windows.Forms.Timer();
                 _bannerTimer.Interval = 5000;
-                _bannerTimer.Tick += delegate { _bannerTimer.Stop(); _banner.Visible = false; };
+                _bannerTimer.Tick += delegate { _bannerTimer.Stop(); _banner.Visible = false; LayoutContent(); };
 
                 _webHostPanel = new Panel();
-                _webHostPanel.Dock = DockStyle.Fill;
+                _webHostPanel.Dock = DockStyle.None;
                 _webHostPanel.BackColor = ShellBg;
+
+                _overlay = new RestartOverlay();
+                _overlay.Dock = DockStyle.Fill;
+                _overlay.Visible = false;
+                _webHostPanel.Controls.Add(_overlay);
 
                 Controls.Add(_webHostPanel);
                 Controls.Add(_banner);
                 Controls.Add(_toolbar);
-                _webHostPanel.BringToFront();
+                _toolbar.BringToFront();
                 _webHost = _webHostPanel;
+                LayoutContent();
 
                 _lastUrl = url;
                 try { Program.Log("[mainform] W=" + Width + " H=" + Height + " Bounds=" + Bounds + " Dpi=" + DeviceDpi + " AutoScale=" + AutoScaleMode + " screen=" + wa); } catch { }
-                Load += delegate { InitializeWebView(); };
+                Load += delegate { LayoutContent(); InitializeWebView(); };
             }
 
             protected override void OnHandleCreated(EventArgs e)
@@ -630,11 +815,44 @@ namespace DshGo
             {
                 base.OnResize(e);
                 try { Padding = WindowState == FormWindowState.Maximized ? new Padding(0) : new Padding(_pad, _pad, _pad, _pad); } catch { }
+                LayoutContent();
                 if (_toolbar != null)
                 {
                     _toolbar.IsMaximized = WindowState == FormWindowState.Maximized;
                     _toolbar.Invalidate();
                 }
+            }
+
+            // 手动精确排版（工具条 → 横幅 → 内容区）。不再依赖 WinForms Dock 的 z-order 顺序：
+            // 实测在 125% DPI + 无边框窗体里，覆盖层显示/隐藏会触发 Dock 重新布局，
+            // 把整套子控件“停车”到 (25600+ , 25600+) 的屏外坐标，表现为重启完成后整个窗口空白。
+            bool _inLayoutContent;
+            internal void LayoutContent()
+            {
+                if (_inLayoutContent || IsDisposed || _toolbar == null || _webHostPanel == null) return;
+                _inLayoutContent = true;
+                try
+                {
+                    int pad = WindowState == FormWindowState.Maximized ? 0 : _pad;
+                    int x = pad, y = pad;
+                    int w = Math.Max(0, ClientSize.Width - pad * 2);
+                    int h = Math.Max(0, ClientSize.Height - pad * 2);
+                    int toolbarH = 65;
+                    _toolbar.Bounds = new Rectangle(x, y, w, toolbarH);
+                    y += toolbarH;
+                    if (_banner.Visible)
+                    {
+                        int bh = _banner.Height > 0 ? _banner.Height : 32;
+                        _banner.Bounds = new Rectangle(x, y, w, bh);
+                        y += bh;
+                    }
+                    else
+                    {
+                        _banner.Bounds = new Rectangle(x, y, w, 0);
+                    }
+                    _webHostPanel.Bounds = new Rectangle(x, y, w, Math.Max(0, pad + h - y));
+                }
+                finally { _inLayoutContent = false; }
             }
 
             void ToggleMaximize()
@@ -720,7 +938,8 @@ namespace DshGo
                                 if (IsDisposed) return;
                                 _ready = true;
                                 SetupBridge(ctl);
-                                NavigateCore(_lastUrl);
+                                if (_restartingLock) ShowRestartOverlay("正在启动本地服务…");
+                                else NavigateCore(_lastUrl);
                             };
                             if (ctl.InvokeRequired) ctl.BeginInvoke(navigate);
                             else navigate();
@@ -1322,6 +1541,12 @@ namespace DshGo
             internal void RefreshFromUrl(bool userInitiated)
             {
                 if (IsDisposed) return;
+                if (_restartingLock)
+                {
+                    // 重启期间旧 token 已失效，直接 Reload 只会看到 Edge 错误页（用户以为卡死）——这里改为保持进度过渡层
+                    if (userInitiated) ShowBanner("服务正在重启，完成后会自动进入界面…", 3000);
+                    return;
+                }
                 string fresh = _lastUrl;
                 if (UrlProvider != null)
                 {
@@ -1346,6 +1571,51 @@ namespace DshGo
             {
                 if (IsDisposed) return;
                 _toolbar.SetState(online, text);
+            }
+
+            internal void ShowRestartOverlay(string status)
+            {
+                if (IsDisposed) return;
+                if (_overlay != null)
+                {
+                    _overlay.Status = string.IsNullOrEmpty(status) ? "正在重启服务…" : status;
+                    LayoutContent();
+                    _overlay.Bounds = _webHostPanel.ClientRectangle;
+                    _overlay.ShowOverlay();
+                }
+                _toolbar.SetState(false, "服务重启中…");
+            }
+
+            internal void UpdateRestartOverlay(string status)
+            {
+                if (IsDisposed) return;
+                if (_overlay != null && !string.IsNullOrEmpty(status)) _overlay.Status = status;
+            }
+
+            internal void HideRestartOverlay()
+            {
+                if (IsDisposed) return;
+                if (_overlay != null) _overlay.HideOverlay();
+                try
+                {
+                    // 把 WebView 重新提到最前并恢复内容区排版，杜绝隐藏覆盖层后内容区/工具条跑出可视区域
+                    if (_webCtl != null)
+                    {
+                        _webCtl.Visible = true;
+                        _webCtl.BringToFront();
+                        _webCtl.Invalidate();
+                    }
+                    LayoutContent();
+                    Invalidate(true);
+                    Update();
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (IsDisposed) return;
+                        LayoutContent();
+                        if (_webCtl != null) _webCtl.Invalidate();
+                    }));
+                }
+                catch { }
             }
 
             /// <summary>在 WebView2 页面里执行一段脚本（用于打开整合后的设置中心等）。</summary>
@@ -1382,8 +1652,9 @@ namespace DshGo
                     _banner.Text = "  " + text;
                     _banner.Height = 32;
                     _banner.Visible = true;
+                    LayoutContent();
                     _banner.BringToFront();
-                    _webHostPanel.BringToFront();
+                    _banner.Invalidate();
                     _bannerTimer.Stop();
                     _bannerTimer.Interval = ms;
                     _bannerTimer.Start();

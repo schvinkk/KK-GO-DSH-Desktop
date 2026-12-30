@@ -407,7 +407,7 @@ $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     "/r:$APP\Microsoft.Web.WebView2.Core.dll" "/r:$APP\Microsoft.Web.WebView2.WinForms.dll" `
     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
     (Join-Path $ROOT "scripts\Launcher.cs") (Join-Path $ROOT "scripts\DshClient.cs") (Join-Path $ROOT "scripts\NativeLauncher.cs") `
-    (Join-Path $ROOT "scripts\UiKit.cs") (Join-Path $ROOT "scripts\UpdateCenter.cs")
+    (Join-Path $ROOT "scripts\UiKit.cs") (Join-Path $ROOT "scripts\KkDialog.cs") (Join-Path $ROOT "scripts\UpdateCenter.cs")
 if ($LASTEXITCODE -ne 0) { throw "Launcher compile failed" }
 
 # ---------- 5.5 KK Go 品牌层 ----------
