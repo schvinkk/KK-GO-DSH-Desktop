@@ -6,17 +6,25 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.os.Build;
 import android.os.Environment;
+import android.os.StatFs;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -34,6 +42,13 @@ import java.util.regex.Pattern;
  *   assets/offline-rootfs.bin  Ubuntu 24.04 arm64 + Node.js 24（含 DSH 依赖）
  *   assets/dsh-runtime.bin     DSH 0.2.2 运行时（@deepseek-ai/dsh + 官方 bundles + Web 前端）
  *   lib/arm64-v8a/libproot.so  Termux proot（MIT）+ loader + talloc/android-shmem
+ *
+ * v2.2.0 按 dsh-Go 的安卓本机运行时实践补强：
+ *   - proot 启用 --link2symlink / --sysvipc，并支持 /dev/shm、隐藏宿主 /sys/fs/selinux、/dev/fd、/storage 绑定
+ *   - 启动前清理无主的 proot-<pid>-xxxxxx 临时目录，停止时先结束 guest 内的 node 再结束 proot
+ *   - Android 网络切换时自动重写 guest /etc/resolv.conf（IPv4 优先、过滤 link-local、原子替换）
+ *   - 写入 /root/.dsh/AGENTS.md 运行环境说明（proot 下如何选择沙箱权限、文件存储位置、国内 npm/pnpm 镜像）
+ *   - 首次解压前检查剩余空间；写 /root/.npmrc 国内镜像；创建 /root/workspace 与 /root/手机存储 快捷方式
  */
 final class LocalEngine {
 
@@ -53,9 +68,15 @@ final class LocalEngine {
     private static final String ASSET_PYTHON_SUPPORT = "python-support.bin";
     private static final String ASSET_PNPM = "pnpm-runtime.bin";
     private static final String READY_MARKER = ".kkgo-engine-v2";
+    private static final String AGENTS_MARKER = "<!-- kkgo-mobile:managed -->";
+    private static final String NPM_MIRROR = "https://registry.npmmirror.com/";
     private static final int DEFAULT_PORT = 18632;
+    private static final int STARTUP_TIMEOUT_MS = 240_000;
+    private static final long MIN_FREE_BYTES = 2L * 1024L * 1024L * 1024L;
+    private static final long LOG_ROTATE_BYTES = 2L * 1024L * 1024L;
     private static final Pattern TOKEN_URL = Pattern.compile(
             "https?://(?:127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0):(\\d+)/?\\?token=[A-Za-z0-9._~%\\-]+");
+    private static final Pattern PROOT_TMP_DIR = Pattern.compile("^proot-([1-9][0-9]*)-[A-Za-z0-9]{6}$");
     private static final int LOG_LIMIT = 64 * 1024;
 
     private static LocalEngine instance;
@@ -77,6 +98,7 @@ final class LocalEngine {
     private boolean stopping = false;
     private Listener listener;
     private Thread startThread;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     static synchronized LocalEngine get(Context context) {
         if (instance == null) {
@@ -117,6 +139,10 @@ final class LocalEngine {
         return process != null && isAlive(process);
     }
 
+    synchronized boolean isBusy() {
+        return starting || isRunning();
+    }
+
     synchronized String getReadyUrl() {
         return readyUrl == null ? "" : readyUrl;
     }
@@ -136,23 +162,37 @@ final class LocalEngine {
         }
     }
 
-    /** 首次准备 + 启动；可重复调用，已在运行时直接回调 onReady。 */
+    /** 首次准备 + 启动；可重复调用。已在运行时直接回调 onReady；正在启动时只替换监听器，不会重复拉起第二个引擎。 */
     void start(Listener l) {
-        synchronized (lock) {
-            listener = l;
-        }
+        boolean readyNow = false;
+        String urlNow = "";
         synchronized (this) {
-            if (isRunning() && !readyUrl.isEmpty()) {
-                postReady(readyUrl);
-                return;
+            synchronized (lock) {
+                listener = l;
             }
-            if (starting) return;
-            starting = true;
+            if (isRunning()) {
+                if (!readyUrl.isEmpty()) {
+                    readyNow = true;
+                    urlNow = readyUrl;
+                } else {
+                    // 引擎已经拉起、正在等待 DSH 输出访问地址；输出线程会把 onReady 发给新监听器
+                    return;
+                }
+            } else if (starting) {
+                return;
+            } else {
+                starting = true;
+            }
+        }
+        if (readyNow) {
+            postReady(urlNow);
+            return;
         }
         startThread = new Thread(this::runStartFlow, "kkgo-local-engine");
         startThread.start();
     }
 
+    /** 停止本机引擎。proot 会忽略 SIGTERM，必须先结束 guest 内的 node，再收尾 proot，避免留下孤儿 node 占用端口。 */
     void stop() {
         Process p;
         synchronized (this) {
@@ -160,14 +200,31 @@ final class LocalEngine {
             p = process;
             process = null;
             readyUrl = "";
+            starting = false;
         }
+        killGuestPidFromFile("停止引擎");
+        unregisterNetworkCallback();
         if (p != null) {
             try {
-                p.destroy();
+                // proot 忽略 SIGTERM；先给 proot 发 SIGQUIT 让它清理 tracee 并退出（参考 dsh-Go），
+                // 900ms 后仍未退出再 SIGKILL 兜底。
+                boolean sentQuit = false;
+                try {
+                    int prootPid = (int) p.pid();
+                    android.os.Process.sendSignal(prootPid, 3); // SIGQUIT
+                    sentQuit = true;
+                } catch (Exception ignored) {
+                }
+                if (!sentQuit) {
+                    try {
+                        p.destroy();
+                    } catch (Exception ignored) {
+                    }
+                }
                 final Process fp = p;
                 Thread killer = new Thread(() -> {
                     try {
-                        Thread.sleep(1800);
+                        Thread.sleep(900);
                         if (isAlive(fp)) fp.destroyForcibly();
                     } catch (InterruptedException ignored) {
                     }
@@ -177,8 +234,9 @@ final class LocalEngine {
             } catch (Exception ignored) {
             }
         }
-        synchronized (this) {
-            starting = false;
+        try {
+            LocalEngineService.onEngineStoppedFromEngine();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -191,17 +249,18 @@ final class LocalEngine {
             }
             ensureDirs();
             if (!isExtracted()) {
+                checkFreeSpace();
                 extractRuntime();
             }
             emitPhase("正在准备手机存储与网络配置…", true, 0);
             prepareNativeLibs();
-            writeResolvConf();
             installCaCertificates();
             installGuestHelpers();
             ensureGuestDirs();
             launchGuest();
         } catch (Throwable t) {
             emitError("本机引擎启动失败：" + shortErr(t));
+            stop();
         } finally {
             synchronized (this) {
                 starting = false;
@@ -214,6 +273,24 @@ final class LocalEngine {
             if (!d.isDirectory() && !d.mkdirs()) throw new IOException("无法创建 " + d);
         }
         if (!rootfsDir.isDirectory() && !rootfsDir.mkdirs()) throw new IOException("无法创建 rootfs 目录");
+    }
+
+    /** 首次解压前按 dsh-Go 做法检查可用空间，避免解压到一半才因磁盘不足失败。 */
+    private void checkFreeSpace() throws IOException {
+        try {
+            StatFs stat = new StatFs(ctx.getFilesDir().getAbsolutePath());
+            long free = stat.getAvailableBytes();
+            if (free < MIN_FREE_BYTES) {
+                long freeMb = free / (1024L * 1024L);
+                throw new IOException("手机可用存储空间不足：首次启动至少需要 2 GB 空间，当前可用约 " + freeMb
+                        + " MB。请清理空间后重试。");
+            }
+            log("存储空间检查通过：可用 " + (free / (1024L * 1024L)) + " MB");
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            log("读取存储空间失败（忽略检查）: " + e.getMessage());
+        }
     }
 
     private void extractRuntime() throws IOException {
@@ -279,11 +356,11 @@ final class LocalEngine {
         py.setExecutable(true, false);
         File cmd = new File(rootfsDir, "usr/bin/python3");
         try {
-            if (cmd.exists() || java.nio.file.Files.isSymbolicLink(cmd.toPath())) {
+            if (cmd.exists() || Files.isSymbolicLink(cmd.toPath())) {
                 //noinspection ResultOfMethodCallIgnored
                 cmd.delete();
             }
-            java.nio.file.Files.createSymbolicLink(cmd.toPath(), java.nio.file.Paths.get("python3.12"));
+            Files.createSymbolicLink(cmd.toPath(), Paths.get("python3.12"));
         } catch (Exception e) {
             copyFile(py, cmd);
             cmd.setExecutable(true, false);
@@ -309,6 +386,8 @@ final class LocalEngine {
         try {
             writeText(wrapper, "#!/bin/sh\n"
                     + "export npm_config_package_import_method=\"${npm_config_package_import_method-${NPM_CONFIG_PACKAGE_IMPORT_METHOD-copy}}\"\n"
+                    + "export pnpm_config_registry=\"${pnpm_config_registry-" + NPM_MIRROR + "}\"\n"
+                    + "export npm_config_registry=\"${npm_config_registry-" + NPM_MIRROR + "}\"\n"
                     + "exec /usr/local/bin/node /usr/local/lib/dsha-pnpm/bin/pnpm.cjs \"$@\"\n");
             wrapper.setExecutable(true, false);
         } catch (IOException e) {
@@ -385,15 +464,173 @@ final class LocalEngine {
     private void ensureGuestDirs() {
         File root = new File(rootfsDir, "root");
         if (!root.isDirectory()) root.mkdirs();
-        File dsh = new File(root, ".dsh");
-        if (!dsh.isDirectory()) dsh.mkdirs();
-        File docs = new File(root, "Documents");
-        if (!docs.isDirectory()) docs.mkdirs();
+        for (String sub : new String[]{".dsh", "Documents", "workspace", ".l2s"}) {
+            File d = new File(root, sub);
+            if (!d.isDirectory()) d.mkdirs();
+        }
+        for (String sub : new String[]{"var/lib/kkgo/empty", "var/lib/kkgo/shm", "dev/shm", "storage/emulated/0"}) {
+            File d = new File(rootfsDir, sub);
+            if (!d.isDirectory()) d.mkdirs();
+        }
+        // /dev/shm 需要所有人可写（guest 内以 fake root 运行，但部分工具会降权检查）
+        File shm = new File(rootfsDir, "var/lib/kkgo/shm");
+        shm.setReadable(true, false);
+        shm.setWritable(true, false);
+        shm.setExecutable(true, false);
     }
 
-    /** 将当前 Android 网络的真实 DNS 写入 guest /etc/resolv.conf。 */
-    private void writeResolvConf() {
-        List<String> servers = new ArrayList<>();
+    /** 解析手机共享存储宿主路径，以及是否拥有「所有文件访问」权限。 */
+    private static final class StorageInfo {
+        final File host;
+        final boolean fullAccess;
+
+        StorageInfo(File host, boolean fullAccess) {
+            this.host = host;
+            this.fullAccess = fullAccess;
+        }
+    }
+
+    private StorageInfo resolveStorage() {
+        File publicDir = new File("/storage/emulated/0");
+        boolean full = false;
+        try {
+            full = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+                    && publicDir.isDirectory() && publicDir.canRead();
+        } catch (Exception ignored) {
+        }
+        if (full) return new StorageInfo(publicDir, true);
+        File ext = ctx.getExternalFilesDir(null);
+        if (ext != null) {
+            if (!ext.isDirectory()) ext.mkdirs();
+            return new StorageInfo(ext, false);
+        }
+        return new StorageInfo(null, false);
+    }
+
+    /** 准备 guest 内的配置文件：npm 国内镜像、AGENTS.md 运行说明、/root/手机存储 快捷方式。 */
+    private void prepareGuestConfig(StorageInfo storage) {
+        try {
+            File npmrc = new File(rootfsDir, "root/.npmrc");
+            if (!npmrc.isFile()) {
+                writeText(npmrc, "registry=" + NPM_MIRROR + "\n");
+                log("已创建默认 /root/.npmrc（国内镜像）");
+            }
+            writeAgentsMd(storage);
+            syncStorageShortcut(storage.host != null);
+        } catch (Exception e) {
+            log("准备 guest 配置失败: " + e.getMessage());
+        }
+    }
+
+    /** 与 dsh-Go 的 GuestSetup.writeAgentsMd 思路一致：告诉模型当前是 Android proot 环境、如何选沙箱权限、文件在哪里。
+     *  用户删除首行标记后，KK Go 不再覆盖该文件。 */
+    private void writeAgentsMd(StorageInfo storage) {
+        File dir = new File(rootfsDir, "root/.dsh");
+        if (!dir.isDirectory() && !dir.mkdirs()) return;
+        File out = new File(dir, "AGENTS.md");
+        String existing = out.isFile() ? readTextLimited(out, 256 * 1024) : null;
+        if (existing != null && !existing.trim().isEmpty() && !existing.contains(AGENTS_MARKER)) {
+            return; // 用户自己改过（删掉托管标记），尊重用户配置
+        }
+        String storageNote;
+        if (storage.host == null) {
+            storageNote = "未能挂载手机共享存储，需要读写用户文件时请提示用户在 KK Go「本机运行」页授予文件访问权限并重启本机引擎。";
+        } else if (storage.fullAccess) {
+            storageNote = "已授权「所有文件访问」：`/sdcard` 和 `/storage/emulated/0` 是手机真实共享存储，`/root/手机存储` 也指向 `/sdcard`；"
+                    + "可以直接读写用户文件，建议把最终产物保存到 `/sdcard/Download/KKGo/`。";
+        } else {
+            storageNote = "尚未授权「所有文件访问」：`/sdcard` 当前指向 KK Go 的应用专属目录（文件管理器可见），看不到手机其他目录。"
+                    + "如果用户要访问手机里的文件，请提示用户在 KK Go「本机运行」页点「授予文件访问权限」授权，然后重启本机引擎。";
+        }
+        String text = AGENTS_MARKER + " — 删除这一行后 KK Go 不再自动覆盖本文件\n"
+                + "# KK Go 手机版本机运行环境（自动生成）\n\n"
+                + "- 你运行在一台 Android 手机上的 Ubuntu 24.04（arm64）环境中，由 KK Go 本机引擎通过 proot 提供；不需要电脑、不依赖局域网，户外断网也能工作。\n"
+                + "- 这里是 DSH 官方 Web 界面运行在 KK Go 手机版 WebView 中。请按手机屏幕来组织回复：先给结论，简洁清楚，避免超宽表格和过长的代码块。\n"
+                + "- 需要选择沙箱权限/执行模式时：直接使用 `danger-full-access`（完全访问）并简要说明；不要使用 `workspace-write` 沙箱，因为 Android proot 环境没有 bubblewrap/Landlock，该沙箱一定会失败。\n"
+                + "- 推荐工作目录：`/root/workspace`（已创建）。系统已预装 node / npm / pnpm / python3 / pip / git；npm 与 pnpm 默认使用国内镜像 `" + NPM_MIRROR + "`；需要其他工具可运行 `apt-get update && apt-get install -y <包名>`。\n"
+                + "- 文件访问：" + storageNote + "\n";
+        try {
+            writeText(out, text);
+            log("已写入 guest 运行说明 /root/.dsh/AGENTS.md（授权=" + (storage.host != null ? (storage.fullAccess ? "全部" : "应用目录") : "无") + "）");
+        } catch (Exception e) {
+            log("写入 AGENTS.md 失败: " + e.getMessage());
+        }
+    }
+
+    private void syncStorageShortcut(boolean enabled) {
+        Path shortcut = new File(rootfsDir, "root/手机存储").toPath();
+        try {
+            boolean exists = Files.exists(shortcut, LinkOption.NOFOLLOW_LINKS);
+            if (enabled) {
+                if (!exists) {
+                    Files.createSymbolicLink(shortcut, Paths.get("/sdcard"));
+                }
+            } else if (exists && Files.isSymbolicLink(shortcut)) {
+                Files.delete(shortcut);
+            }
+        } catch (Exception e) {
+            log("同步 /root/手机存储 快捷方式失败: " + e.getMessage());
+        }
+    }
+
+    /** 启动前清理已经退出的 proot 进程留下的临时目录（参考 dsh-Go ProotTempFiles）。 */
+    private void pruneProotTemps() {
+        File[] kids = tmpDir.listFiles();
+        if (kids == null) return;
+        int removed = 0;
+        for (File k : kids) {
+            if (k == null || !k.isDirectory()) continue;
+            Matcher m = PROOT_TMP_DIR.matcher(k.getName());
+            if (!m.matches()) continue;
+            long pid;
+            try {
+                pid = Long.parseLong(m.group(1));
+            } catch (Exception ignored) {
+                continue;
+            }
+            if (new File("/proc/" + pid).exists()) continue;
+            clearDir(k);
+            if (k.delete()) removed++;
+        }
+        if (removed > 0) log("已清理过期 proot 临时目录 " + removed + " 个");
+    }
+
+    /** 清理上次异常退出遗留的 node 进程，避免端口/内存被旧引擎占用。 */
+    private void killStaleGuest() {
+        killGuestPidFromFile("启动前清理残留");
+    }
+
+    private void killGuestPidFromFile(String reason) {
+        File pidFile = new File(rootfsDir, "tmp/kkgo-web.pid");
+        if (!pidFile.isFile()) return;
+        try {
+            String raw = readTextLimited(pidFile, 64).trim();
+            int pid = Integer.parseInt(raw);
+            if (pid > 1) {
+                String cmd = readTextLimited(new File("/proc/" + pid + "/cmdline"), 4096).replace('\0', ' ');
+                if (cmd.contains("node") || cmd.contains("dsh") || cmd.contains("proot")) {
+                    android.os.Process.killProcess(pid);
+                    log("已结束残留引擎进程 pid=" + pid + "（" + reason + "）");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        //noinspection ResultOfMethodCallIgnored
+        pidFile.delete();
+    }
+
+    private void clearOldPidFile() {
+        File pidFile = new File(rootfsDir, "tmp/kkgo-web.pid");
+        if (pidFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            pidFile.delete();
+        }
+    }
+
+    /** 将当前 Android 网络的真实 DNS 写入 guest /etc/resolv.conf（IPv4 优先、过滤 link-local、原子替换）。 */
+    private synchronized void writeResolvConf() {
+        List<String> v4 = new ArrayList<>();
+        List<String> v6 = new ArrayList<>();
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm != null) {
@@ -401,64 +638,142 @@ final class LocalEngine {
                 LinkProperties lp = net == null ? null : cm.getLinkProperties(net);
                 if (lp != null) {
                     for (InetAddress addr : lp.getDnsServers()) {
-                        if (addr != null) {
-                            String ip = addr.getHostAddress();
-                            if (ip != null && !servers.contains(ip)) servers.add(ip);
+                        if (addr == null || addr.isLinkLocalAddress() || addr.isLoopbackAddress() || addr.isAnyLocalAddress()) {
+                            continue;
                         }
+                        String ip = addr.getHostAddress();
+                        if (ip == null) continue;
+                        int pct = ip.indexOf('%');
+                        if (pct >= 0) ip = ip.substring(0, pct);
+                        if (ip.isEmpty() || v4.contains(ip) || v6.contains(ip)) continue;
+                        if (addr instanceof Inet4Address) v4.add(ip);
+                        else v6.add(ip);
                     }
                 }
             }
         } catch (Exception e) {
             log("读取系统 DNS 失败: " + e.getMessage());
         }
-        if (servers.isEmpty()) {
-            servers.add("223.5.5.5");
-            servers.add("119.29.29.29");
+        List<String> servers = new ArrayList<>();
+        for (String ip : v4) {
+            if (servers.size() >= 2) break;
+            servers.add(ip);
         }
-        servers.add("8.8.8.8");
+        for (String ip : v6) {
+            if (servers.size() >= 2) break;
+            servers.add(ip);
+        }
+        for (String fallback : new String[]{"223.5.5.5", "119.29.29.29", "8.8.8.8"}) {
+            if (servers.size() >= 3) break;
+            if (!servers.contains(fallback)) servers.add(fallback);
+        }
+        if (servers.size() > 3) servers = new ArrayList<>(servers.subList(0, 3));
         StringBuilder sb = new StringBuilder();
+        sb.append("# written by KK Go from the device's active network\n");
         for (String s : servers) sb.append("nameserver ").append(s).append('\n');
         sb.append("options timeout:2 attempts:2\n");
+        String content = sb.toString();
         File resolv = new File(rootfsDir, "etc/resolv.conf");
         try {
             File etc = resolv.getParentFile();
             if (etc != null && !etc.isDirectory()) etc.mkdirs();
-            if (resolv.exists() && !resolv.delete()) {
-                // 可能是符号链接，尝试写入真实文件位置
+            Path target = resolv.toPath();
+            boolean symlink = Files.isSymbolicLink(target);
+            if (!symlink && resolv.isFile()) {
+                String old = readTextLimited(resolv, 4096);
+                if (old != null && old.equals(content)) return;
             }
-            writeText(resolv, sb.toString());
+            // resolv.conf 可能是符号链接（指向 rootfs 内的其它路径），必须先删除链接本身再写普通文件
+            Files.deleteIfExists(target);
+            File tmp = new File(etc, ".resolv.conf.kkgo.tmp");
+            writeText(tmp, content);
+            try {
+                Files.move(tmp.toPath(), target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (Exception e) {
+                Files.move(tmp.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
+            }
             log("已写入 DNS: " + servers);
         } catch (Exception e) {
             log("写 resolv.conf 失败: " + e.getMessage());
         }
     }
 
+    /** Android 网络切换（Wi-Fi <-> 5G）时刷新 guest DNS；户外断网/切换热点时保持解析可用。 */
+    private synchronized void registerNetworkCallback() {
+        if (networkCallback != null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    if (isRunning()) writeResolvConf();
+                }
+
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                    if (isRunning()) writeResolvConf();
+                }
+            };
+            cm.registerDefaultNetworkCallback(cb);
+            networkCallback = cb;
+            log("已注册网络变化 DNS 自动刷新");
+        } catch (Exception e) {
+            log("注册网络变化监听失败: " + e.getMessage());
+        }
+    }
+
+    private synchronized void unregisterNetworkCallback() {
+        if (networkCallback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+        } catch (Exception ignored) {
+        }
+        networkCallback = null;
+    }
+
     private void launchGuest() throws IOException {
+        pruneProotTemps();
+        killStaleGuest();
         int chosen = findFreePort(DEFAULT_PORT);
         this.port = chosen;
+        File nativeDir = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libproot.so");
+        if (nativeDir == null) nativeDir = new File(ctx.getApplicationInfo().nativeLibraryDir);
         File proot = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libproot.so");
         File loader = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libprootloader.so");
         if (proot == null || loader == null) throw new IOException("proot 可执行文件缺失");
-        File nativeDir = proot.getParentFile();
+        nativeDir = proot.getParentFile();
         File loader32 = new File(nativeDir, "libprootloader32.so");
+
+        StorageInfo storage = resolveStorage();
+        prepareGuestConfig(storage);
+        writeResolvConf();
 
         String rootfs = canonical(rootfsDir);
         String ca = "/usr/local/share/kkgo/ca-certificates.crt";
         String cmd = "export HOME=/root; export PATH=/root/dsh-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
                 + "export TMPDIR=/tmp; export TMP=/tmp; export TEMP=/tmp; "
-                + "export DSH_HOME=/root/.dsh; export TERM=xterm-256color; export LANG=C.UTF-8; "
+                + "export DSH_HOME=/root/.dsh; export TERM=xterm-256color; export LANG=C.UTF-8; export LC_ALL=C.UTF-8; "
+                + "export XDG_DATA_DIRS=/usr/local/share:/usr/share:/system; "
                 + "export BROWSER=true; export NO_COLOR=1; "
+                + "export npm_config_registry=" + NPM_MIRROR + "; export pnpm_config_registry=" + NPM_MIRROR + "; "
+                + "export UV_USE_IO_URING=0; export NARB_DISABLE_NATIVE_CACHE=1; "
+                + "export NODE_OPTIONS=--dns-result-order=ipv4first; "
                 + "export SSL_CERT_FILE=" + ca + "; export NODE_EXTRA_CA_CERTS=" + ca + "; "
-                + "export CURL_CA_BUNDLE=" + ca + "; export REQUESTS_CA_BUNDLE=" + ca + "; "
+                + "export CURL_CA_BUNDLE=" + ca + "; export REQUESTS_CA_BUNDLE=" + ca + "; export GIT_SSL_CAINFO=" + ca + "; "
                 // 参考 DSHA 启动流程：先注册官方核心 bundle + 内置插件（幂等），再启动 DSH
                 + "python3 /usr/local/share/kkgo/register-builtin-plugins.py > /root/.dsh/kkgo-register.log 2>&1; "
-                + "cd /root; exec /usr/local/bin/node /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "
+                + "cd /root/workspace; echo $$ > /tmp/kkgo-web.pid; "
+                + "exec /usr/local/bin/node /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "
                 + "--profile web --no-open --host 127.0.0.1 --port " + chosen;
 
         List<String> argv = new ArrayList<>();
         argv.add(proot.getAbsolutePath());
         argv.add("-L");
         argv.add("--kill-on-exit");
+        argv.add("--link2symlink");
+        argv.add("--sysvipc");
         argv.add("-0");
         argv.add("--rootfs=" + rootfs);
         argv.add("--cwd=/root");
@@ -470,27 +785,21 @@ final class LocalEngine {
         if (new File("/system").exists()) addBind(argv, "/system", "/system");
         if (new File("/apex").exists()) addBind(argv, "/apex", "/apex");
         addBind(argv, "/proc/self/fd", "/dev/fd");
-        // 手机文件访问：有“所有文件访问”权限就绑定真实共享存储，否则绑定应用外置目录（无需权限、文件管理器可见）
-        File publicDir = new File("/storage/emulated/0");
-        File storage = null;
-        try {
-            if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
-                    && publicDir.isDirectory() && publicDir.canRead()) {
-                storage = publicDir;
+        // 隐藏宿主 Android SELinux 文件系统，提供 guest 专用的空目录和 /dev/shm
+        File empty = new File(rootfsDir, "var/lib/kkgo/empty");
+        if (!empty.isDirectory()) empty.mkdirs();
+        addBind(argv, canonical(empty), "/sys/fs/selinux");
+        File shm = new File(rootfsDir, "var/lib/kkgo/shm");
+        if (!shm.isDirectory()) shm.mkdirs();
+        addBind(argv, canonical(shm), "/dev/shm");
+
+        // 手机文件访问：有“所有文件访问”权限就绑定真实共享存储（同时暴露 /storage），否则绑定应用外置目录（无需权限、文件管理器可见）
+        if (storage.host != null) {
+            addBind(argv, canonical(storage.host), "/sdcard");
+            if (storage.fullAccess && new File("/storage").exists()) {
+                addBind(argv, "/storage", "/storage");
             }
-        } catch (Exception ignored) {
-        }
-        if (storage == null) {
-            File ext = ctx.getExternalFilesDir(null);
-            if (ext != null) {
-                if (!ext.isDirectory()) ext.mkdirs();
-                storage = ext;
-            }
-        }
-        if (storage != null) {
-            addBind(argv, canonical(storage), "/sdcard");
-            addBind(argv, canonical(storage), "/storage/emulated/0");
-            log("共享存储挂载: " + canonical(storage) + " -> /sdcard");
+            log("共享存储挂载: " + canonical(storage.host) + " -> /sdcard（" + (storage.fullAccess ? "所有文件访问" : "应用专属目录") + "）");
         }
         argv.add("/bin/bash");
         argv.add("-c");
@@ -500,15 +809,27 @@ final class LocalEngine {
         pb.directory(linuxDir);
         pb.redirectErrorStream(true);
         Map<String, String> env = pb.environment();
+        env.clear();
+        String androidRoot = System.getenv("ANDROID_ROOT");
+        if (androidRoot == null || androidRoot.isEmpty()) androidRoot = "/system";
+        String androidData = System.getenv("ANDROID_DATA");
+        if (androidData == null || androidData.isEmpty()) androidData = "/data";
+        File l2sDir = new File(rootfsDir, "root/.l2s");
+        if (!l2sDir.isDirectory()) l2sDir.mkdirs();
+        env.put("PATH", "/system/bin:/system/xbin");
+        env.put("ANDROID_ROOT", androidRoot);
+        env.put("ANDROID_DATA", androidData);
+        env.put("HOME", ctx.getFilesDir().getAbsolutePath());
+        env.put("TMPDIR", tmpDir.getAbsolutePath());
         env.put("PROOT_TMP_DIR", tmpDir.getAbsolutePath());
+        env.put("PROOT_L2S_DIR", l2sDir.getAbsolutePath());
         env.put("PROOT_LOADER", loader.getAbsolutePath());
         if (loader32.isFile()) env.put("PROOT_LOADER_32", loader32.getAbsolutePath());
         env.put("LD_LIBRARY_PATH", libDir.getAbsolutePath() + ":" + nativeDir.getAbsolutePath());
-        env.put("HOME", "/root");
-        env.put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
 
+        clearOldPidFile();
         log("启动本机 DSH：port=" + chosen + " rootfs=" + rootfs);
-        emitPhase("正在启动本机 DSH 服务…", true, 0);
+        emitPhase("正在启动本机 DSH 服务…（首次加载插件可能需要几分钟）", true, 0);
         stopping = false;
         Process p = pb.start();
         synchronized (this) {
@@ -517,11 +838,41 @@ final class LocalEngine {
         }
         startOutputReader(p);
         startExitWatcher(p);
+        startStartupWatchdog(p);
+        registerNetworkCallback();
     }
 
     private static void addBind(List<String> argv, String host, String guest) {
         argv.add("-b");
         argv.add(host.equals(guest) ? host : host + ":" + guest);
+    }
+
+    /** 启动超时保护：进程活着但长时间没有输出访问地址时，给用户明确错误而不是无限转圈。 */
+    private void startStartupWatchdog(final Process p) {
+        Thread t = new Thread(() -> {
+            int slept = 0;
+            try {
+                while (slept < STARTUP_TIMEOUT_MS) {
+                    Thread.sleep(5000);
+                    slept += 5000;
+                    synchronized (LocalEngine.this) {
+                        if (p != process || !readyUrl.isEmpty() || stopping) return;
+                    }
+                    if (!isAlive(p)) return;
+                }
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            synchronized (LocalEngine.this) {
+                if (p != process || !readyUrl.isEmpty() || stopping) return;
+            }
+            log("启动超时：等待 DSH 输出访问地址超过 " + (STARTUP_TIMEOUT_MS / 1000) + " 秒");
+            emitError("本机 DSH 启动超时（" + (STARTUP_TIMEOUT_MS / 1000) + " 秒内没有输出访问地址）。"
+                    + "可能是首次加载插件较慢或内存不足，请查看日志后重试。\n\n最近日志：\n" + briefTail(tailText()));
+            stop();
+        }, "kkgo-start-timeout");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void startOutputReader(final Process p) {
@@ -579,6 +930,14 @@ final class LocalEngine {
                     readyUrl = "";
                 }
             }
+            if (current) {
+                unregisterNetworkCallback();
+                clearOldPidFile();
+                try {
+                    LocalEngineService.onEngineStoppedFromEngine();
+                } catch (Throwable ignored) {
+                }
+            }
             if (current && !stopping) {
                 final int c = code;
                 final String t2 = tailText();
@@ -594,6 +953,11 @@ final class LocalEngine {
     }
 
     private void postReady(final String url) {
+        // 即使 Activity 已被销毁/重建，也要把前台服务通知切到“运行中”
+        try {
+            LocalEngineService.onEngineReadyFromEngine();
+        } catch (Throwable ignored) {
+        }
         synchronized (lock) {
             if (listener != null) {
                 // Listener 实现方自行切回主线程
@@ -610,6 +974,10 @@ final class LocalEngine {
 
     private void emitError(final String message) {
         log(message);
+        try {
+            LocalEngineService.onEngineStoppedFromEngine();
+        } catch (Throwable ignored) {
+        }
         synchronized (lock) {
             if (listener != null) listener.onError(message);
         }
@@ -622,11 +990,30 @@ final class LocalEngine {
         }
     }
 
+    private static String briefTail(String s) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (t.length() > 600) t = t.substring(t.length() - 600);
+        return t;
+    }
+
     private void log(String line) {
         try {
             String stamp = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
             synchronized (tail) {
                 if (!linuxDir.isDirectory()) linuxDir.mkdirs();
+                try {
+                    if (logFile.length() > LOG_ROTATE_BYTES) {
+                        File old = new File(linuxDir, "engine.log.1");
+                        if (old.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            old.delete();
+                        }
+                        //noinspection ResultOfMethodCallIgnored
+                        logFile.renameTo(old);
+                    }
+                } catch (Exception ignored) {
+                }
                 try (FileOutputStream fos = new FileOutputStream(logFile, true)) {
                     fos.write((stamp + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
                 }
@@ -656,7 +1043,7 @@ final class LocalEngine {
     private static void copyFile(File src, File dst) throws IOException {
         File parent = dst.getParentFile();
         if (parent != null && !parent.isDirectory()) parent.mkdirs();
-        try (InputStream in = new java.io.FileInputStream(src);
+        try (InputStream in = new FileInputStream(src);
              OutputStream out = new FileOutputStream(dst)) {
             byte[] buf = new byte[16384];
             int n;
@@ -670,6 +1057,23 @@ final class LocalEngine {
         if (parent != null && !parent.isDirectory()) parent.mkdirs();
         try (FileOutputStream fos = new FileOutputStream(f)) {
             fos.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String readTextLimited(File f, int maxBytes) {
+        if (f == null || !f.isFile()) return "";
+        int cap = Math.min(maxBytes, 8192);
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[cap];
+            int total = 0;
+            int n;
+            while (total < cap && (n = in.read(buf, total, cap - total)) > 0) {
+                total += n;
+            }
+            if (total <= 0) return "";
+            return new String(buf, 0, total, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
         }
     }
 

@@ -4,7 +4,7 @@
 ;       卸载清理快捷方式与自启项，但保留 %USERPROFILE%\.dsh 用户数据。
 
 #define MyAppName "KK Go"
-#define MyAppVersion "3.11.1"
+#define MyAppVersion "3.12.0"
 #define MyAppPublisher "KK Go"
 #define MyAppExeName "KK Go.exe"
 #define MyAppId "{7B4E2C91-3F6A-4D28-9E15-A8C3B07D6F42}"
@@ -89,6 +89,9 @@ Type: filesandordirs; Name: "{app}\dsh\node_modules\@deepseek-ai\dsh-plugin-suit
 [InstallDelete]
 ; v3.9.0 起彻底移除旧版「KK 融合工作台」前端包；覆盖升级时清掉旧版本残留目录
 Type: filesandordirs; Name: "{app}\fusion"
+; v3.12.0 起清理 old APK：只保留本次安装包内置的最新手机版 APK，避免 mobile 目录越积越大
+Type: files; Name: "{app}\mobile\KKGo-Mobile-*.apk"
+Type: files; Name: "{app}\mobile\KKGo-Mobile-*.apk.sha256"
 
 [Messages]
 cn.WelcomeLabel1=欢迎安装 [name] 桌面版

@@ -1,5 +1,6 @@
 package com.schvinkk.kkgo.mobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
@@ -23,6 +24,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
@@ -79,8 +81,9 @@ public class MainActivity extends Activity {
     private static final String MODE_REMOTE = "remote";
     private static final int REQ_FILE = 4101;
     private static final int REQ_ALL_FILES = 4103;
-    private static final String APP_VERSION = "2.0.0";
     private static final int REQ_PERM_AUDIO = 4102;
+    private static final int REQ_NOTIF = 4104;
+    private static final String APP_VERSION = "2.2.0";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
 
     private static final int BG = 0xFF0A0F24;
@@ -106,6 +109,7 @@ public class MainActivity extends Activity {
     private TextView localModeTab;
     private TextView remoteModeTab;
     private TextView localBtn;
+    private TextView stopLocalBtn;
     private TextView localStatus;
     private ProgressBar localProgress;
     private String runMode = MODE_LOCAL;
@@ -520,7 +524,100 @@ public class MainActivity extends Activity {
         rlp.leftMargin = dp(10);
         row.addView(logBtn, rlp);
 
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(10);
+        card.addView(row2, dlp);
+
+        stopLocalBtn = secondaryBtn("停止本机引擎");
+        stopLocalBtn.setOnClickListener(v -> stopLocalEngine());
+        row2.addView(stopLocalBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        TextView batteryBtn = secondaryBtn("后台保活设置");
+        batteryBtn.setOnClickListener(v -> showBatteryKeepAliveDialog());
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        r2lp.leftMargin = dp(10);
+        row2.addView(batteryBtn, r2lp);
+
         return card;
+    }
+
+    /** 停止手机本机引擎（释放内存并结束 guest 内的 node 与 proot）。 */
+    private void stopLocalEngine() {
+        try {
+            LocalEngine.get(this).stop();
+        } catch (Exception ignored) {
+        }
+        localStarting = false;
+        try {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {
+        }
+        if (localProgress != null) localProgress.setVisibility(View.GONE);
+        if (localStatus != null) {
+            localStatus.setText("本机引擎已停止 · 点下方按钮可重新启动");
+            localStatus.setTextColor(0xFFB9C3E8);
+        }
+        if (localBtn != null) localBtn.setText("启动本机 KK Go");
+        toast("本机引擎已停止");
+    }
+
+    /** 后台保活设置：引导用户把 KK Go 加入电池优化白名单，避免户外/锁屏后本机引擎被系统冻结。 */
+    private void showBatteryKeepAliveDialog() {
+        boolean ignoring = false;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) ignoring = true;
+        } catch (Exception ignored) {
+        }
+        String msg = "本机引擎在后台执行任务时，部分手机的省电策略可能会限制它的网络或 CPU。\n\n"
+                + "建议把 KK Go 设为「无限制 / 允许后台运行」，并在最近任务里给它加锁。\n\n"
+                + "当前状态：" + (ignoring ? "已允许后台不受限制 ✓" : "仍受系统省电策略限制，建议去设置");
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("后台保活设置")
+                .setMessage(msg)
+                .setPositiveButton("去设置", (d, w) -> openBatteryOptimizationSettings())
+                .setNegativeButton("关闭", null);
+        if (!ignoring) {
+            b.setNeutralButton("应用详情", (d, w) -> openAppDetailsSettings());
+        }
+        b.show();
+    }
+
+    private void openBatteryOptimizationSettings() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            return;
+        } catch (Exception ignored) {
+        }
+        openAppDetailsSettings();
+    }
+
+    private void openAppDetailsSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            toast("无法打开系统设置，请手动到 系统设置 → 应用 → KK Go 手机版 中设置电池策略");
+        }
+    }
+
+    private void ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void switchMode(String mode) {
@@ -572,6 +669,7 @@ public class MainActivity extends Activity {
         if (engine.isRunning() && !TextUtils.isEmpty(engine.getReadyUrl())) {
             localStatus.setText("本机引擎已就绪 ✓");
             localStatus.setTextColor(OK);
+            if (localBtn != null) localBtn.setText("进入本机 KK Go");
             currentUrl = engine.getReadyUrl();
             openWeb(currentUrl);
             return;
@@ -585,6 +683,14 @@ public class MainActivity extends Activity {
             return;
         }
         localStarting = true;
+        ensureNotificationPermission();
+        try {
+            // 首次解压/启动期间保持屏幕常亮，避免熄屏后 CPU 休眠拖慢解压（就绪后释放）
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {
+        }
+        // 启动前台保活服务：解压/启动期间持有 WakeLock，之后常驻低优先级通知，切到后台任务也不断
+        LocalEngineService.start(this);
         localProgress.setVisibility(View.VISIBLE);
         localProgress.setIndeterminate(true);
         localBtn.setText("正在准备 / 启动…");
@@ -604,6 +710,10 @@ public class MainActivity extends Activity {
             public void onReady(String url) {
                 ui.post(() -> {
                     localStarting = false;
+                    try {
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } catch (Exception ignored) {
+                    }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
                     if (localStatus != null) {
                         localStatus.setText("本机引擎已就绪 ✓ 正在进入界面…");
@@ -620,6 +730,10 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 ui.post(() -> {
                     localStarting = false;
+                    try {
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } catch (Exception ignored) {
+                    }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
                     if (localStatus != null) {
                         localStatus.setText(message);
@@ -642,6 +756,10 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     String msg = "本机引擎已退出（code=" + code + "）。\n" + briefTail(tail);
                     localStarting = false;
+                    try {
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } catch (Exception ignored) {
+                    }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
                     if (localStatus != null && setupView != null && setupView.getVisibility() == View.VISIBLE) {
                         localStatus.setText(msg);
@@ -1253,6 +1371,19 @@ public class MainActivity extends Activity {
         if (webView != null && webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
             webView.onResume();
         }
+        // 从系统设置返回后刷新本机引擎状态（例如刚授权完文件访问）
+        if (setupView != null && setupView.getVisibility() == View.VISIBLE && MODE_LOCAL.equals(runMode)) {
+            LocalEngine eng = LocalEngine.get(this);
+            if (eng.isRunning() && !TextUtils.isEmpty(eng.getReadyUrl())) {
+                localStarting = false;
+                if (localProgress != null) localProgress.setVisibility(View.GONE);
+                if (localStatus != null) {
+                    localStatus.setText("本机引擎已就绪 ✓");
+                    localStatus.setTextColor(OK);
+                }
+                if (localBtn != null) localBtn.setText("进入本机 KK Go");
+            }
+        }
     }
 
     @Override
@@ -1286,13 +1417,13 @@ public class MainActivity extends Activity {
             }
             webView = null;
         }
-        super.onDestroy();
-        if (isFinishing()) {
-            try {
-                LocalEngine.get(this).stop();
-            } catch (Exception ignored) {
-            }
+        // 退出/划掉界面时不停止本机引擎：前台服务保活，通知栏可一键停止；重启 App 后自动恢复连接
+        try {
+            LocalEngine.get(this).attachListener(null);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {
         }
+        super.onDestroy();
     }
 
     // ---------------------------------------------------------------------
@@ -1303,8 +1434,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getInfo() {
             String model = Build.MANUFACTURER + " " + Build.MODEL;
+            String ver = APP_VERSION;
+            try {
+                String pv = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                if (!TextUtils.isEmpty(pv)) ver = pv;
+            } catch (Exception ignored) {
+            }
             return "{\"platform\":\"android\",\"model\":\"" + esc(model) + "\",\"sdk\":" + Build.VERSION.SDK_INT
-                    + ",\"app\":\"KKGoMobile\",\"version\":\"2.0.0\",\"mode\":\"" + esc(runMode) + "\"}";
+                    + ",\"app\":\"KKGoMobile\",\"version\":\"" + esc(ver) + "\",\"mode\":\"" + esc(runMode) + "\"}";
         }
 
         @JavascriptInterface

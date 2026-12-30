@@ -172,8 +172,9 @@ final class TarGzExtractor {
                         skipData(in, size, ioBuf);
                     }
                 } catch (Exception e) {
-                    errors++;
-                    skipData(in, size, ioBuf);
+                    // 解压写文件失败时中止整次解压（下次启动会清空 rootfs 重来），
+                    // 不能继续 skipData(size) —— 失败的写入已消耗多少字节未知，继续跳过会让 tar 流错位。
+                    throw new IOException("解压条目失败: " + rel + " (" + e.getMessage() + ")", e);
                 }
                 skipPadding(in, size);
                 if (cb != null && (files & 63) == 0) {

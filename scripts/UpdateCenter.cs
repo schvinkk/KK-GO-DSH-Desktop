@@ -1090,13 +1090,32 @@ namespace DshGo
             if (_instance != null && !_instance.IsDisposed)
             {
                 if (_instance.WindowState == FormWindowState.Minimized) _instance.WindowState = FormWindowState.Normal;
-                _instance.Activate();
+                _instance.Show();
                 _instance.ShowKey(tabKey);
+                BringWindowToFront(_instance);
                 return;
             }
             _instance = new UpdateCenterForm();
             _instance.Show();
             _instance.ShowKey(tabKey);
+            BringWindowToFront(_instance);
+        }
+
+        // 从主窗口/托盘点「设置」「检查更新」时，独立控制台窗口必须可靠地置前并拿到焦点，
+        // 否则在部分情况下窗口会藏在主窗口后面，看起来像“点了没反应 / 跳错页”。
+        static void BringWindowToFront(Form form)
+        {
+            if (form == null || form.IsDisposed) return;
+            try
+            {
+                var wasTopMost = form.TopMost;
+                form.TopMost = true;
+                form.TopMost = wasTopMost;
+                form.BringToFront();
+                form.Activate();
+                form.Focus();
+            }
+            catch { }
         }
 
         protected override void OnHandleCreated(EventArgs e)

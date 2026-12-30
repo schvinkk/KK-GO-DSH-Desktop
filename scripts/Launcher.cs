@@ -29,7 +29,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.11.0";
+        internal const string AppVersion = "3.12.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
