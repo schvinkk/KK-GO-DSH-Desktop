@@ -1,9 +1,9 @@
-﻿# KK Go Mobile - offline APK build script (no Gradle / no network required).
+# KK Go Mobile - offline APK build script (no Gradle / no network required).
 # Requires: JDK 17, Android SDK build-tools 34+, platform android-34.
-# v2.1.0: 按 DSHA 启动契约补充内置插件注册（python3 register-builtin-plugins.py），修复首次启动可能白屏/缺插件。
+# v2.1.1: 按 DSHA 启动契约补充内置插件注册（python3 register-builtin-plugins.py），修复首次启动可能白屏/缺插件。
 param(
-    [string]$Version = '2.1.0',
-    [int]$VersionCode = 4
+    [string]$Version = '2.1.1',
+    [int]$VersionCode = 5
 )
 $ErrorActionPreference = 'Stop'
 $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path

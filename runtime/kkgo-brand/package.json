@@ -1,6 +1,6 @@
-﻿{
+{
   "name": "@deepseek-ai/dsh-client-ui-brand-kkgo",
-  "version": "3.11.0",
+  "version": "3.11.1",
   "description": "KK Go 品牌插件：HyperOS × Codex 深度融合主题 + 侧边栏品牌插槽",
   "private": true,
   "type": "module",
@@ -33,3 +33,4 @@
     "@deepseek-ai/cordis": ">=4.1.0"
   }
 }
+

@@ -1,4 +1,4 @@
-﻿# KK Go 桌面版 — 一键打包脚本 (PowerShell)
+# KK Go 桌面版 — 一键打包脚本 (PowerShell)
 # 与手机端 dsh-Go 同属一套「KK Go」品牌；内核版本可自由指定/升级，不再与手机端硬绑定。
 # 用法:
 #   默认:              powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -50,6 +50,20 @@ Write-Host "    KK Go 构建配置: 应用=$VERSION  内核=$DSH_VER  Node=$NODE
 $DSH_SRC = Join-Path $DL "dsh-$DSH_VER\node_modules\@deepseek-ai\dsh"
 
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
+
+# 稳健删除目录：PowerShell 7 的 Remove-Item -Recurse 在部分 Windows 环境会遇到
+# "目录不是空的" 假失败（并发/杀软扫描/只读属性）；改用 cmd rd /s /q 并重试。
+function Remove-TreeRobust($path) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    for ($i = 0; $i -lt 4; $i++) {
+        try { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+        if (-not (Test-Path -LiteralPath $path)) { return }
+        & cmd.exe /c "rd /s /q `"$path`"" 2>$null | Out-Null
+        if (-not (Test-Path -LiteralPath $path)) { return }
+        Start-Sleep -Milliseconds 400
+    }
+    if (Test-Path -LiteralPath $path) { throw "无法清理目录: $path" }
+}
 
 # 读取可能被其他进程持有的文件（dsh 服务会长期持有 service.log 的写句柄）。
 # File.ReadAllText 默认 FileShare.Read，遇到持有写句柄的进程会抛 IOException 共享冲突。
@@ -127,7 +141,7 @@ Copy-Item (Join-Path $nodeDir "LICENSE") (Join-Path $APP "runtime\LICENSE") -For
 $npmSrc = Join-Path $nodeDir "node_modules\npm"
 if (Test-Path $npmSrc) {
     $npmDst = Join-Path $APP "runtime\node_modules\npm"
-    if (Test-Path $npmDst) { Remove-Item $npmDst -Recurse -Force }
+    if (Test-Path $npmDst) { Remove-TreeRobust $npmDst }
     New-Item -ItemType Directory -Force -Path (Split-Path $npmDst) | Out-Null
     Copy-Item $npmSrc $npmDst -Recurse -Force
     foreach ($drop in @("docs", "man")) {
@@ -153,7 +167,7 @@ Get-ChildItem (Join-Path $APP "runtime") -File | Where-Object {
 $toolsSrc = Join-Path $ROOT "runtime\tools"
 if (Test-Path $toolsSrc) {
     $toolsDst = Join-Path $APP "tools"
-    if (Test-Path $toolsDst) { Remove-Item $toolsDst -Recurse -Force }
+    if (Test-Path $toolsDst) { Remove-TreeRobust $toolsDst }
     Copy-Item $toolsSrc $toolsDst -Recurse -Force
     # .ps1 必须带 UTF-8 BOM：Windows PowerShell 5.1 对没有 BOM 的脚本按 ANSI(GBK) 解析，
     # 脚本里的中文会变乱码并直接把语法解析坏掉（"字符串缺少终止符"），
@@ -181,7 +195,7 @@ if (Test-Path $toolsSrc) {
 $mobileSrc = Join-Path $ROOT "mobile"
 if (Test-Path (Join-Path $mobileSrc "bridge\kkgo-mobile-bridge.cjs")) {
     $mobileDst = Join-Path $APP "mobile"
-    if (Test-Path $mobileDst) { Remove-Item $mobileDst -Recurse -Force }
+    if (Test-Path $mobileDst) { Remove-TreeRobust $mobileDst }
     New-Item -ItemType Directory -Force -Path $mobileDst | Out-Null
     Copy-Item (Join-Path $mobileSrc "bridge\kkgo-mobile-bridge.cjs") (Join-Path $mobileDst "kkgo-mobile-bridge.cjs") -Force
     $mobileApk = Get-ChildItem (Join-Path $mobileSrc "dist") -Filter "KKGo-Mobile-*.apk" -ErrorAction SilentlyContinue |
@@ -201,7 +215,7 @@ Copy-Item (Join-Path $ROOT "patch-runtime.js") (Join-Path $kkgoTools "patch-runt
 # 新版图标（Web 端 PNG 套件）随包带一份：内核升级后用它重新给前端换图标
 $brandWeb = Join-Path $APP "brand"
 if (Test-Path (Join-Path $ROOT "icon\web")) {
-    if (Test-Path $brandWeb) { Remove-Item $brandWeb -Recurse -Force }
+    if (Test-Path $brandWeb) { Remove-TreeRobust $brandWeb }
     Copy-Item (Join-Path $ROOT "icon\web") $brandWeb -Recurse -Force
     Copy-Item (Join-Path $ROOT "icon\whale.ico") (Join-Path $brandWeb "whale.ico") -Force
 }
@@ -330,7 +344,7 @@ if (Test-Path (Join-Path $profileDir "package.json")) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     if (Test-Path $profileZip) { Remove-Item $profileZip -Force }
     [System.IO.Compression.ZipFile]::CreateFromDirectory($profileDir, $profileZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
-    Remove-Item $profileDir -Recurse -Force
+    Remove-TreeRobust $profileDir
     Write-Host "    Profile template packed -> web.zip ($([math]::Round((Get-Item $profileZip).Length/1MB,1)) MB, includes full free-model plugin suite)"
 }
 if (-not (Test-Path $profileZip)) {
@@ -406,7 +420,7 @@ Step "5.5/8 Install KK Go brand layer (plugin + profile overlay)"
 $brandSrc = Join-Path $ROOT "runtime\kkgo-brand"
 $brandDst = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-client-ui-brand-kkgo"
 if (-not (Test-Path (Join-Path $brandSrc "package.json"))) { throw "Missing KK Go brand plugin source: $brandSrc" }
-if (Test-Path $brandDst) { Remove-Item $brandDst -Recurse -Force }
+if (Test-Path $brandDst) { Remove-TreeRobust $brandDst }
 Copy-Item $brandSrc $brandDst -Recurse -Force
 # 把品牌脚本里的 __KKGO_VERSION__ 替换为本次构建的真实版本号（设置页/破甲工坊角标不再写死旧版本）
 $brandClient = Join-Path $brandDst "lib\client.js"
@@ -423,7 +437,7 @@ Write-Host "    Brand plugin installed: $brandDst"
 Step "5.6/8 Remove legacy KK Fusion workbench (native-only in v3.9+)"
 $legacyFusionDst = Join-Path $APP "fusion"
 if (Test-Path $legacyFusionDst) {
-    Remove-Item $legacyFusionDst -Recurse -Force
+    Remove-TreeRobust $legacyFusionDst
     Write-Host "    Removed legacy fusion bundle: $legacyFusionDst"
 } else {
     Write-Host "    Native-only mode: no fusion bundle bundled"
@@ -658,7 +672,7 @@ if (Test-Path $stagingJunk) { Remove-Item $stagingJunk -Recurse -Force -ErrorAct
 # .anonymous-user-id、profiles/storages 会话状态）。它绝不能随安装包分发给
 # 别的用户 —— 否则别人装完就继承构建机上的凭证/身份。构建期一律清掉。
 $runtimeData = Join-Path $APP "KK Go Data"
-if (Test-Path $runtimeData) { Remove-Item $runtimeData -Recurse -Force -ErrorAction SilentlyContinue }
+if (Test-Path $runtimeData) { Remove-TreeRobust $runtimeData }
 New-Item -ItemType Directory -Force -Path $DIST | Out-Null
 Push-Location (Join-Path $ROOT "installer")
 try {
@@ -708,3 +722,5 @@ if (Test-Path $signScript) {
 }
 
 Write-Host "`nDone! KK Go installer located at: $DIST" -ForegroundColor Green
+
+

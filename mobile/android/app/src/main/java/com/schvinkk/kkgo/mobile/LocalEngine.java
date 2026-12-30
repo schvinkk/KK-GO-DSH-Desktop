@@ -49,7 +49,10 @@ final class LocalEngine {
     private static final String ASSET_CA = "ca-certificates.crt";
     private static final String ASSET_REGISTER = "register-builtin-plugins.py";
     private static final String ASSET_BUILTIN = "builtin-plugins.json";
-    private static final String READY_MARKER = ".kkgo-engine-v1";
+    private static final String ASSET_PYTHON = "glibc-python.tar.gz";
+    private static final String ASSET_PYTHON_SUPPORT = "python-support.bin";
+    private static final String ASSET_PNPM = "pnpm-runtime.bin";
+    private static final String READY_MARKER = ".kkgo-engine-v2";
     private static final int DEFAULT_PORT = 18632;
     private static final Pattern TOKEN_URL = Pattern.compile(
             "https?://(?:127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0):(\\d+)/?\\?token=[A-Za-z0-9._~%\\-]+");
@@ -105,7 +108,9 @@ final class LocalEngine {
     boolean isExtracted() {
         return marker.isFile()
                 && new File(rootfsDir, "usr/local/bin/node").exists()
-                && new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile();
+                && new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile()
+                && new File(rootfsDir, "usr/bin/python3.12").isFile()
+                && new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs").isFile();
     }
 
     synchronized boolean isRunning() {
@@ -215,7 +220,11 @@ final class LocalEngine {
         emitPhase("首次启动：正在解压本机 Linux 运行时（约 1.5 GB，请保持前台并留足存储空间）…", true, 0);
         log("开始解压 " + ASSET_ROOTFS);
         clearDir(rootfsDir);
-        if (!rootfsDir.mkdirs()) throw new IOException("无法创建 rootfs 目录");
+        // clearDir 只清空子项，rootfsDir 本身可能已存在（ensureDirs 刚创建过）；
+        // File.mkdirs() 对已存在的目录会返回 false，必须先判断 isDirectory 再决定是否创建。
+        if (!rootfsDir.isDirectory() && !rootfsDir.mkdirs()) {
+            throw new IOException("无法创建 rootfs 目录：" + rootfsDir);
+        }
         int e1 = TarGzExtractor.extract(ctx, ASSET_ROOTFS, rootfsDir, "系统基础环境", (phase, bytes, files) -> {
             emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
         });
@@ -232,12 +241,80 @@ final class LocalEngine {
                     + ", 异常条目=" + (e1 + e2) + "），请确认手机剩余存储充足后重试");
         }
         node.setExecutable(true, false);
+        emitPhase("正在安装内置 Python 与 pnpm 工具链…", true, 0);
+        int e3 = installBundledPython();
+        int e4 = installBundledPnpm();
+        log("安装 Python 异常条目=" + e3 + "，安装 pnpm 异常条目=" + e4);
         try {
             // 标记写到最后：中途失败下次会重新解压，不会留下“假就绪”状态
             writeText(marker, "1\n");
         } catch (IOException e) {
             log("写就绪标记失败: " + e.getMessage());
         }
+    }
+
+    /** 参考 DSHA 的原生启动准备：安装 Ubuntu glibc Python 3.12 与 SQLite/readline 动态库。
+     *  rootfs 自带的 Termux Python 依赖 Android 专属路径，无法可靠执行 register-builtin-plugins.py。 */
+    private int installBundledPython() throws IOException {
+        File py = new File(rootfsDir, "usr/bin/python3.12");
+        File enc = new File(rootfsDir, "usr/lib/python3.12/encodings/__init__.py");
+        int errors = 0;
+        if (!py.isFile() || py.length() == 0 || !enc.isFile()) {
+            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON, rootfsDir, "Ubuntu Python", (phase, bytes, files) -> {
+                emitPhase("正在解压 Ubuntu Python 环境… 已写入 " + mb(bytes) + " MB", true, 0);
+            });
+        }
+        if (!py.isFile() || !enc.isFile()) {
+            throw new IOException("Ubuntu Python 运行环境不完整（python3.12=" + py.isFile()
+                    + ", encodings=" + enc.isFile() + "，请确认手机存储充足后重试");
+        }
+        File sqlite = new File(rootfsDir, "usr/lib/aarch64-linux-gnu/libsqlite3.so.0");
+        File readline = new File(rootfsDir, "usr/lib/aarch64-linux-gnu/libreadline.so.8");
+        if (!sqlite.isFile() || sqlite.length() == 0 || !readline.isFile() || readline.length() == 0) {
+            errors += TarGzExtractor.extract(ctx, ASSET_PYTHON_SUPPORT, rootfsDir, "Python 动态库", null);
+        }
+        if (!sqlite.isFile() || sqlite.length() == 0 || !readline.isFile() || readline.length() == 0) {
+            throw new IOException("Python 动态库不完整（sqlite=" + sqlite.isFile() + ", readline=" + readline.isFile() + "）");
+        }
+        py.setExecutable(true, false);
+        File cmd = new File(rootfsDir, "usr/bin/python3");
+        try {
+            if (cmd.exists() || java.nio.file.Files.isSymbolicLink(cmd.toPath())) {
+                //noinspection ResultOfMethodCallIgnored
+                cmd.delete();
+            }
+            java.nio.file.Files.createSymbolicLink(cmd.toPath(), java.nio.file.Paths.get("python3.12"));
+        } catch (Exception e) {
+            copyFile(py, cmd);
+            cmd.setExecutable(true, false);
+        }
+        try {
+            writeText(new File(rootfsDir, "root/.kkgo-python-version"), "3.12-glibc-arm64\n");
+        } catch (IOException ignored) {
+        }
+        return errors;
+    }
+
+    /** 离线安装 pnpm，供 DSH 插件管理与后续插件安装使用；不覆盖用户 npm 全局包。 */
+    private int installBundledPnpm() throws IOException {
+        int errors = TarGzExtractor.extract(ctx, ASSET_PNPM, rootfsDir, "pnpm", (phase, bytes, files) -> {
+            emitPhase("正在解压内置 pnpm… 已写入 " + mb(bytes) + " MB", true, 0);
+        });
+        File entry = new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
+        File dist = new File(rootfsDir, "usr/local/lib/dsha-pnpm/dist/pnpm.cjs");
+        if (!entry.isFile() || !dist.isFile()) {
+            throw new IOException("内置 pnpm 不完整（entry=" + entry.isFile() + ", dist=" + dist.isFile() + "）");
+        }
+        File wrapper = new File(rootfsDir, "root/dsh-bin/pnpm");
+        try {
+            writeText(wrapper, "#!/bin/sh\n"
+                    + "export npm_config_package_import_method=\"${npm_config_package_import_method-${NPM_CONFIG_PACKAGE_IMPORT_METHOD-copy}}\"\n"
+                    + "exec /usr/local/bin/node /usr/local/lib/dsha-pnpm/bin/pnpm.cjs \"$@\"\n");
+            wrapper.setExecutable(true, false);
+        } catch (IOException e) {
+            throw new IOException("写入 pnpm 启动器失败：" + e.getMessage());
+        }
+        return errors;
     }
 
     private void prepareNativeLibs() throws IOException {
@@ -367,7 +444,8 @@ final class LocalEngine {
 
         String rootfs = canonical(rootfsDir);
         String ca = "/usr/local/share/kkgo/ca-certificates.crt";
-        String cmd = "export HOME=/root; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+        String cmd = "export HOME=/root; export PATH=/root/dsh-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+                + "export TMPDIR=/tmp; export TMP=/tmp; export TEMP=/tmp; "
                 + "export DSH_HOME=/root/.dsh; export TERM=xterm-256color; export LANG=C.UTF-8; "
                 + "export BROWSER=true; export NO_COLOR=1; "
                 + "export SSL_CERT_FILE=" + ca + "; export NODE_EXTRA_CA_CERTS=" + ca + "; "

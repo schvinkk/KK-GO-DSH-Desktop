@@ -1,4 +1,4 @@
-# KK Go 手机版（原生 Android APK v2.1.0）
+# KK Go 手机版（原生 Android APK v2.1.1）
 
 > 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。
 > APK 直接内置 Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
@@ -7,7 +7,7 @@
 
 ### 📱 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.1.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
+1. 安装 `dist/KKGo-Mobile-2.1.1.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
 2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
 4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
@@ -33,7 +33,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1
 ```
 
-产物输出到 `dist/KKGo-Mobile-2.1.0.apk` 与 `.sha256`。
+产物输出到 `dist/KKGo-Mobile-2.1.1.apk` 与 `.sha256`。
 
 ## 运行时素材来源与许可
 
