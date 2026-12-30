@@ -1176,26 +1176,22 @@ namespace DshGo
             catch { return 0; }
         }
 
-        // 启动看护：最多等 180 秒（真实 profile 装 27+ 插件时首次加载可能要 60~100 秒）。
-        // 进程还活着就绝不报「启动失败」；进程真的退出才提示具体原因。
+        // 启动看护：插件多、磁盘慢时首次冷启动可能要 3~5 分钟。
+        // 只有「token 地址已打印 + 本地端口确实可连」才算就绪；进程还活着就继续等，绝不误报防火墙拦截。
         void WatchStartup(NativeLauncher.ServiceProcess svc)
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    for (int i = 0; i < 180; i++)
+                    for (int i = 0; i < 600; i++)
                     {
                         if (_stopping || _manualRestart) return;
                         if (!ReferenceEquals(svc, _service)) return;
                         string u; int port;
-                        if (TryParseClientUrl(out u, out port) && !string.IsNullOrEmpty(u) && u != _prevClientUrl)
+                        if (TryParseClientUrl(out u, out port) && !string.IsNullOrEmpty(u) && IsPortOpen())
                         {
-                            // token 已打印，再等端口可连通（最多 8 秒）；仍不通 = 可能被防火墙拦截，
-                            // 由 EnsureLocalAccess / 健康中心里给出放行引导，不当作启动失败。
-                            int wait = 0;
-                            while (wait < 16 && !IsPortOpen() && !svc.HasExited) { Thread.Sleep(500); wait++; }
-                            Program.Log(wait >= 16 ? "服务已打印地址但端口暂不可达（疑似本机防火墙拦截）" : "服务启动完成 url=" + u);
+                            Program.Log("服务启动完成 url=" + u);
                             _startupFailed = false;
                             DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
                             // 服务就绪后顺带拉起手机访问桥：手机 App 连上即可用，无需用户手动开任何开关
@@ -1204,24 +1200,20 @@ namespace DshGo
                             return;
                         }
                         if (svc.HasExited) { if (!_manualRestart) ReportStartupFailure(svc); return; }
+                        if (i == 180)
+                        {
+                            Program.Log("启动看护等待已超过 180 秒，进程仍在运行（pid=" + svc.ProcessId + "），继续等待…");
+                            DshClient.SetServiceState(false, "仍在启动，请稍候…");
+                        }
                         if (i > 0 && i % 5 == 0)
                         {
                             string tip = i < 15 ? "正在启动服务（" + i + "s）…" : "正在加载插件（" + i + "s）…";
-                            if (!DshClient.HasWindow) DshClient.SetServiceState(false, tip);
-                            else DshClient.SetServiceState(false, tip);
+                            DshClient.SetServiceState(false, tip);
                         }
                         Thread.Sleep(1000);
                     }
-                    // 超时但进程仍在运行：插件很多时启动慢很正常，不误报失败，继续由监控线程负责
                     if (ReferenceEquals(svc, _service) && !svc.HasExited)
-                    {
-                        Program.Log("启动看护等待已超过 180 秒，进程仍在运行（pid=" + svc.ProcessId + "），不报失败，继续等待…");
-                        DshClient.SetServiceState(false, "仍在启动，请稍候…");
-                    }
-                    else if (!_manualRestart && svc.HasExited)
-                    {
-                        ReportStartupFailure(svc);
-                    }
+                        Program.Log("启动看护等待已超过 600 秒，进程仍在运行（pid=" + svc.ProcessId + "），继续由服务监控接管…");
                 }
                 catch (Exception ex) { Program.Log("启动看护异常: " + ex.Message); }
             });
@@ -1796,34 +1788,41 @@ namespace DshGo
             finally { _manualRestart = false; }
         }
 
-        // 等待服务就绪（最多 150 秒），就绪后弹 WebView2 窗口
+        // 等待服务就绪（不设硬超时：插件多、磁盘慢时首次冷启动可能 3~5 分钟；就绪即开窗）
         internal void BeginWaitAndOpen()
         {
             if (_startupOnly || Program.NoOpen) return;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                for (int i = 0; i < 150; i++)
+                int waited = 0;
+                while (!_stopping && _service != null && !_service.HasExited)
                 {
                     // 必须等 token 地址出现：dsh 根路径不带 token 会拒绝，
                     // 只探端口通会导致窗口打开是一片空白/错误页。
-                    if (HasClientUrl())
+                    if (HasClientUrl() && IsPortOpen())
                     {
                         Program.Log("服务就绪，打开客户端窗口");
-                        OpenWindow();
+                        if (!DshClient.HasWindow) OpenWindow();
                         return;
                     }
+                    if (waited == 150 || waited == 300)
+                    {
+                        Program.Log("服务仍在启动（已等待 " + waited + " 秒，进程仍在运行），继续等待…");
+                        _tray.ShowBalloonTip(4000, "KK Go 正在启动", "首次加载插件较慢，服务仍在启动，就绪后会自动打开窗口。", ToolTipIcon.Info);
+                    }
+                    waited++;
                     Thread.Sleep(1000);
                 }
-                Program.Log("等待服务超时（150s）");
-                _tray.ShowBalloonTip(5000, "启动超时", "服务未在 150 秒内就绪，请查看日志。", ToolTipIcon.Warning);
             });
         }
 
         // service.log 里是否已出现带 token 的访问地址
+        // 注意：DSH 登录 token 会持久化在 profile 中，重启/覆盖升级后 token 可能不变，
+        // 因此不能要求「地址与上次不同」——否则端口已就绪也会被判为旧日志而永远不开窗。
         bool HasClientUrl()
         {
             string u; int p;
-            return TryParseClientUrl(out u, out p) && !string.IsNullOrEmpty(u) && u != _prevClientUrl;
+            return TryParseClientUrl(out u, out p) && !string.IsNullOrEmpty(u);
         }
 
         // 从 service.log 末尾解析 dsh 打印的访问地址，并记录真实监听端口

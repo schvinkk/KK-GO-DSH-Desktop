@@ -321,6 +321,9 @@ namespace DshGo
             //    启动器以为服务起来了但日志里永远没有 dsh 打印的访问地址。
             //    所以这里必须显式传 SECURITY_ATTRIBUTES{ bInheritHandle = TRUE }。
             string logPath = Path.Combine(workingDirectory, "service.log");
+            // 每次启动服务前清空旧日志：旧日志里残留的上一次的 token 地址会让启动器误判「已就绪」，
+            // 提前用旧 token 打开窗口，表现为 404 / 认证失败。必须只保留本次启动的输出。
+            try { if (File.Exists(logPath)) File.WriteAllText(logPath, ""); } catch { }
             // FILE_APPEND_DATA(0x4) 保证多次启动日志追加而不是互相覆盖
             IntPtr hOut = CreateInheritableFile(logPath,
                 0x40000000 /*GENERIC_WRITE*/ | 0x00000004 /*FILE_APPEND_DATA*/,
