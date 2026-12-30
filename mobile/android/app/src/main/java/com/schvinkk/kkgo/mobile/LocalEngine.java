@@ -47,6 +47,8 @@ final class LocalEngine {
     private static final String ASSET_ROOTFS = "offline-rootfs.bin";
     private static final String ASSET_RUNTIME = "dsh-runtime.bin";
     private static final String ASSET_CA = "ca-certificates.crt";
+    private static final String ASSET_REGISTER = "register-builtin-plugins.py";
+    private static final String ASSET_BUILTIN = "builtin-plugins.json";
     private static final String READY_MARKER = ".kkgo-engine-v1";
     private static final int DEFAULT_PORT = 18632;
     private static final Pattern TOKEN_URL = Pattern.compile(
@@ -190,6 +192,7 @@ final class LocalEngine {
             prepareNativeLibs();
             writeResolvConf();
             installCaCertificates();
+            installGuestHelpers();
             ensureGuestDirs();
             launchGuest();
         } catch (Throwable t) {
@@ -280,6 +283,28 @@ final class LocalEngine {
         }
     }
 
+    /** 与 DSHA 相同的启动契约：首次启动前把官方核心 bundle 与内置插件注册进 web profile，
+     *  否则 DSH 启动时找不到 @deepseek-ai/dsh-base / dsh-web-app 等必需插件而失败或白屏。 */
+    private void installGuestHelpers() {
+        File dir = new File(rootfsDir, "usr/local/share/kkgo");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            log("创建 guest 辅助目录失败: " + dir);
+            return;
+        }
+        for (String name : new String[]{ASSET_REGISTER, ASSET_BUILTIN}) {
+            File out = new File(dir, name);
+            try (InputStream in = ctx.getAssets().open(name);
+                 OutputStream os = new FileOutputStream(out)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                log("写入 guest 辅助文件 " + name + " (" + out.length() + " B)");
+            } catch (Exception e) {
+                log("写入 guest 辅助文件失败 " + name + ": " + e.getMessage());
+            }
+        }
+    }
+
     private void ensureGuestDirs() {
         File root = new File(rootfsDir, "root");
         if (!root.isDirectory()) root.mkdirs();
@@ -347,6 +372,8 @@ final class LocalEngine {
                 + "export BROWSER=true; export NO_COLOR=1; "
                 + "export SSL_CERT_FILE=" + ca + "; export NODE_EXTRA_CA_CERTS=" + ca + "; "
                 + "export CURL_CA_BUNDLE=" + ca + "; export REQUESTS_CA_BUNDLE=" + ca + "; "
+                // 参考 DSHA 启动流程：先注册官方核心 bundle + 内置插件（幂等），再启动 DSH
+                + "python3 /usr/local/share/kkgo/register-builtin-plugins.py > /root/.dsh/kkgo-register.log 2>&1; "
                 + "cd /root; exec /usr/local/bin/node /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "
                 + "--profile web --no-open --host 127.0.0.1 --port " + chosen;
 
