@@ -408,6 +408,13 @@ $brandDst = Join-Path $APP "dsh\node_modules\@deepseek-ai\dsh-client-ui-brand-kk
 if (-not (Test-Path (Join-Path $brandSrc "package.json"))) { throw "Missing KK Go brand plugin source: $brandSrc" }
 if (Test-Path $brandDst) { Remove-Item $brandDst -Recurse -Force }
 Copy-Item $brandSrc $brandDst -Recurse -Force
+# 把品牌脚本里的 __KKGO_VERSION__ 替换为本次构建的真实版本号（设置页/破甲工坊角标不再写死旧版本）
+$brandClient = Join-Path $brandDst "lib\client.js"
+if (Test-Path $brandClient) {
+    $brandJs = [System.IO.File]::ReadAllText($brandClient, [System.Text.Encoding]::UTF8)
+    $brandJs = $brandJs.Replace("__KKGO_VERSION__", $VERSION)
+    [System.IO.File]::WriteAllText($brandClient, $brandJs, (New-Object System.Text.UTF8Encoding($false)))
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $APP "profiles") | Out-Null
 Copy-Item (Join-Path $ROOT "runtime\profiles\kkgo.patch.yml") (Join-Path $APP "profiles\kkgo.patch.yml") -Force
 Write-Host "    Brand plugin installed: $brandDst"
