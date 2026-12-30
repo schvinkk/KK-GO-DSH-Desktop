@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -48,6 +56,12 @@
                     android:scheme="kkgo" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.schvinkk.kkgo.mobile.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".LocalEngineService"

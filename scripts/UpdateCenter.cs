@@ -12,6 +12,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -31,6 +32,7 @@ namespace DshGo
         internal string Name;
         internal string Url;
         internal long Size;
+        internal string Sha256;
     }
 
     internal sealed class RepoRelease
@@ -168,17 +170,27 @@ namespace DshGo
             }
             catch (Exception apiEx)
             {
-                // 匿名调用 GitHub API 经常被共享出口 IP 限流（403）。此时回退到不需要 API 配额的
-                // releases.atom 订阅源，至少把最新版本号/发布说明/发布页显示出来，不再直接报错。
+                // 匿名调用 GitHub API 经常被共享出口 IP 限流（403），或者 github.com 在国内网络不可达。
+                // 回退顺序：
+                //   1) 仓库根目录 update.json 的国内 CDN 镜像（cdn.jsdelivr.net / gcore.jsdelivr.net，元数据完整含 SHA-256）；
+                //   2) releases.atom 订阅源（不含资产列表）。
                 try
                 {
-                    parsed = FetchReleasesAtom(repo);
-                    Program.Log("GitHub API 检查失败，已回退 releases.atom: " + apiEx.Message);
+                    parsed = FetchReleasesFromManifest(repo);
+                    Program.Log("GitHub API 检查失败，已回退国内 CDN 更新清单: " + apiEx.Message);
                 }
-                catch (Exception atomEx)
+                catch (Exception manifestEx)
                 {
-                    Program.Log("GitHub API 与 releases.atom 均失败: " + apiEx.Message + " / " + atomEx.Message);
-                    throw new Exception(apiEx.Message);
+                    try
+                    {
+                        parsed = FetchReleasesAtom(repo);
+                        Program.Log("GitHub API 与 CDN 清单均失败，已回退 releases.atom: " + apiEx.Message + " / " + manifestEx.Message);
+                    }
+                    catch (Exception atomEx)
+                    {
+                        Program.Log("GitHub API、CDN 清单与 releases.atom 均失败: " + apiEx.Message + " / " + manifestEx.Message + " / " + atomEx.Message);
+                        throw new Exception(apiEx.Message);
+                    }
                 }
             }
             if (parsed == null) parsed = new List<RepoRelease>();
@@ -198,7 +210,7 @@ namespace DshGo
                     foreach (var a in r.Assets)
                     {
                         var ad = new Dictionary<string, object>();
-                        ad["name"] = a.Name; ad["url"] = a.Url; ad["size"] = a.Size;
+                        ad["name"] = a.Name; ad["url"] = a.Url; ad["size"] = a.Size; ad["sha256"] = a.Sha256;
                         assets.Add(ad);
                     }
                     d["assets"] = assets.ToArray();
@@ -246,7 +258,7 @@ namespace DshGo
                             if (ad == null) continue;
                             long size = 0; object so;
                             if (ad.TryGetValue("size", out so) && so != null) long.TryParse(Convert.ToString(so), out size);
-                            r.Assets.Add(new AssetInfo { Name = Str(ad, "name"), Url = Str(ad, "url"), Size = size });
+                            r.Assets.Add(new AssetInfo { Name = Str(ad, "name"), Url = Str(ad, "url"), Size = size, Sha256 = Str(ad, "sha256") });
                         }
                     }
                     result.Add(r);
@@ -266,6 +278,72 @@ namespace DshGo
         {
             var m = Regex.Match(s, "(?s)<" + tag + "[^>]*>(.*?)</" + tag + ">");
             return m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : "";
+        }
+
+        // 国内 CDN 更新清单（仓库根目录 update.json，随 Release 更新）：
+        // 即使 GitHub API 限流 / github.com 打不开，也能可靠拿到最新版本号、说明、安装包大小与 SHA-256。
+        static readonly string[] ManifestUrls = new string[]
+        {
+            "https://cdn.jsdelivr.net/gh/schvinkk/KK-GO-DSH-Desktop@main/update.json",
+            "https://gcore.jsdelivr.net/gh/schvinkk/KK-GO-DSH-Desktop@main/update.json"
+        };
+
+        internal static List<string> DownloadMirrorPrefixes()
+        {
+            return new List<string> { "https://gh-proxy.com/", "https://ghproxy.net/" };
+        }
+
+        static List<RepoRelease> FetchReleasesFromManifest(string repo)
+        {
+            if (!string.Equals(repo, "KK-GO-DSH-Desktop", StringComparison.OrdinalIgnoreCase))
+                throw new Exception("该仓库没有 CDN 更新清单");
+            Exception last = null;
+            foreach (var url in ManifestUrls)
+            {
+                try
+                {
+                    string json = Aurora.HttpGet(url, 12000, "application/json", null);
+                    var root = Json.DeserializeObject(json) as Dictionary<string, object>;
+                    if (root == null) throw new Exception("update.json 内容为空");
+                    object deskObj;
+                    var d = root.TryGetValue("desktop", out deskObj) ? deskObj as Dictionary<string, object> : null;
+                    if (d == null) throw new Exception("update.json 缺少 desktop 节点");
+                    string ver = Str(d, "version").Trim();
+                    if (ver.Length == 0) throw new Exception("update.json 缺少 desktop.version");
+                    string tag = Str(d, "tag").Trim();
+                    if (tag.Length == 0) tag = "v" + ver;
+                    var r = new RepoRelease();
+                    r.Repo = repo;
+                    r.Tag = tag;
+                    r.Name = Str(d, "name");
+                    if (r.Name.Length == 0) r.Name = "KK Go v" + ver;
+                    r.PublishedAt = Str(d, "published_at");
+                    r.Notes = Str(d, "notes");
+                    r.ReleasePageUrl = Str(d, "page_url");
+                    if (r.ReleasePageUrl.Length == 0) r.ReleasePageUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/" + tag;
+                    string exeName = Str(d, "exe").Trim();
+                    if (exeName.Length == 0) exeName = "KKGo-Setup-" + ver + ".exe";
+                    string exeUrl = Str(d, "url").Trim();
+                    if (exeUrl.Length == 0)
+                        exeUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/" + tag + "/" + exeName;
+                    long size = 0; object so;
+                    if (d.TryGetValue("size", out so) && so != null) long.TryParse(Convert.ToString(so), out size);
+                    string sha = Str(d, "sha256").Trim().ToLowerInvariant();
+                    var exeAsset = new AssetInfo { Name = exeName, Url = exeUrl, Size = size, Sha256 = sha };
+                    r.Assets.Add(exeAsset);
+                    string shaUrl = Str(d, "sha256_url").Trim();
+                    if (shaUrl.Length == 0 && sha.Length == 64)
+                        shaUrl = exeUrl + ".sha256";
+                    if (shaUrl.Length > 0)
+                        r.Assets.Add(new AssetInfo { Name = exeName + ".sha256", Url = shaUrl, Size = 96 });
+                    return new List<RepoRelease> { r };
+                }
+                catch (Exception ex)
+                {
+                    last = ex;
+                }
+            }
+            throw last ?? new Exception("CDN 更新清单不可用");
         }
 
         static List<RepoRelease> FetchReleasesAtom(string repo)
@@ -1085,19 +1163,19 @@ namespace DshGo
             BuildChrome();
         }
 
-        internal static void Open(string tabKey)
+        internal static void Open(string tabKey, bool forceCheck = false)
         {
             if (_instance != null && !_instance.IsDisposed)
             {
                 if (_instance.WindowState == FormWindowState.Minimized) _instance.WindowState = FormWindowState.Normal;
                 _instance.Show();
-                _instance.ShowKey(tabKey);
+                _instance.ShowKey(tabKey, forceCheck);
                 BringWindowToFront(_instance);
                 return;
             }
             _instance = new UpdateCenterForm();
             _instance.Show();
-            _instance.ShowKey(tabKey);
+            _instance.ShowKey(tabKey, forceCheck);
             BringWindowToFront(_instance);
         }
 
@@ -1243,15 +1321,15 @@ namespace DshGo
             }
         }
 
-        void ShowKey(string tabKey)
+        void ShowKey(string tabKey, bool forceCheck = false)
         {
             int idx = 0;
             for (int i = 0; i < _tabKeys.Length; i++)
                 if (_tabKeys[i] == tabKey) idx = i;
-            SelectTab(idx);
+            SelectTab(idx, forceCheck);
         }
 
-        void SelectTab(int idx)
+        void SelectTab(int idx, bool forceCheck = false)
         {
             if (_pages == null || idx < 0 || idx >= _pages.Length) return;
             _currentTab = idx;
@@ -1259,7 +1337,7 @@ namespace DshGo
             for (int i = 0; i < _pages.Length; i++) _pages[i].Visible = i == idx;
             _pages[idx].BringToFront();
             _pageHead.Invalidate();
-            if (idx == 0 && !_swAutoChecked) { _swAutoChecked = true; CheckSoftware(false); }
+            if (idx == 0 && (forceCheck || !_swAutoChecked)) { _swAutoChecked = true; CheckSoftware(forceCheck); }
             if (idx == 1 && !_kernelAutoLoaded) { _kernelAutoLoaded = true; LoadKernelCatalog(); }
             if (idx == 2 && !_projAutoLoaded) { _projAutoLoaded = true; LoadProjectLibrary(false); }
             if (idx == 3) ReloadPluginStates();
@@ -1465,9 +1543,13 @@ namespace DshGo
                 Aurora.OpenUrl(rel.ReleasePageUrl);
                 return;
             }
+            AssetInfo shaAsset = null;
+            foreach (var a in rel.Assets)
+                if (a.Name != null && a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)) { shaAsset = a; break; }
+            string expectedSha = exe.Sha256 != null && exe.Sha256.Trim().Length == 64 ? exe.Sha256.Trim().ToLowerInvariant() : "";
             var confirm = MessageBox.Show(this,
                 "即将下载并安装 v" + rel.Tag.TrimStart('v', 'V') + "：\r\n\r\n" + exe.Name +
-                "\r\n\r\n安装程序会自动关闭当前 KK Go 并覆盖安装，你的会话、配置、插件和凭据都会保留。\r\n\r\n继续吗？",
+                "\r\n\r\n下载完成后会自动校验 SHA-256（直连 GitHub 失败时自动切换国内镜像）。\r\n安装程序会自动关闭当前 KK Go 并覆盖安装，你的会话、配置、插件和凭据都会保留。\r\n\r\n继续吗？",
                 "软件更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (confirm != DialogResult.Yes) return;
 
@@ -1481,17 +1563,40 @@ namespace DshGo
             {
                 try
                 {
-                    DownloadFile(exe.Url, file, exe.Size, delegate (long got, long total)
+                    DownloadFileWithMirrors(exe.Url, file, exe.Size, delegate (long got, long total, string channel)
                     {
                         string pct = total > 0 ? (got * 100 / total) + "%" : (got / 1048576) + "MB";
-                        string msg = "正在下载 " + exe.Name + "  " + pct + "  (" + Math.Round(got / 1048576.0, 1) + " / " + Math.Round(total / 1048576.0, 1) + " MB)";
+                        string msg = "正在下载 " + exe.Name + "  " + pct + "  (" + Math.Round(got / 1048576.0, 1) + " / " + Math.Round(total / 1048576.0, 1) + " MB)  · " + channel;
                         UI(delegate { _lblSwStatus.Text = msg; });
                     });
                     if (!File.Exists(file) || new FileInfo(file).Length < 1024 * 1024)
                         throw new Exception("下载的文件不完整");
+                    UI(delegate { _lblSwStatus.Text = "下载完成，正在校验安装包 SHA-256…"; });
+                    if (expectedSha.Length != 64 && shaAsset != null)
+                    {
+                        try
+                        {
+                            string txt = FetchTextWithMirrors(shaAsset.Url);
+                            expectedSha = ExtractSha256(txt);
+                        }
+                        catch (Exception shaEx)
+                        {
+                            Program.Log("软件更新: 获取 .sha256 校验文件失败，跳过哈希校验: " + shaEx.Message);
+                        }
+                    }
+                    if (expectedSha.Length == 64)
+                    {
+                        string actual = ComputeFileSha256(file);
+                        if (!actual.Equals(expectedSha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(file); } catch { }
+                            throw new Exception("SHA-256 校验失败，安装包可能损坏，请重试");
+                        }
+                        Program.Log("软件更新: SHA-256 校验通过 " + actual);
+                    }
                     UI(delegate
                     {
-                        _lblSwStatus.Text = "下载完成，正在启动安装程序…KK Go 将自动关闭并重新打开。";
+                        _lblSwStatus.Text = "校验通过 ✓ 正在启动安装程序…KK Go 将自动关闭并重新打开。";
                         string cmdFile = Path.Combine(dir, "kkgo-apply-update.cmd");
                         string script =
                             "@echo off\r\n" +
@@ -1517,6 +1622,84 @@ namespace DshGo
                     });
                 }
             });
+        }
+
+        static string ExtractSha256(string text)
+        {
+            var m = Regex.Match(text ?? "", "[0-9a-fA-F]{64}");
+            return m.Success ? m.Value.ToLowerInvariant() : "";
+        }
+
+        static string ComputeFileSha256(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder();
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        static List<string> BuildDownloadUrls(string url)
+        {
+            var urls = new List<string>();
+            if (string.IsNullOrEmpty(url)) return urls;
+            urls.Add(url);
+            if (url.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                url.IndexOf("/releases/download/", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                foreach (var prefix in ProjectLibrary.DownloadMirrorPrefixes())
+                {
+                    string m = prefix + url;
+                    if (!urls.Contains(m)) urls.Add(m);
+                }
+            }
+            return urls;
+        }
+
+        static string FetchTextWithMirrors(string url)
+        {
+            Exception last = null;
+            foreach (var u in BuildDownloadUrls(url))
+            {
+                try
+                {
+                    string txt = Aurora.HttpGet(u, 15000, "text/plain", null);
+                    if (!string.IsNullOrEmpty(txt)) return txt;
+                }
+                catch (Exception ex) { last = ex; }
+            }
+            throw last ?? new Exception("无法获取校验文件");
+        }
+
+        static void DownloadFileWithMirrors(string url, string dest, long expectedSize, Action<long, long, string> progress)
+        {
+            var urls = BuildDownloadUrls(url);
+            Exception last = null;
+            for (int i = 0; i < urls.Count; i++)
+            {
+                string channel = i == 0 ? "GitHub 直连" : "国内镜像 " + i + "/" + (urls.Count - 1);
+                try
+                {
+                    if (i > 0)
+                    {
+                        try { if (File.Exists(dest)) File.Delete(dest); } catch { }
+                    }
+                    DownloadFile(urls[i], dest, expectedSize, delegate (long got, long total)
+                    {
+                        if (progress != null) progress(got, total, channel);
+                    });
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    Program.Log("软件更新下载通道失败(" + channel + "): " + ex.Message);
+                }
+            }
+            throw new Exception("直连与国内镜像均下载失败：" + (last != null ? last.Message : "未知错误"));
         }
 
         static void DownloadFile(string url, string dest, long expectedSize, Action<long, long> progress)

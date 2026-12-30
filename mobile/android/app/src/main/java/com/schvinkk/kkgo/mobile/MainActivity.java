@@ -5,14 +5,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -28,6 +31,7 @@ import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -60,6 +64,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -83,7 +88,18 @@ public class MainActivity extends Activity {
     private static final int REQ_ALL_FILES = 4103;
     private static final int REQ_PERM_AUDIO = 4102;
     private static final int REQ_NOTIF = 4104;
-    private static final String APP_VERSION = "2.2.0";
+    private static final int REQ_INSTALL_PACKAGES = 4105;
+    private static final String KEY_UPDATE_PROMPTED = "update_prompted_mobile_version";
+    private static final String KEY_UPDATE_LAST_CHECK = "update_last_check_ms";
+    private static final String KEY_UPDATE_DL_ID = "update_download_id";
+    private static final String KEY_UPDATE_DL_VERSION = "update_download_version";
+    private static final String KEY_UPDATE_DL_NAME = "update_download_name";
+    private static final String KEY_UPDATE_DL_SHA = "update_download_sha_url";
+    private static final String KEY_UPDATE_DL_SHA256 = "update_download_sha256";
+    private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
+    private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
+    private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
+    private static final String APP_VERSION = "2.3.0";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
 
     private static final int BG = 0xFF0A0F24;
@@ -127,6 +143,20 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingPermissionRequest;
     private boolean webCreated = false;
     private boolean pageFailed = false;
+
+    // 版本与更新（App 自更新：检查 GitHub Release → 下载 APK → SHA-256 校验 → 调起系统安装器）
+    private TextView updateTopBtn;
+    private TextView updateBadgeBtn;
+    private TextView updateStatus;
+    private TextView updateCheckBtn;
+    private TextView updateInstallBtn;
+    private AppUpdateManager.UpdateInfo latestUpdate;
+    private boolean updateChecking = false;
+    private boolean pendingInstallPermission = false;
+    private long activeUpdateDownloadId = -1;
+    private long updateDownloadHandledId = -1;
+    private BroadcastReceiver updateDownloadReceiver;
+    private Runnable updatePollRunnable;
 
     private static final String INJECT_JS =
             "(function(){\n" +
@@ -191,6 +221,7 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
+        registerUpdateDownloadReceiver();
 
         setupView = buildSetupView();
         root.addView(setupView, new FrameLayout.LayoutParams(
@@ -218,6 +249,9 @@ public class MainActivity extends Activity {
         } else {
             showSetup(false);
         }
+
+        // 启动后静默检查更新：不阻塞界面、不打扰本机引擎启动；有新版本时更新顶部角标并提示一次
+        ui.postDelayed(() -> checkForUpdates(false), 1500);
     }
 
     private void configureWindow() {
@@ -271,8 +305,20 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(22);
-        col.setPadding(pad, dp(34), pad, dp(28));
+        col.setPadding(pad, dp(26), pad, dp(28));
         sv.addView(col, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 顶部右侧：检查更新入口（首屏可见，不用翻到底部；发现新版本会变成醒目的「发现新版本 vX」）
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.END);
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topLp.bottomMargin = dp(2);
+        col.addView(topRow, topLp);
+        updateTopBtn = chip("⟳ 检查更新");
+        updateTopBtn.setOnClickListener(v -> checkForUpdates(true));
+        topRow.addView(updateTopBtn);
 
         // Hero
         ImageView logo = new ImageView(this);
@@ -439,13 +485,69 @@ public class MainActivity extends Activity {
         col.addView(featureRow("📋", "原生分享 / 复制 / 语音", "一键复制、系统分享，麦克风按系统提示授权即可。"));
         col.addView(featureRow("⚡", "原生 DSH 界面 + 插件", "保留 DSH 完整 Web 界面与插件市场，不套假首页；窄屏自动收起侧栏。"));
 
+        // 版本与更新卡片：检查更新、下载并安装新版（自动 SHA-256 校验 + 调起系统安装器，数据不丢）
+        LinearLayout updateCard = buildUpdateCard();
+        LinearLayout.LayoutParams uclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uclp.topMargin = dp(18);
+        col.addView(updateCard, uclp);
+
         TextView foot = text("KK Go Mobile v" + APP_VERSION + " · 本机引擎 + 连接电脑双模式 · schvinkk", 11, 0xFF6B78A6, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(18);
+        lp.topMargin = dp(14);
         col.addView(foot, lp);
 
         return sv;
+    }
+
+    private LinearLayout buildUpdateCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(makeRound(BG_CARD, 18, STROKE, 1));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = text("版本与更新", 15, TEXT, true);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cur = text("v" + APP_VERSION, 11, 0xFFB9C3E8, true);
+        cur.setPadding(dp(8), dp(4), dp(8), dp(4));
+        cur.setBackground(makeRound(0xFF1A2350, 8, STROKE, 1));
+        head.addView(cur);
+
+        updateStatus = text("点击「检查更新」从 GitHub 获取最新手机版安装包；下载完成后自动校验 SHA-256 并调起系统安装（覆盖安装不丢数据）。", 12, TEXT_DIM, false);
+        updateStatus.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(8);
+        card.addView(updateStatus, slp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(10);
+        card.addView(row, rlp);
+
+        updateCheckBtn = secondaryBtn("检查更新");
+        updateCheckBtn.setOnClickListener(v -> checkForUpdates(true));
+        row.addView(updateCheckBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        updateInstallBtn = primaryBtn("下载并安装");
+        updateInstallBtn.setEnabled(false);
+        updateInstallBtn.setAlpha(0.45f);
+        updateInstallBtn.setOnClickListener(v -> startUpdateFlow());
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        ilp.leftMargin = dp(10);
+        row.addView(updateInstallBtn, ilp);
+
+        return card;
     }
 
     private TextView modeTab(String title, String sub) {
@@ -983,6 +1085,17 @@ public class MainActivity extends Activity {
         hlp.rightMargin = dp(4);
         bar.addView(hostText, hlp);
 
+        // 发现新版本时在顶栏显示醒目角标，使用过程中也能一键升级
+        updateBadgeBtn = text("", 11, Color.WHITE, true);
+        updateBadgeBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
+        updateBadgeBtn.setBackground(makeRound(0xFF4F46E5, 10, 0xFF9B8CFF, 1));
+        updateBadgeBtn.setVisibility(View.GONE);
+        updateBadgeBtn.setOnClickListener(v -> showUpdateDialog());
+        LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ubLp.rightMargin = dp(4);
+        bar.addView(updateBadgeBtn, ubLp);
+
         TextView reload = barBtn("↻");
         reload.setContentDescription("刷新");
         reload.setOnClickListener(v -> {
@@ -1311,9 +1424,665 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // 版本与更新（App 自更新：检查 GitHub Release → 下载 APK → SHA-256 校验 → 调起系统安装）
+    // ---------------------------------------------------------------------
+
+    private void registerUpdateDownloadReceiver() {
+        if (updateDownloadReceiver != null) return;
+        updateDownloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                try {
+                    if (intent == null || !DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+                    long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                    long saved = prefs.getLong(KEY_UPDATE_DL_ID, -1);
+                    if (id > 0 && id == saved) {
+                        activeUpdateDownloadId = id;
+                        finalizeUpdateDownload(id);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(updateDownloadReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(updateDownloadReceiver, filter);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void unregisterUpdateDownloadReceiver() {
+        if (updateDownloadReceiver != null) {
+            try {
+                unregisterReceiver(updateDownloadReceiver);
+            } catch (Exception ignored) {
+            }
+            updateDownloadReceiver = null;
+        }
+    }
+
+    private void cleanupUpdatePoll() {
+        if (updatePollRunnable != null) {
+            try {
+                ui.removeCallbacks(updatePollRunnable);
+            } catch (Exception ignored) {
+            }
+            updatePollRunnable = null;
+        }
+    }
+
+    private boolean isUpdateDownloadBusy() {
+        return activeUpdateDownloadId > 0 || prefs.getLong(KEY_UPDATE_DL_ID, -1) > 0;
+    }
+
+    private void clearUpdateDownloadPrefs() {
+        try {
+            prefs.edit().remove(KEY_UPDATE_DL_ID).remove(KEY_UPDATE_DL_VERSION)
+                    .remove(KEY_UPDATE_DL_NAME).remove(KEY_UPDATE_DL_SHA).remove(KEY_UPDATE_DL_SHA256)
+                    .remove(KEY_UPDATE_DL_URLS).remove(KEY_UPDATE_DL_URL_IDX).remove(KEY_UPDATE_DL_SIZE).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private long[] queryDownload(long id) {
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        if (dm == null || id <= 0) return null;
+        Cursor c = null;
+        try {
+            c = dm.query(new DownloadManager.Query().setFilterById(id));
+            if (c == null || !c.moveToFirst()) return null;
+            return new long[]{
+                    c.getInt(c.getColumnIndex(DownloadManager.COLUMN_STATUS)),
+                    c.getInt(c.getColumnIndex(DownloadManager.COLUMN_REASON)),
+                    c.getLong(c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                    c.getLong(c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            };
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) {
+                try {
+                    c.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void checkForUpdates(boolean manual) {
+        if (isFinishing() || isDestroyed()) return;
+        if (updateChecking) {
+            if (manual) toast("正在检查更新，请稍候…");
+            return;
+        }
+        updateChecking = true;
+        if (updateCheckBtn != null) {
+            updateCheckBtn.setEnabled(false);
+            updateCheckBtn.setAlpha(0.6f);
+            updateCheckBtn.setText("检查中…");
+        }
+        if (manual && updateStatus != null) {
+            updateStatus.setTextColor(TEXT_DIM);
+            updateStatus.setText("正在连接 GitHub 检查最新版本…");
+        }
+        if (manual && updateTopBtn != null) {
+            boolean hasKnownNew = latestUpdate != null && AppUpdateManager.isNewer(latestUpdate.mobileVersion, APP_VERSION);
+            if (!hasKnownNew) updateTopBtn.setText("检查中…");
+        }
+        new Thread(() -> {
+            try {
+                final AppUpdateManager.UpdateInfo info = AppUpdateManager.fetchLatest(this, APP_VERSION);
+                runOnUiThread(() -> applyUpdateCheckResult(info, null, manual));
+            } catch (Exception e) {
+                final String err = AppUpdateManager.shortErr(e);
+                runOnUiThread(() -> applyUpdateCheckResult(null, err, manual));
+            }
+        }, "kkgo-update-check").start();
+    }
+
+    private void applyUpdateCheckResult(AppUpdateManager.UpdateInfo info, String error, boolean manual) {
+        if (isFinishing() || isDestroyed()) return;
+        updateChecking = false;
+        if (updateCheckBtn != null) {
+            updateCheckBtn.setEnabled(true);
+            updateCheckBtn.setAlpha(1f);
+            updateCheckBtn.setText("检查更新");
+        }
+        if (info == null) {
+            if (updateTopBtn != null && (latestUpdate == null || !AppUpdateManager.isNewer(latestUpdate.mobileVersion, APP_VERSION))) {
+                updateTopBtn.setText("⟳ 检查更新");
+            }
+            if (manual) {
+                if (updateStatus != null) {
+                    updateStatus.setTextColor(WARN);
+                    updateStatus.setText("检查更新失败：" + error + "。请检查网络后重试，或打开发布页手动下载。");
+                }
+                if (updateCheckBtn != null) updateCheckBtn.setAlpha(1f);
+                toast("检查更新失败：" + error);
+                showUpdateErrorDialog(error);
+            } else if (latestUpdate == null && updateStatus != null) {
+                updateStatus.setTextColor(TEXT_DIM);
+                updateStatus.setText("当前版本 v" + APP_VERSION + " · 暂未连上 GitHub（可稍后点「检查更新」重试，或打开发布页）。");
+            }
+            return;
+        }
+        latestUpdate = info;
+        prefs.edit().putLong(KEY_UPDATE_LAST_CHECK, System.currentTimeMillis()).apply();
+        boolean newer = AppUpdateManager.isNewer(info.mobileVersion, APP_VERSION);
+        if (newer) {
+            if (updateTopBtn != null) {
+                updateTopBtn.setText("发现新版本 v" + info.mobileVersion);
+                updateTopBtn.setTextColor(Color.WHITE);
+                updateTopBtn.setBackground(makeRound(0xFF3A2F9E, 10, 0xFF8A7BFF, 1));
+            }
+            if (updateBadgeBtn != null) {
+                updateBadgeBtn.setText("新版本 v" + info.mobileVersion);
+                updateBadgeBtn.setVisibility(View.VISIBLE);
+            }
+            if (updateStatus != null) {
+                updateStatus.setTextColor(0xFFC9D2FF);
+                updateStatus.setText("发现新版本 v" + info.mobileVersion + "（当前 v" + APP_VERSION + "）· 安装包 "
+                        + AppUpdateManager.formatSize(info.apkSize) + " · " + info.source
+                        + "\n点右侧「下载并安装」即可升级，自动 SHA-256 校验，覆盖安装不丢数据。");
+            }
+            if (updateInstallBtn != null && !isUpdateDownloadBusy()) {
+                updateInstallBtn.setEnabled(true);
+                updateInstallBtn.setAlpha(1f);
+                updateInstallBtn.setText("下载并安装 v" + info.mobileVersion);
+            }
+            String prompted = prefs.getString(KEY_UPDATE_PROMPTED, "");
+            if (manual || !info.mobileVersion.equals(prompted)) {
+                if (!manual) prefs.edit().putString(KEY_UPDATE_PROMPTED, info.mobileVersion).apply();
+                showUpdateDialog();
+            }
+        } else {
+            if (updateTopBtn != null) {
+                updateTopBtn.setText("⟳ 检查更新");
+                updateTopBtn.setTextColor(0xFFC7D0F2);
+                updateTopBtn.setBackground(makeRound(0xFF1A2350, 10, STROKE, 1));
+            }
+            if (updateBadgeBtn != null) updateBadgeBtn.setVisibility(View.GONE);
+            if (updateStatus != null) {
+                updateStatus.setTextColor(TEXT_DIM);
+                updateStatus.setText("当前已是最新版本 v" + APP_VERSION + "（GitHub 最新手机版 v" + info.mobileVersion + " · " + info.source + "）");
+            }
+            if (updateInstallBtn != null && !isUpdateDownloadBusy()) {
+                updateInstallBtn.setEnabled(false);
+                updateInstallBtn.setAlpha(0.45f);
+                updateInstallBtn.setText("已是最新版本");
+            }
+            if (manual) showLatestDialog(info);
+        }
+    }
+
+    private void showLatestDialog(AppUpdateManager.UpdateInfo info) {
+        new AlertDialog.Builder(this)
+                .setTitle("已是最新版本")
+                .setMessage("当前版本：v" + APP_VERSION + "\nGitHub 最新手机版：v" + info.mobileVersion
+                        + "\n检查通道：" + info.source + "\n\n你已经在使用最新版本，无需更新。")
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
+                .show();
+    }
+
+    private void showUpdateErrorDialog(String err) {
+        new AlertDialog.Builder(this)
+                .setTitle("检查更新失败")
+                .setMessage("无法连接 GitHub 更新服务：\n" + err + "\n\n请检查网络后重试；也可以打开发布页用浏览器手动下载安装。")
+                .setPositiveButton("重试", (d, w) -> checkForUpdates(true))
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
+                .show();
+    }
+
+    private void openReleasePage() {
+        String url = latestUpdate != null && !TextUtils.isEmpty(latestUpdate.pageUrl)
+                ? latestUpdate.pageUrl : AppUpdateManager.RELEASES_PAGE;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            toast("无法打开浏览器，请手动访问：" + url);
+        }
+    }
+
+    private void showUpdateDialog() {
+        if (latestUpdate == null) {
+            checkForUpdates(true);
+            return;
+        }
+        final AppUpdateManager.UpdateInfo info = latestUpdate;
+        if (!AppUpdateManager.isNewer(info.mobileVersion, APP_VERSION)) {
+            showLatestDialog(info);
+            return;
+        }
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 2200) notes = notes.substring(0, 2200) + "\n…（完整说明请打开发布页查看）";
+        if (notes.isEmpty()) notes = "（该版本未附带更新说明，可打开发布页查看）";
+        StringBuilder sb = new StringBuilder();
+        sb.append("当前版本：v").append(APP_VERSION).append("\n");
+        sb.append("最新版本：v").append(info.mobileVersion);
+        if (!TextUtils.isEmpty(info.tag)) sb.append("（Release ").append(info.tag).append("）");
+        sb.append("\n安装包：").append(info.apkName);
+        if (info.apkSize > 0) sb.append("（").append(AppUpdateManager.formatSize(info.apkSize)).append("）");
+        sb.append("\n更新通道：").append(info.source);
+        sb.append("\n\n更新说明：\n").append(notes);
+        new AlertDialog.Builder(this)
+                .setTitle("发现新版本 v" + info.mobileVersion)
+                .setMessage(sb.toString())
+                .setPositiveButton("立即更新", (d, w) -> startUpdateFlow())
+                .setNegativeButton("稍后再说", null)
+                .setNeutralButton("打开发布页", (d, w) -> openReleasePage())
+                .show();
+    }
+
+    private void startUpdateFlow() {
+        if (latestUpdate == null || !AppUpdateManager.isNewer(latestUpdate.mobileVersion, APP_VERSION)) {
+            checkForUpdates(true);
+            return;
+        }
+        if (isUpdateDownloadBusy()) {
+            toast("更新包正在下载或校验中，请稍候…");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPermission = true;
+            toast("请打开「允许来自此来源的应用」，返回后自动开始下载更新");
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivityForResult(i, REQ_INSTALL_PACKAGES);
+            } catch (Exception e) {
+                pendingInstallPermission = false;
+                toast("无法打开安装权限设置，请手动允许后重试");
+                openAppDetailsSettings();
+            }
+            return;
+        }
+        startApkDownload();
+    }
+
+    private void startApkDownload() {
+        final AppUpdateManager.UpdateInfo info = latestUpdate;
+        if (info == null) {
+            checkForUpdates(true);
+            return;
+        }
+        if (!AppUpdateManager.isNewer(info.mobileVersion, APP_VERSION)) {
+            toast("当前已是最新版本");
+            return;
+        }
+        if (TextUtils.isEmpty(info.apkUrl)) {
+            toast("没有可用的安装包地址，已打开发布页");
+            openReleasePage();
+            return;
+        }
+        ensureNotificationPermission();
+        cleanupUpdatePoll();
+        List<String> candidates = AppUpdateManager.downloadCandidates(info.apkUrl);
+        if (candidates.isEmpty()) {
+            toast("没有可用的安装包地址，已打开发布页");
+            openReleasePage();
+            return;
+        }
+        String err = enqueueUpdateFrom(candidates, 0, info.mobileVersion, info.apkName,
+                info.shaUrl == null ? "" : info.shaUrl, info.sha256 == null ? "" : info.sha256, info.apkSize);
+        if (err != null) {
+            toast("启动下载失败：" + err + "，已打开发布页");
+            openReleasePage();
+        }
+    }
+
+    /**
+     * 尝试从 urls[startIdx..] 依次加入系统 DownloadManager 队列：
+     * 直连 GitHub 失败（HTTP/网络/被拦）时自动换 gh-proxy / ghproxy 镜像，最后统一 SHA-256 校验。
+     */
+    private String enqueueUpdateFrom(List<String> urls, int startIdx, String ver, String apkName,
+                                     String shaUrl, String sha256, long size) {
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        if (dm == null) return "系统下载服务不可用";
+        String lastErr = "";
+        for (int idx = startIdx; idx < urls.size(); idx++) {
+            try {
+                long old = prefs.getLong(KEY_UPDATE_DL_ID, -1);
+                if (old > 0) {
+                    try {
+                        dm.remove(old);
+                    } catch (Exception ignored) {
+                    }
+                }
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir != null) {
+                    File oldFile = new File(dir, apkName);
+                    if (oldFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        oldFile.delete();
+                    }
+                }
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(urls.get(idx)));
+                req.setTitle("KK Go 手机版 v" + ver + (idx > 0 ? "（备用通道）" : ""));
+                req.setDescription("正在下载安装包 · " + apkName);
+                req.setMimeType("application/vnd.android.package-archive");
+                req.addRequestHeader("User-Agent", "KKGoMobile/" + APP_VERSION);
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setAllowedOverMetered(true);
+                req.setAllowedOverRoaming(true);
+                req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, apkName);
+                long id = dm.enqueue(req);
+                activeUpdateDownloadId = id;
+                updateDownloadHandledId = -1;
+                prefs.edit()
+                        .putLong(KEY_UPDATE_DL_ID, id)
+                        .putString(KEY_UPDATE_DL_VERSION, ver)
+                        .putString(KEY_UPDATE_DL_NAME, apkName)
+                        .putString(KEY_UPDATE_DL_SHA, shaUrl == null ? "" : shaUrl)
+                        .putString(KEY_UPDATE_DL_SHA256, sha256 == null ? "" : sha256)
+                        .putString(KEY_UPDATE_DL_URLS, TextUtils.join("\n", urls))
+                        .putInt(KEY_UPDATE_DL_URL_IDX, idx)
+                        .putLong(KEY_UPDATE_DL_SIZE, size)
+                        .apply();
+                if (updateInstallBtn != null) {
+                    updateInstallBtn.setEnabled(false);
+                    updateInstallBtn.setAlpha(0.6f);
+                    updateInstallBtn.setText("下载中…");
+                }
+                if (updateCheckBtn != null) updateCheckBtn.setEnabled(false);
+                if (updateStatus != null) {
+                    updateStatus.setTextColor(0xFFC9D2FF);
+                    updateStatus.setText((idx == 0 ? "已开始下载 " : "已自动切换备用通道 " + (idx + 1) + "/" + urls.size() + " 继续下载 ")
+                            + apkName + "（" + AppUpdateManager.formatSize(size) + "）…\n"
+                            + "下载完成后会自动校验 SHA-256 并调起系统安装器，可切到后台等待。");
+                }
+                toast(idx == 0 ? ("开始下载 v" + ver + "，完成后自动弹出安装") : "已切换备用通道继续下载更新包");
+                pollUpdateDownload(id);
+                return null;
+            } catch (Exception e) {
+                lastErr = AppUpdateManager.shortErr(e);
+            }
+        }
+        return lastErr.isEmpty() ? "没有可用下载通道" : lastErr;
+    }
+
+    private void pollUpdateDownload(final long id) {
+        cleanupUpdatePoll();
+        updatePollRunnable = new Runnable() {
+            private void scheduleNext() {
+                if (updatePollRunnable == this) {
+                    ui.postDelayed(this, 700);
+                }
+            }
+
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                long saved = prefs.getLong(KEY_UPDATE_DL_ID, -1);
+                if (saved != id) return;
+                long[] q = queryDownload(id);
+                if (q == null) {
+                    scheduleNext();
+                    return;
+                }
+                int status = (int) q[0];
+                long done = q[2];
+                long total = q[3];
+                if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
+                    finalizeUpdateDownload(id);
+                    return;
+                }
+                int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+                if (updateStatus != null) {
+                    updateStatus.setTextColor(0xFFC9D2FF);
+                    updateStatus.setText("正在下载 " + prefs.getString(KEY_UPDATE_DL_NAME, "更新包") + "  " + pct + "%  ("
+                            + AppUpdateManager.formatSize(done) + " / " + AppUpdateManager.formatSize(total)
+                            + ")\n下载完成后会自动校验 SHA-256 并调起系统安装器。");
+                }
+                if (updateInstallBtn != null) updateInstallBtn.setText("下载中 " + pct + "%");
+                scheduleNext();
+            }
+        };
+        ui.post(updatePollRunnable);
+    }
+
+    private void finalizeUpdateDownload(final long id) {
+        if (id <= 0 || isFinishing() || isDestroyed()) return;
+        if (updateDownloadHandledId == id) return;
+        updateDownloadHandledId = id;
+        cleanupUpdatePoll();
+        activeUpdateDownloadId = id;
+        long[] q = queryDownload(id);
+        if (q == null) {
+            updateDownloadHandledId = -1;
+            return;
+        }
+        int status = (int) q[0];
+        int reason = (int) q[1];
+        if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING
+                || status == DownloadManager.STATUS_PAUSED) {
+            updateDownloadHandledId = -1;
+            pollUpdateDownload(id);
+            return;
+        }
+        if (status != DownloadManager.STATUS_SUCCESSFUL) {
+            String reasonText = downloadFailReason(reason);
+            // 直连 GitHub 失败时自动切换下一个镜像通道（gh-proxy / ghproxy），都失败才报错
+            String savedUrls = prefs.getString(KEY_UPDATE_DL_URLS, "");
+            int savedIdx = prefs.getInt(KEY_UPDATE_DL_URL_IDX, 0);
+            String savedVer = prefs.getString(KEY_UPDATE_DL_VERSION, "");
+            String savedName = prefs.getString(KEY_UPDATE_DL_NAME, "");
+            String savedShaUrl = prefs.getString(KEY_UPDATE_DL_SHA, "");
+            String savedSha256 = prefs.getString(KEY_UPDATE_DL_SHA256, "");
+            long savedSize = prefs.getLong(KEY_UPDATE_DL_SIZE, 0);
+            List<String> urls = new ArrayList<>();
+            if (!TextUtils.isEmpty(savedUrls)) {
+                for (String u : savedUrls.split("\n")) {
+                    if (!TextUtils.isEmpty(u.trim())) urls.add(u.trim());
+                }
+            }
+            if (savedIdx + 1 < urls.size() && !TextUtils.isEmpty(savedName)) {
+                updateDownloadHandledId = -1;
+                String retryErr = enqueueUpdateFrom(urls, savedIdx + 1, savedVer, savedName,
+                        savedShaUrl, savedSha256, savedSize);
+                if (retryErr == null) {
+                    return;
+                }
+                reasonText = reasonText + "；备用通道也不可用：" + retryErr;
+            }
+            clearUpdateDownloadPrefs();
+            activeUpdateDownloadId = -1;
+            updateDownloadHandledId = -1;
+            if (updateStatus != null) {
+                updateStatus.setTextColor(WARN);
+                updateStatus.setText("下载失败：" + reasonText + "。可点右侧按钮重试，或打开发布页手动下载。");
+            }
+            if (updateInstallBtn != null) {
+                updateInstallBtn.setEnabled(true);
+                updateInstallBtn.setAlpha(1f);
+                updateInstallBtn.setText("重试下载 v" + (latestUpdate != null ? latestUpdate.mobileVersion : ""));
+            }
+            if (updateCheckBtn != null) updateCheckBtn.setEnabled(true);
+            toast("更新包下载失败：" + reasonText);
+            return;
+        }
+
+        final String apkName = prefs.getString(KEY_UPDATE_DL_NAME, "");
+        final String shaUrl = prefs.getString(KEY_UPDATE_DL_SHA, "");
+        final String knownSha256 = prefs.getString(KEY_UPDATE_DL_SHA256, "");
+        final String ver = prefs.getString(KEY_UPDATE_DL_VERSION, "");
+        if (updateStatus != null) {
+            updateStatus.setTextColor(0xFFC9D2FF);
+            updateStatus.setText("下载完成，正在进行 SHA-256 完整性校验…");
+        }
+        if (updateInstallBtn != null) updateInstallBtn.setText("正在校验安装包…");
+        if (updateCheckBtn != null) updateCheckBtn.setEnabled(false);
+        new Thread(() -> {
+            String fail = null;
+            File apk = null;
+            String actualSha = "";
+            String expectSha = "";
+            try {
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null) dir = getFilesDir();
+                apk = new File(dir, apkName);
+                if (!apk.exists() || apk.length() < 1024 * 1024) throw new IOException("安装包文件不完整");
+                expectSha = !TextUtils.isEmpty(knownSha256) ? knownSha256 : AppUpdateManager.fetchExpectedSha(shaUrl);
+                if (!TextUtils.isEmpty(expectSha)) {
+                    actualSha = AppUpdateManager.sha256(apk);
+                    if (!expectSha.equalsIgnoreCase(actualSha)) {
+                        throw new IOException("SHA-256 校验失败（安装包可能损坏）");
+                    }
+                }
+            } catch (Exception e) {
+                fail = AppUpdateManager.shortErr(e);
+            }
+            final String err = fail;
+            final File apkFile = apk;
+            final String verifiedSha = actualSha;
+            final boolean hashVerified = !TextUtils.isEmpty(expectSha) && !TextUtils.isEmpty(actualSha);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (err != null) {
+                    try {
+                        if (apkFile != null) {
+                            //noinspection ResultOfMethodCallIgnored
+                            apkFile.delete();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    clearUpdateDownloadPrefs();
+                    activeUpdateDownloadId = -1;
+                    updateDownloadHandledId = -1;
+                    if (updateStatus != null) {
+                        updateStatus.setTextColor(WARN);
+                        updateStatus.setText("更新校验失败：" + err + "。已清理损坏文件，请点右侧按钮重新下载。");
+                    }
+                    if (updateInstallBtn != null) {
+                        updateInstallBtn.setEnabled(true);
+                        updateInstallBtn.setAlpha(1f);
+                        updateInstallBtn.setText("重试下载 v" + ver);
+                    }
+                    if (updateCheckBtn != null) updateCheckBtn.setEnabled(true);
+                    toast("更新包校验失败：" + err);
+                    return;
+                }
+                if (updateStatus != null) {
+                    updateStatus.setTextColor(OK);
+                    updateStatus.setText(hashVerified
+                            ? "安装包 SHA-256 校验通过 ✓ 正在打开系统安装器，按提示完成覆盖安装即可（数据不丢失）。\nSHA-256: " + verifiedSha
+                            : "安装包已下载完成（未获取到校验文件，已跳过哈希校验），正在打开系统安装器…");
+                }
+                if (updateInstallBtn != null) updateInstallBtn.setText("打开系统安装器…");
+                launchApkInstaller(id, apkName, ver);
+            });
+        }, "kkgo-update-verify").start();
+    }
+
+    private String downloadFailReason(int reason) {
+        int code = Math.abs(reason);
+        switch (code) {
+            case 1001: return "文件已存在（1001）";
+            case 1004: return "网络或下载地址错误（1004）";
+            case 1006: return "手机存储空间不足（1006）";
+            case 1007: return "存储卡不可用（1007）";
+            case 1008: return "网络中断，无法继续下载（1008）";
+            case 1009: return "无法写入下载目录（1009）";
+            case 1010: return "下载地址被拒绝（1010）";
+            default: return "原因码 " + reason;
+        }
+    }
+
+    private void launchApkInstaller(long id, String apkName, String ver) {
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        Uri uri = null;
+        try {
+            // 优先用 KK Go 自带 ApkProvider（exported=false + 临时授予读权限），
+            // 避免 Android 10+ 上 FileUriExposedException 以及部分 ROM 对 DownloadManager URI 的限制。
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = getFilesDir();
+            File apkFile = dir == null ? null : new File(dir, apkName);
+            if (apkFile != null && apkFile.exists()) {
+                uri = ApkProvider.uriFor(apkName);
+            }
+            if (uri == null && dm != null) uri = dm.getUriForDownloadedFile(id);
+        } catch (Exception ignored) {
+        }
+        try {
+            if (uri == null) throw new IOException("系统未返回安装包 URI");
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+            clearUpdateDownloadPrefs();
+            activeUpdateDownloadId = -1;
+            if (updateInstallBtn != null) {
+                updateInstallBtn.setEnabled(true);
+                updateInstallBtn.setAlpha(1f);
+                updateInstallBtn.setText("重新下载 v" + ver);
+            }
+            if (updateCheckBtn != null) updateCheckBtn.setEnabled(true);
+            toast("已打开系统安装器，按提示完成安装（覆盖安装不丢数据）");
+        } catch (Exception e) {
+            if (updateStatus != null) {
+                updateStatus.setTextColor(WARN);
+                updateStatus.setText("无法自动调起系统安装器：" + AppUpdateManager.shortErr(e)
+                        + "。安装包已下载，可点「下载并安装」重试，或打开发布页用浏览器下载。");
+            }
+            if (updateInstallBtn != null) {
+                updateInstallBtn.setEnabled(true);
+                updateInstallBtn.setAlpha(1f);
+                updateInstallBtn.setText("重试下载 v" + ver);
+            }
+            if (updateCheckBtn != null) updateCheckBtn.setEnabled(true);
+            clearUpdateDownloadPrefs();
+            activeUpdateDownloadId = -1;
+            updateDownloadHandledId = -1;
+            toast("无法调起系统安装器，已打开发布页供手动下载");
+            openReleasePage();
+        }
+    }
+
+    /** App 被切到后台/重建后回到前台：恢复下载进度展示，或完成之前已下载好的更新包安装。 */
+    private void resumeUpdateDownloadState() {
+        long id = prefs.getLong(KEY_UPDATE_DL_ID, -1);
+        if (id <= 0) return;
+        long[] q = queryDownload(id);
+        if (q == null) {
+            clearUpdateDownloadPrefs();
+            activeUpdateDownloadId = -1;
+            updateDownloadHandledId = -1;
+            return;
+        }
+        int status = (int) q[0];
+        if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING
+                || status == DownloadManager.STATUS_PAUSED) {
+            activeUpdateDownloadId = id;
+            if (updateCheckBtn != null) updateCheckBtn.setEnabled(false);
+            if (updateInstallBtn != null) {
+                updateInstallBtn.setEnabled(false);
+                updateInstallBtn.setAlpha(0.6f);
+                updateInstallBtn.setText("下载中…");
+            }
+            pollUpdateDownload(id);
+        } else if (status == DownloadManager.STATUS_SUCCESSFUL) {
+            activeUpdateDownloadId = id;
+            finalizeUpdateDownload(id);
+        } else if (status == DownloadManager.STATUS_FAILED) {
+            activeUpdateDownloadId = id;
+            updateDownloadHandledId = -1;
+            finalizeUpdateDownload(id);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_INSTALL_PACKAGES) {
+            // 实际处理放在 onResume（系统设置页返回时 onResume 一定会先于/伴随回调触发）
+            return;
+        }
         if (requestCode == REQ_ALL_FILES) {
             if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
                 toast("已获得文件访问权限；重启本机引擎后生效（点「重试启动」或重新打开本机模式）");
@@ -1371,6 +2140,18 @@ public class MainActivity extends Activity {
         if (webView != null && webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
             webView.onResume();
         }
+        // 从「安装未知应用」系统设置页返回：已授权则自动开始下载更新包
+        if (pendingInstallPermission) {
+            pendingInstallPermission = false;
+            boolean canInstall = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+            if (canInstall && latestUpdate != null) {
+                toast("已允许安装更新，开始下载…");
+                ui.postDelayed(this::startApkDownload, 350);
+            } else {
+                toast("尚未允许「安装未知应用」，无法自动安装更新包");
+            }
+        }
+        resumeUpdateDownloadState();
         // 从系统设置返回后刷新本机引擎状态（例如刚授权完文件访问）
         if (setupView != null && setupView.getVisibility() == View.VISIBLE && MODE_LOCAL.equals(runMode)) {
             LocalEngine eng = LocalEngine.get(this);
@@ -1404,6 +2185,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cleanupUpdatePoll();
+        unregisterUpdateDownloadReceiver();
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;

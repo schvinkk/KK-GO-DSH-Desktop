@@ -1,4 +1,4 @@
-# KK Go 手机版（原生 Android APK v2.2.0）
+# KK Go 手机版（原生 Android APK v2.3.0）
 
 > 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。
 > APK 直接内置 Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
@@ -7,7 +7,7 @@
 
 ### 📱 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.2.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
+1. 安装 `dist/KKGo-Mobile-2.3.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
 2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
 4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
@@ -26,9 +26,18 @@
 1. 电脑端托盘右键 →「手机访问（连接 KK Go 手机版）…」→ 复制 `http://<电脑局域网IP>:18633/?token=…`；
 2. 手机 App 顶部切到「连接电脑」→ 粘贴地址 → 连接并进入。
 
+### 🔄 检查更新（v2.3.0 新增）
+
+- **入口**：首屏右上角「⟳ 检查更新」；底部「版本与更新」卡片（检查更新 / 下载并安装）；进入 DSH 界面后若发现新版本，顶栏会出现「新版本 vX」角标；App 启动 1.5 秒后也会静默检查一次（同一版本只主动弹窗提示一次）。
+- **检查通道**（自动按顺序回退）：GitHub Releases API → 国内 CDN 更新清单 `update.json`（`cdn.jsdelivr.net` / `gcore.jsdelivr.net`）→ `releases.atom` + 资产页。手机版版本号从 APK 资产名 `KKGo-Mobile-<version>.apk` 解析，不再误用电脑版 Release tag。
+- **下载与校验**：系统 `DownloadManager` 下载（通知栏进度、可切后台），GitHub 直连失败自动切换 `gh-proxy.com` / `ghproxy.net` 镜像；下载完成计算 SHA-256 并与发布校验值比对，通过后调起系统安装器覆盖安装；未授权「安装未知应用」会先引导授权。
+- **断点/后台恢复**：下载任务与校验信息保存在 SharedPreferences，App 被切后台或重建后回到前台会自动恢复进度或直接拉起已校验的安装包。
+
 ## 目录结构
 
-- `android/app/src/main/java/com/schvinkk/kkgo/mobile/MainActivity.java`：原生壳、双模式 UI、WebView 桥接、文件上传/下载/分享
+- `android/app/src/main/java/com/schvinkk/kkgo/mobile/MainActivity.java`：原生壳、双模式 UI、WebView 桥接、文件上传/下载/分享、版本与更新 UI/下载/安装
+- `android/app/src/main/java/com/schvinkk/kkgo/mobile/AppUpdateManager.java`：检查更新（GitHub API → 国内 CDN update.json → releases.atom 回退）、版本比较、镜像地址、SHA-256 校验
+- `android/app/src/main/java/com/schvinkk/kkgo/mobile/ApkProvider.java`：更新 APK 专用只读 ContentProvider（不依赖 AndroidX FileProvider，供系统安装器安全读取已校验安装包）
 - `android/app/src/main/java/com/schvinkk/kkgo/mobile/LocalEngine.java`：本机引擎管理（存储预检、首次解压、proot 启动、网络切换 DNS 刷新、AGENTS.md/npm 镜像初始化、token URL 捕获、日志轮转/超时/重启）
 - `android/app/src/main/java/com/schvinkk/kkgo/mobile/LocalEngineService.java`：本机引擎前台保活服务（WakeLock、低优先级通知、通知栏停止引擎）
 - `android/app/src/main/java/com/schvinkk/kkgo/mobile/TarGzExtractor.java`：纯 Java 流式 tar.gz 解包器
@@ -42,7 +51,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1
 ```
 
-产物输出到 `dist/KKGo-Mobile-2.2.0.apk` 与 `.sha256`。
+产物输出到 `dist/KKGo-Mobile-2.3.0.apk` 与 `.sha256`。
 
 ## 运行时素材来源与许可
 

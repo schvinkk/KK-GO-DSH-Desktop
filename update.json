@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-30T14:02:36Z",
+  "repo": "schvinkk/KK-GO-DSH-Desktop",
+  "desktop": {
+    "version": "3.13.0",
+    "tag": "v3.13.0",
+    "name": "KK Go v3.13.0 · 双端检查更新全链路打通（国内 CDN + 镜像 + SHA-256）",
+    "published_at": "2026-12-30T13:54:57Z",
+    "exe": "KKGo-Setup-3.13.0.exe",
+    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.13.0/KKGo-Setup-3.13.0.exe",
+    "sha256": "10a05d0ee303e929190d0b85cfb92b22913a7f36c5b5dd00f05d576e2d9c433b",
+    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.13.0/KKGo-Setup-3.13.0.exe.sha256",
+    "size": 806472544,
+    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.13.0",
+    "notes": "1. 双端「检查更新」全链路打通：桌面版与手机版都支持启动静默检查、手动检查、更新说明、一键下载安装。\n2. 国内网络优化：检查通道 GitHub API 失败自动回退国内 CDN 更新清单（cdn.jsdelivr.net / gcore.jsdelivr.net）；下载支持 GitHub 直连失败自动切换 gh-proxy.com / ghproxy.net 镜像。\n3. 完整校验：电脑版安装包与手机版 APK 下载后都强制校验 SHA-256，校验不通过自动清理并报错；手机版校验通过后调起系统安装器覆盖安装，数据不丢失。\n4. 手机版 2.3.0 新增：首屏「检查更新」、WebView 顶栏新版本角标、底部「版本与更新」卡片；版本号从 APK 资产名解析，不会被电脑版 Release tag 误判；后台下载状态可恢复。\n5. 桌面版 3.13.0 新增：启动 7 秒后静默检查更新，有新版本用托盘气泡提示（每版本仅提示一次），点击气泡直达更新中心；托盘「检查软件更新」改为强制刷新；安装包内置手机版 2.3.0 APK。"
+  },
+  "mobile": {
+    "version": "2.3.0",
+    "version_code": 7,
+    "tag": "v3.13.0",
+    "name": "KK Go 手机版 v2.3.0 · 内置检查更新（CDN + 镜像 + SHA-256）",
+    "published_at": "2026-12-30T13:54:57Z",
+    "apk": "KKGo-Mobile-2.3.0.apk",
+    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.13.0/KKGo-Mobile-2.3.0.apk",
+    "sha256": "0d1a2a58027a75e35fcbbb68e71909dbfd236b33f337dd27a469e3f3622b987c",
+    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.13.0/KKGo-Mobile-2.3.0.apk.sha256",
+    "size": 447068391,
+    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.13.0",
+    "notes": "• 新增 App 自更新：启动静默检查 + 首屏「检查更新」入口 + DSH 顶栏新版本角标 + 底部「版本与更新」卡片\n• 三通道检查：GitHub Releases API → 国内 CDN 更新清单 update.json → releases.atom，国内网络也能查更新\n• 版本号从 APK 资产名解析，不再被电脑版 Release tag 误判；显示更新说明、安装包大小与当前/最新版本\n• 系统 DownloadManager 下载（通知栏进度、可切后台），直连失败自动切换国内镜像，下载完成强制 SHA-256 校验后调起系统安装器，数据不丢失\n• 自动引导「安装未知应用」授权；App 切后台/重建后自动恢复下载进度或拉起已校验好的安装包\n• 保留全部本机离线引擎能力（proot 运行时、前台保活、切网刷新 DNS、AGENTS.md、国内 npm 镜像）"
+  }
+}

@@ -29,7 +29,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.12.0";
+        internal const string AppVersion = "3.13.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -937,6 +937,7 @@ namespace DshGo
         string _prevClientUrl = "";
         int _restartFailures;
         bool _startupFailed;
+        int _autoUpdateCheckStarted;
         const int MaxRestartFailures = 5;
         const int RestartDelayMs = 1500;
         // 手机访问：局域网透明转发桥（监听 0.0.0.0，转发到本机 127.0.0.1:Program.Port）
@@ -974,7 +975,7 @@ namespace DshGo
             var updateItem = new ToolStripMenuItem("更新中心…", null, (s, e) => OpenUpdateCenter("software"));
             updateItem.Font = new Font(Aurora.UiFont, 9.2F, FontStyle.Bold);
             menu.Items.Add(updateItem);
-            menu.Items.Add("检查软件更新", null, (s, e) => OpenUpdateCenter("software"));
+            menu.Items.Add("检查软件更新", null, (s, e) => OpenUpdateCenter("software", true));
             menu.Items.Add("内核升级…", null, (s, e) => OpenUpdateCenter("kernel"));
             menu.Items.Add("我的项目库 / 新包", null, (s, e) => OpenUpdateCenter("projects"));
             menu.Items.Add("精选插件…", null, (s, e) => OpenUpdateCenter("plugins"));
@@ -994,6 +995,7 @@ namespace DshGo
             menu.Opening += delegate { autostart.Checked = IsAutostartEnabled(); };
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, e) => OpenWindow();
+            _tray.BalloonTipClicked += (s, e) => OpenUpdateCenter("software");
             // 锚点控件在 STA 主线程创建，供后台线程 Invoke 回 UI 线程开窗
             _uiAnchor = new Control();
             _uiAnchor.CreateControl();
@@ -1006,11 +1008,11 @@ namespace DshGo
             DshClient.HealthCenterHandler = delegate { OpenUpdateCenter("health"); };
         }
 
-        void OpenUpdateCenter(string tab)
+        void OpenUpdateCenter(string tab, bool forceCheck = false)
         {
             ShowOnUi(delegate
             {
-                try { UpdateCenterForm.Open(tab); }
+                try { UpdateCenterForm.Open(tab, forceCheck); }
                 catch (Exception ex) { Program.Log("打开更新中心失败: " + ex.Message); }
             });
         }
@@ -1029,6 +1031,67 @@ namespace DshGo
             // 让桌面/开始菜单/任务栏尽快显示新图标（安装或覆盖升级后缓存可能还是旧的）
             ShellRefresh.Notify();
             StartService();
+            StartAutoUpdateCheck();
+        }
+
+        // 启动后静默检查更新：发现新版本用托盘气泡提示一次（同一版本不重复打扰），
+        // 点击气泡直接打开「更新中心 → 软件更新」。检查失败完全静默，不影响正常使用。
+        void StartAutoUpdateCheck()
+        {
+            if (Interlocked.Exchange(ref _autoUpdateCheckStarted, 1) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Thread.Sleep(7000);
+                    string notified = ReadUpdateNotifiedTag();
+                    var list = ProjectLibrary.FetchReleases("KK-GO-DSH-Desktop", false);
+                    if (list == null || list.Count == 0) return;
+                    var rel = list[0];
+                    string latest = (rel.Tag ?? "").TrimStart('v', 'V');
+                    Version lv, cv;
+                    if (!Version.TryParse(latest, out lv) || !Version.TryParse(Program.AppVersion, out cv) || lv <= cv) return;
+                    if (string.Equals(notified, latest, StringComparison.OrdinalIgnoreCase)) return;
+                    WriteUpdateNotifiedTag(latest);
+                    Program.Log("自动检查更新: 发现新版本 v" + latest);
+                    ShowOnUi(delegate
+                    {
+                        try
+                        {
+                            _tray.BalloonTipTitle = "KK Go 有新版本 v" + latest;
+                            _tray.BalloonTipText = "点击这里打开更新中心，一键下载安装（会话、配置、插件都会保留）。";
+                            _tray.BalloonTipIcon = ToolTipIcon.Info;
+                            _tray.ShowBalloonTip(7000);
+                        }
+                        catch { }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Program.Log("自动检查更新未命中/失败: " + ex.Message);
+                }
+            });
+        }
+
+        static string UpdateNotifyFile
+        {
+            get
+            {
+                string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KKGo");
+                try { Directory.CreateDirectory(d); } catch { }
+                return Path.Combine(d, "update-notified.txt");
+            }
+        }
+
+        static string ReadUpdateNotifiedTag()
+        {
+            try { if (File.Exists(UpdateNotifyFile)) return File.ReadAllText(UpdateNotifyFile).Trim(); } catch { }
+            return "";
+        }
+
+        static void WriteUpdateNotifiedTag(string tag)
+        {
+            try { File.WriteAllText(UpdateNotifyFile, tag ?? ""); } catch { }
         }
 
         // 服务是否已在监听（TCP 连接探测，比 ping HTTP 更轻）
