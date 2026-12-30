@@ -1132,7 +1132,7 @@ body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0
 
     function apply(ctx) {
       try { ensureHyperTheme(); } catch (e) { /* 主题失败不影响插槽 */ }
-      window.__kkgoBrandVersion = `3.9.0`;
+      window.__kkgoBrandVersion = `__KKGO_VERSION__`;
       try { window.__kkgoLayout = ctx.layout; } catch (e) { }
       // 与官方插件同样的嵌套 inject：外层提供注入时机，内层完成两个插槽的注册。
       ctx.slots.inject(`sidebar.brand.mark`, () =>
@@ -1222,7 +1222,7 @@ body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0
       if (rail && !rail.querySelector('.kk-set-brand')) {
         var brand = document.createElement('div');
         brand.className = 'kk-set-brand';
-        brand.innerHTML = '<img alt="KK Go"><div><div class="nm">KK Go 设置</div><div class="sub">偏好与工作区</div></div><span class="ver">v3.9.0</span>';
+        brand.innerHTML = '<img alt="KK Go"><div><div class="nm">KK Go 设置</div><div class="sub">偏好与工作区</div></div><span class="ver">v' + (window.__kkgoBrandVersion || '') + '</span>';
         var bimg = brand.querySelector('img');
         bimg.src = KKGO_ICON;
         rail.insertBefore(brand, rail.firstChild);
@@ -1550,7 +1550,7 @@ body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0
           h('div', { className: `kk-armor-titlewrap` },
             h('div', { className: `kk-armor-logo` }, h(ArmorIcon, null)),
             h('div', null,
-              h('div', { className: `kk-armor-h1` }, '破甲工坊', h('span', { className: `kk-armor-ver` }, 'v' + (window.__kkgoBrandVersion || '3.9.0'))),
+              h('div', { className: `kk-armor-h1` }, '破甲工坊', h('span', { className: `kk-armor-ver` }, 'v' + (window.__kkgoBrandVersion || ''))),
               h('div', { className: `kk-armor-sub` }, '开源破甲提示词库 · 一键注入原生会话 · 自定义与收藏')
             )
           ),
