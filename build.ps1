@@ -630,14 +630,15 @@ try {
     $issPath = Join-Path $ROOT "installer\installer.iss"
     $issBytes = [System.IO.File]::ReadAllBytes($issPath)
     $hasBom = ($issBytes.Length -ge 3 -and $issBytes[0] -eq 0xEF -and $issBytes[1] -eq 0xBB -and $issBytes[2] -eq 0xBF)
-    if (-not $hasBom) {
-        $issText = [System.Text.Encoding]::UTF8.GetString($issBytes)
-        $issText = $issText -replace "`r`n", "`n"
-        $issText = $issText -replace "`n", "`r`n"
-        $enc = New-Object System.Text.UTF8Encoding($true)
-        [System.IO.File]::WriteAllText($issPath, $issText, $enc)
-        Write-Host "    installer.iss: re-encoded to UTF-8 BOM + CRLF (BOM was missing)"
-    }
+    $issText = [System.Text.Encoding]::UTF8.GetString($issBytes)
+    if ($issText.Length -gt 0 -and $issText[0] -eq [char]0xFEFF) { $issText = $issText.Substring(1) }
+    # 版本号注入：与 build.config.json / -Version 保持一致，避免安装包文件名与程序版本号脱节
+    $issText = [regex]::Replace($issText, '(?m)^#define\s+MyAppVersion\s+"[^"]*"', ('#define MyAppVersion "' + $VERSION + '"'))
+    $issText = $issText -replace "`r`n", "`n"
+    $issText = $issText -replace "`n", "`r`n"
+    $enc = New-Object System.Text.UTF8Encoding($true)
+    [System.IO.File]::WriteAllText($issPath, $issText, $enc)
+    Write-Host "    installer.iss: 版本注入 $VERSION (UTF-8 BOM + CRLF)" -ForegroundColor DarkGray
     & (Join-Path $innoDir "ISCC.exe") "installer.iss" 2>&1 | Tee-Object -FilePath ".\build_run_inno.log"
     $innoExit = $LASTEXITCODE
     if ($innoExit -ne 0) {

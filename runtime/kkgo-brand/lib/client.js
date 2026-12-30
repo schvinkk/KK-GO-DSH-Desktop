@@ -612,7 +612,18 @@ body[data-ds-dark-theme] [class*="wSkVaW_root"] { background: radial-gradient(62
 .wSkVaW_crumbCurrent { display: block !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
 .wSkVaW_titleCluster { gap: 4px !important; }
 [class*="wSkVaW_scrollBody"] { background: transparent !important; }
-[class*="wSkVaW_composerStack"] { width: 660px !important; max-width: calc(100% - 44px) !important; }
+/* v3.9.1：取消固定 660px 宽度锁死 —— 输入区交给原生容器自适应（窄屏自动收窄，宽屏自然居中） */
+[class*="wSkVaW_composerStack"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  gap: 6px !important;
+}
+[class*="wSkVaW_composerStack"] [class*="uV2eYG_card"] {
+  max-width: var(--dsh-composer-card-max-width, 920px) !important;
+  min-width: 0 !important;
+}
 
 /* 英雄区：KK Go 品牌 + 标语（JS 会替换内容与图标） */
 [class*="pXSMma_root"] { margin-bottom: 8px !important; }
@@ -647,7 +658,7 @@ button.pXSMma_workspace, button.cubgiG_seat {
 button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-surface-3) !important; color: var(--kk-text) !important; }
 
 /* 输入卡 */
-[class*="uV2eYG_root"] { width: 100% !important; }
+[class*="uV2eYG_root"] { width: 100% !important; box-sizing: border-box !important; min-width: 0 !important; }
 [class*="uV2eYG_card"] {
   border-radius: 22px !important;
   background: var(--kk-surface) !important;
@@ -655,6 +666,7 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
   box-shadow: var(--kk-shadow) !important;
   transition: box-shadow .2s ease, border-color .2s ease;
   padding: 2px 6px 6px !important;
+  box-sizing: border-box !important;
 }
 [class*="uV2eYG_card"]:focus-within {
   border-color: rgba(52, 130, 255, .55) !important;
@@ -663,8 +675,25 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
 [class*="uV2eYG_scroll"], [class*="uV2eYG_grow"] { min-height: 58px !important; }
 [class*="uV2eYG_input"] { font-size: 14px !important; line-height: 22px !important; color: var(--kk-text) !important; padding: 4px 4px !important; }
 [class*="uV2eYG_placeholder"] { color: var(--kk-text-3) !important; font-size: 14px !important; padding: 4px 4px !important; }
-[class*="uV2eYG_row"] { padding: 4px 4px 2px !important; gap: 8px !important; align-items: center !important; min-height: 42px !important; }
-[class*="uV2eYG_tools"], [class*="uV2eYG_standardControls"] { gap: 6px !important; align-items: center !important; }
+[class*="uV2eYG_row"] {
+  padding: 4px 4px 2px !important;
+  gap: 6px 8px !important;
+  row-gap: 6px !important;
+  align-items: center !important;
+  min-height: 42px !important;
+  flex-wrap: wrap !important;
+  min-width: 0 !important;
+}
+[class*="uV2eYG_tools"], [class*="uV2eYG_standardControls"] {
+  gap: 4px !important; row-gap: 6px !important; align-items: center !important;
+  flex-wrap: wrap !important; min-width: 0 !important;
+}
+[class*="uV2eYG_trailing"] {
+  gap: 4px !important; row-gap: 6px !important; margin-left: auto !important;
+  flex: 0 1 auto !important; flex-wrap: wrap !important; justify-content: flex-end !important;
+  min-width: 0 !important;
+}
+[class*="uV2eYG_trailing"] > * { flex: none !important; }
 [class*="uV2eYG_add"] {
   width: 30px !important; height: 30px !important; border-radius: 10px !important;
   background: var(--kk-surface-2) !important; border: 1px solid var(--kk-line) !important; color: var(--kk-text-2) !important;
@@ -680,9 +709,16 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
 }
 ._7KE1Ra_trigger {
   background: var(--kk-blue-soft) !important; color: var(--kk-blue-text) !important; font-weight: 600 !important;
-  padding: 0 9px !important; gap: 4px !important; width: auto !important; max-width: 190px !important;
+  padding: 0 9px !important; gap: 4px !important; width: auto !important;
+  max-width: min(340px, 46vw) !important; min-width: 0 !important; flex: 0 1 auto !important; overflow: hidden !important;
 }
-._7KE1Ra_trigger ._7KE1Ra_triggerLabel { font-size: 12px !important; white-space: nowrap !important; }
+._7KE1Ra_trigger ._7KE1Ra_triggerLabel {
+  font-size: 12px !important; white-space: nowrap !important;
+  flex: 0 1 auto !important; min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important;
+}
+._7KE1Ra_trigger ._7KE1Ra_triggerEffort {
+  flex: 0 0 auto !important; max-width: none !important; overflow: visible !important; text-overflow: clip !important;
+}
 .tb-balance-flash {
   height: 28px !important; border-radius: 9px !important; padding: 0 8px !important;
   background: var(--kk-green-soft) !important; color: #12865A !important; border: none !important;
@@ -696,6 +732,45 @@ body[data-ds-dark-theme] .tb-balance-flash { color: #6BE3B0 !important; }
   box-shadow: 0 4px 12px rgba(52, 130, 255, .35) !important;
 }
 [class*="uV2eYG_primary"]:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(52, 130, 255, .42) !important; }
+
+/* 输入卡下方 pod 槽（token-saver 等插件条 + 上下文进度）：单行收紧，不再两行撑破底板/压住状态栏 */
+[class*="uV2eYG_dock"] {
+  flex-wrap: wrap !important;
+  gap: 2px 12px !important;
+  row-gap: 4px !important;
+  padding-top: 4px !important;
+  min-width: 0 !important;
+}
+[class*="uV2eYG_dock"] .st-strip {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: center !important;
+  white-space: nowrap !important;
+  width: max-content !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  margin: 0 auto !important;
+  padding: 0 12px !important;
+  gap: 10px !important;
+  overflow: hidden !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--kk-line-soft) !important;
+  background: var(--kk-surface-2) !important;
+  color: var(--kk-text-3) !important;
+  font-size: 11px !important;
+  line-height: 20px !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+}
+[class*="uV2eYG_dock"] .st-strip > span {
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+[class*="uV2eYG_dock"] .st-strip > span b { font-weight: 650 !important; color: var(--kk-text-2) !important; }
 
 /* 通用按钮 / 弹层 / 菜单：统一收口 */
 .bt-ui-popover, [role="menu"], [role="listbox"], .bt-menu, [class*="menuSurface"] {
