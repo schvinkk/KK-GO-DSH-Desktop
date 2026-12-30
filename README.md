@@ -9,7 +9,7 @@
 [![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
 [![version](https://img.shields.io/badge/version-v3.11.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.11.0)
 
-**下载最新安装包**：[Releases · v3.11.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.11.0)（`KKGo-Setup-3.11.0.exe`，附 SHA-256；手机版 `KKGo-Mobile-2.0.0.apk` 约 436 MB，内置本机运行引擎）
+**下载最新安装包**：[Releases · v3.11.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.11.0)（`KKGo-Setup-3.11.0.exe`，附 SHA-256；手机版 `KKGo-Mobile-2.1.0.apk` 约 436 MB，内置本机运行引擎）
 
 ## 界面实拍（Windows 安装版 v3.9.0）
 
@@ -21,13 +21,13 @@
 
 <sub>以上均为 Windows 安装版 v3.9.0 真实运行截图（1725×1040 窗口原图裁切）；右侧滚动条为 12px 命中热区、6px 视觉圆条，插件面板与侧栏都支持滚轮和拖拽。</sub>
 
-## 手机版（原生 Android APK v2.0.0 · 本机运行 + 连接电脑双模式）
+## 手机版（原生 Android APK v2.1.0 · 本机运行 + 连接电脑双模式）
 
-> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.0.0.apk`（Android 10+，arm64-v8a，已签名，约 436 MB）内置 **Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时**，安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。
+> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.1.0.apk`（Android 10+，arm64-v8a，已签名，约 436 MB）内置 **Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时**，安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。
 
 **模式一：📱 本机运行（默认，无需电脑）**
 
-1. 下载 `KKGo-Mobile-2.0.0.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
+1. 下载 `KKGo-Mobile-2.1.0.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
 2. 打开 App 默认进入「本机运行」，点「启动本机 KK Go」——首次会自动解压内置运行时（约 1.5–2 GB，需几分钟，保持前台），之后每次直接启动；
 3. 引擎就绪后自动进入 DSH 原生界面，在界面里登录模型 / 填 API Key 即可对话；
 4. 想读写手机存储：点「授予文件访问权限」开启「所有文件访问」，重启本机引擎后生效（未授权时挂载应用专属外置目录，文件管理器可见）。
@@ -191,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ## 版本与注意事项
 
 - 桌面版最新版本 **3.11.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.11.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.10.0)。
-  - **v3.11.0**：新增「Node.js 运行时」独立升级/切换/回退（与 DSH 内核解耦、切换前兼容性自检）；手机版 v2.0.0 内置真实本机引擎（Ubuntu + Node + DSH + proot），支持本机运行 + 连接电脑双模式。
+  - **v3.11.0**：新增「Node.js 运行时」独立升级/切换/回退（与 DSH 内核解耦、切换前兼容性自检）；手机版 v2.1.0 内置真实本机引擎（Ubuntu + Node + DSH + proot），支持本机运行 + 连接电脑双模式。
 - **v3.10.0**：免费模型插件开箱即用（内置 24 个插件模板：Our Free Model / TokenBank / XD Pool / WorkBuddy / NVIDIA NIM / 灵犀·Tabbit / 小开 Token 银行 等）；新增原生 Android 手机版 APK + 托盘一键「手机访问」局域网桥；精选插件页与首启文案同步更新。
 - **v3.9.1**：底部输入区彻底解锁——移除写死的 660px 宽度，输入卡跟随窗口自适应居中/收窄；模型胶囊放宽到 `min(340px, 46vw)` 完整显示模型名与强度（「极高/高/中/低」不再被挤没）；工具行支持自动换行；token-saver 胶囊收成单行 22px 并与状态条互不重叠；修复输入区盒模型溢出导致的横向滚动条；安装脚本自动注入版本号。
   - **v3.9.0**：只保留 DSH 原生界面，彻底移除融合工作台/双模式；新增破甲工坊原生面板（14 条提示词、9 分类、搜索/收藏/自定义/导入导出、一键填入当前会话）；修复侧栏滚轮失效与滚动条太细（恢复原生 `scrollArea` 滚动 + 12px 命中热区/6px 圆条）；修复第三方插件面板（灵犀/Tabbit、模型网关、NVIDIA 模型等）被父容器裁切无法滚动的问题；修复模型网关插件侧栏崩溃与撑爆；125% DPI 工具栏紧凑模式与窗口钳制居中；覆盖安装自动清理旧 `fusion` 目录。
