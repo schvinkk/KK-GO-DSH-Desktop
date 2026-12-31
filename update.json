@@ -1,32 +1,32 @@
 {
     "schema":  1,
-    "updated_at":  "2026-12-31T13:02:25Z",
+    "updated_at":  "2026-12-31T13:41:24Z",
     "repo":  "schvinkk/KK-GO-DSH-Desktop",
     "desktop":  {
-                    "version":  "3.14.0",
-                    "tag":  "v3.14.0",
-                    "name":  "KK Go v3.14.0 · 重启服务不再卡死 + 全弹窗重做 + 手机端离线引擎解压修复",
-                    "published_at":  "2026-12-30T16:00:15Z",
-                    "exe":  "KKGo-Setup-3.14.0.exe",
-                    "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe",
-                    "sha256":  "635771bbe35c9f047a9ee7006b4a0b724a812e2adea70cc722f988340b356589",
-                    "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe.sha256",
-                    "size":  806487496,
-                    "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-                    "notes":  "1. 修复电脑版「重启服务」卡死/误报失败：重启期间显示 Aurora 进度过渡卡片（旋转进度环、阶段提示、已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；重启期间不再导航旧地址。\n2. 电脑版全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、渐变主按钮、日志等宽详情、Enter/Esc 快捷键），覆盖重启确认、防火墙、启动失败、软件更新、内核升级、Node 运行时管理、精选插件、健康中心一键修复等全部场景。\n3. 手机版 2.3.1 真机离线引擎解压组件重写（参考 dsh-Go）：Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、全零页空洞、延迟目录 chmod、staging 原子切换与失败自动清理，修复首次启动「解压条目失败」问题；全部弹窗升级为 KkDialog。\n4. 两端「检查更新」全链路保持可用：GitHub Release + 国内 CDN update.json + Atom 回退，下载后强制 SHA-256 校验。"
+                    "version":  "3.15.0",
+                    "tag":  "v3.15.0",
+                    "name":  "KK Go v3.15.0 · 桌面 3.15.0（更新校验 fail-closed + 破甲跨端互通 + 内置手机 2.6.0）",
+                    "published_at":  "2026-12-31T13:41:24Z",
+                    "exe":  "KKGo-Setup-3.15.0.exe",
+                    "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.15.0/KKGo-Setup-3.15.0.exe",
+                    "sha256":  "aabd73f915f78025b56b676d90ee4e973082ddb7764c06ddefb9c93678a93e6c",
+                    "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.15.0/KKGo-Setup-3.15.0.exe.sha256",
+                    "size":  806628032,
+                    "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.15.0",
+                    "notes":  "1. 桌面端 3.15.0 正式安装包：之前只落在源码中的修复已全部编入——自动更新强制 fail-closed 校验（SHA-256 缺失、拉取失败、格式非法或与安装包不一致一律中止并删除已下载文件，新增 64 位 IsSha256Hex 校验）。\n2. 破甲工坊导出统一为跨端对象格式（kkgo-armor），导入兼容旧版裸数组与新版对象并合并收藏，与手机版 2.6.0 双向互通。\n3. 安装包内置手机版 2.6.0 APK（447 MB：破甲工坊 14 条内置提示词、Shizuku 高级权限控制台、跨端互通、安全加固），覆盖安装自动替换旧手机 APK。\n4. 延续 3.14.0 的重启服务进度过渡卡片、统一自绘 KkDialog 弹窗、手机离线引擎解压修复；本机已完成静默覆盖安装与启动验证。"
                 },
     "mobile":  {
                    "version":  "2.6.0",
                    "version_code":  12,
-                   "tag":  "v3.14.0",
+                   "tag":  "v3.15.0",
                    "name":  "KK Go 手机版 v2.6.0 · 破甲工坊 + Shizuku 高级权限控制台 + 跨端提示词互通 + 安全加固",
-                   "published_at":  "2026-12-31T13:02:25Z",
+                   "published_at":  "2026-12-31T13:41:24Z",
                    "apk":  "KKGo-Mobile-2.6.0.apk",
-                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.6.0.apk",
+                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.15.0/KKGo-Mobile-2.6.0.apk",
                    "sha256":  "990eff17177ae3e26b259f0bd972836b638322acd150d981d631a14de4734206",
-                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.6.0.apk.sha256",
+                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.15.0/KKGo-Mobile-2.6.0.apk.sha256",
                    "size":  447224184,
-                   "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-                   "notes":  "1. 新增「破甲工坊」：与电脑端同步的 14 条内置提示词，支持分类浏览、搜索、收藏、新建/编辑/删除自定义提示词、JSON 导入导出，以及一键填入当前对话输入框（支持 textarea 与 contenteditable，两种路径均有自动化测试）。\n2. 新增「Shizuku 高级权限控制台」：检测 Shizuku 安装/运行/授权状态，一键引导安装或申请授权；8 个只读快捷查询（系统信息、电池与内存、网络地址、前台界面、存储占用、已装应用、温度与进程、下载与相册）以及自由 ADB shell 命令输入；所有非只读命令默认二次确认，高风险命令（rm -rf / 卸载 / 清数据 / 重启等）额外警示；输出等宽可选中，支持复制与清空；超时 30 秒自动终止。\n3. 破甲工坊跨端数据互通：手机与电脑统一对象格式（prompts + favorites），兼容旧版裸数组导出；电脑端导入旧版数组/新版对象均可；字段长度与单次导入数量（500 条 / 2MB）有安全上限。\n4. 手机首页快捷入口扩展为 2×4（引擎中心 / 文件管理 / 破甲工坊 / Shizuku 权限 / 数据备份 / 快捷终端 / 引擎日志 / 后台保活），引擎页、设置页同步加入破甲工坊与 Shizuku 入口。\n5. 安全加固：系统更新强制 fail-closed（拿不到合法 64 位 SHA-256 一律中止并删包，不再跳过校验）；外部连接链接 kkgo:// 仅允许本机/局域网/组网地址并弹原生确认框，拒绝来源不明链接；外部打开链接仅允许 http/https/mailto/tel；WebView 关闭 file 访问、混合内容与第三方 Cookie；引擎日志全链路脱敏 token / sk- / Bearer；备份中的文本配置对 API Key、token、password、secret 等内容做<redacted>替换。\n6. 稳定性与安全细节：解压器限制单文件 1GB / 总量 8GB / 30 万文件防压缩炸弹，拒绝绝对路径与越界符号链接/硬链接；Shizuku 快捷命令危险检测支持压缩空白、换行、命令分隔符、rm 变体；修复启动/重试时暂存目录与旧运行时的清理；连接测试状态不再回显 token。\n7. 桌面端 3.14.0 源码同步修复自动更新 fail-closed 校验与破甲提示词导入导出互通；手机端 2.6.0 / versionCode 12，与 2.5.0 同一签名可直接覆盖安装，数据不丢。"
+                   "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.15.0",
+                   "notes":  "1. 新增「破甲工坊」：与电脑端同步的 14 条内置提示词，支持分类浏览、搜索、收藏、新建/编辑/删除自定义提示词、JSON 导入导出，以及一键填入当前对话输入框（支持 textarea 与 contenteditable，两种路径均有自动化测试）。\n2. 新增「Shizuku 高级权限控制台」：检测 Shizuku 安装/运行/授权状态，一键引导安装或申请授权；8 个只读快捷查询（系统信息、电池与内存、网络地址、前台界面、存储占用、已装应用、温度与进程、下载与相册）以及自由 ADB shell 命令输入；所有非只读命令默认二次确认，高风险命令（rm -rf / 卸载 / 清数据 / 重启等）额外警示；输出等宽可选中，支持复制与清空；超时 30 秒自动终止。\n3. 破甲工坊跨端数据互通：手机与电脑统一对象格式（prompts + favorites），兼容旧版裸数组导出；电脑端导入旧版数组/新版对象均可；字段长度与单次导入数量（500 条 / 2MB）有安全上限。\n4. 手机首页快捷入口扩展为 2×4（引擎中心 / 文件管理 / 破甲工坊 / Shizuku 权限 / 数据备份 / 快捷终端 / 引擎日志 / 后台保活），引擎页、设置页同步加入破甲工坊与 Shizuku 入口。\n5. 安全加固：系统更新强制 fail-closed（拿不到合法 64 位 SHA-256 一律中止并删包，不再跳过校验）；外部连接链接 kkgo:// 仅允许本机/局域网/组网地址并弹原生确认框，拒绝来源不明链接；外部打开链接仅允许 http/https/mailto/tel；WebView 关闭 file 访问、混合内容与第三方 Cookie；引擎日志全链路脱敏 token / sk- / Bearer；备份中的文本配置对 API Key、token、password、secret 等内容做\u003credacted\u003e替换。\n6. 稳定性与安全细节：解压器限制单文件 1GB / 总量 8GB / 30 万文件防压缩炸弹，拒绝绝对路径与越界符号链接/硬链接；Shizuku 快捷命令危险检测支持压缩空白、换行、命令分隔符、rm 变体；修复启动/重试时暂存目录与旧运行时的清理；连接测试状态不再回显 token。\n7. 桌面端 3.14.0 源码同步修复自动更新 fail-closed 校验与破甲提示词导入导出互通；手机端 2.6.0 / versionCode 12，与 2.5.0 同一签名可直接覆盖安装，数据不丢。"
                }
 }

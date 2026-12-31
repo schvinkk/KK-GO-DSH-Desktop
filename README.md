@@ -7,9 +7,9 @@
 [![Release](https://img.shields.io/github/v/release/schvinkk/KK-GO-DSH-Desktop?label=release)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
-[![version](https://img.shields.io/badge/version-v3.14.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)
+[![version](https://img.shields.io/badge/version-v3.15.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.15.0)
 
-**下载最新安装包**：[Releases · v3.14.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)（桌面版 `KKGo-Setup-3.14.0.exe`，手机版 `KKGo-Mobile-2.6.0.apk` 约 447 MB，内置本机运行引擎；均附 SHA-256）
+**下载最新安装包**：[Releases · v3.15.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.15.0)（桌面版 `KKGo-Setup-3.15.0.exe`，手机版 `KKGo-Mobile-2.6.0.apk` 约 447 MB，内置本机运行引擎；均附 SHA-256）
 
 ## 界面实拍（Windows 安装版 v3.9.0）
 
@@ -55,7 +55,7 @@
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.14.0.exe`（可对照 `.sha256` 校验）。
+1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.15.0.exe`（可对照 `.sha256` 校验）。
 2. 双击运行安装向导，选择安装目录（默认用户目录，无需管理员权限），可勾选开机自启。
 3. 首次启动会自动拉起本地服务并打开原生窗口；之后升级**直接双击新版安装包覆盖**，AppId 不变，会话、配置、API Key 全部保留；覆盖安装会自动清理旧版残留的 `fusion` 目录。
 4. 首次填入模型 API Key 或登录已配置的模型账号即可开聊；已配置过本机 DSH 的可一键导入。
@@ -119,7 +119,7 @@ app/docs/                       用户使用说明、更新记录与数字签名
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.14.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.15.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心），GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |
 | `app\runtime\node.exe` | 内置 Node.js v24.22.1 便携运行时（随包分发） |
@@ -190,7 +190,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版最新版本 **3.11.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.14.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.10.0)。
+- 桌面版最新版本 **3.15.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层 + 手机版 2.6.0 APK），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.15.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.15.0)。
+  - **v3.15.0**：把 3.14 工作树的桌面端修复正式编入安装包——自动更新强制 fail-closed（SHA-256 缺失、拉取失败、格式非法或不一致一律中止并删除已下载安装包）；破甲工坊导出统一跨端对象格式（`kkgo-armor`），导入兼容旧版裸数组与新版对象并合并收藏，与手机版 2.6.0 双向互通；安装包内置 `KKGo-Mobile-2.6.0.apk`（破甲工坊 / Shizuku 高级权限 / 跨端互通 / 安全加固）。
   - **v3.11.0**：新增「Node.js 运行时」独立升级/切换/回退（与 DSH 内核解耦、切换前兼容性自检）；手机版 v2.1.0 内置真实本机引擎（Ubuntu + Node + DSH + proot），支持本机运行 + 连接电脑双模式。
 - **v3.10.0**：免费模型插件开箱即用（内置 24 个插件模板：Our Free Model / TokenBank / XD Pool / WorkBuddy / NVIDIA NIM / 灵犀·Tabbit / 小开 Token 银行 等）；新增原生 Android 手机版 APK + 托盘一键「手机访问」局域网桥；精选插件页与首启文案同步更新。
 - **v3.9.1**：底部输入区彻底解锁——移除写死的 660px 宽度，输入卡跟随窗口自适应居中/收窄；模型胶囊放宽到 `min(340px, 46vw)` 完整显示模型名与强度（「极高/高/中/低」不再被挤没）；工具行支持自动换行；token-saver 胶囊收成单行 22px 并与状态条互不重叠；修复输入区盒模型溢出导致的横向滚动条；安装脚本自动注入版本号。
