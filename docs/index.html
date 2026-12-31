@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef2f7">
-  <meta name="description" content="KK Go v3.15.0：原生 DSH 界面 + 免费模型插件开箱即用 + 手机版 2.6.0 本机运行完整 DSH 引擎（破甲工坊 / Shizuku 高级权限 / 备份与局域网共享），Windows 安装包一键安装">
+  <meta name="description" content="KK Go v3.16.0：原生 DSH 界面 + 免费模型插件开箱即用 + 手机版 2.7.0 本机运行完整 DSH 引擎（破甲工坊 / Shizuku 高级权限 / 备份与局域网共享），Windows 安装包一键安装">
   <title>KK Go · 原生 DSH · 免费模型开箱即用 · 手机版 APK</title>
   <link rel="icon" type="image/png" href="icons/icon-64.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -36,24 +36,23 @@
     <header class="hero">
       <div class="logo"><img src="icons/brand-mark.png" alt="KK Go"></div>
       <div>
-        <h1>KK Go <span class="pill">v3.15.0 · 桌面版 3.15.0 + 手机版 2.6.0</span></h1>
+        <h1>KK Go <span class="pill">v3.16.0 · 桌面版 3.16.0 + 手机版 2.7.0</span></h1>
         <div class="sub">原生 DSH 界面 · 内核与 Node 运行时独立升级 · 手机端本机运行完整引擎</div>
       </div>
     </header>
 
     <section class="card">
-      <h2>v3.15.0 / 手机版 2.6.0 更新</h2>
+      <h2>v3.16.0 / 手机版 2.7.0 更新</h2>
       <ul>
-        <li><strong>桌面版 3.15.0 · 正式打包</strong>：之前只落在源码里的安全与互通修复现已编入安装包——自动更新 SHA-256 校验 fail-closed（缺失、拉取失败、格式非法或不一致一律中止并删除安装包）；破甲工坊导出统一跨端格式，与手机版 2.6.0 双向互通；安装包内置手机版 2.6.0 APK。</li>
-        <li><strong>手机版 2.6.0 · 破甲工坊</strong>：内置 14 条与电脑端同步的提示词，支持分类、搜索、收藏、自定义新建/编辑/删除、JSON 导入导出与一键填入当前对话；手机与电脑导出格式互通。</li>
-        <li><strong>手机版 2.6.0 · Shizuku 高级权限控制台</strong>：检测 Shizuku 安装/运行/授权状态，提供 8 个只读快捷查询与自由 ADB shell 输入，30 秒超时、输出可复制；所有非只读命令默认二次确认。</li>
+        <li><strong>桌面版 3.16.0 · 圆桌评审全部落地</strong>：修复 <code>stop</code> 被托盘自愈拉起、接管已有服务不开窗、PID 误杀风险；自动更新检查安装器退出码与下载大小、Node 运行时核对官方 SHA-256、内核版本号防注入、WebView2 失败回退浏览器；手机访问桥只绑定当前局域网 IP，防火墙拆分为本机回环与专用网络本地子网两条。</li>
+        <li><strong>手机版 2.7.0 · 安全再加固</strong>：原生 JS Bridge 只对 HTTPS 或本机/私网 HTTP 页面开放且逐方法复验；WebView 关闭 content 访问；Shizuku 超时递归结束整个子进程树并标记退出码可用性；授权页返回自动刷新；引擎常驻也能每日自动备份（启动稳定 5 分钟后触发）。</li>
+        <li><strong>手机版 2.6.0 · 破甲工坊 + Shizuku</strong>：14 条与电脑端同步的提示词（分类/搜索/收藏/自定义/导入导出/一键填入对话）；Shizuku 状态引导、8 个只读快捷查询与自由 ADB shell 输入，所有非只读命令默认二次确认。</li>
         <li><strong>手机版 2.5 / 2.4</strong>：浅色原生界面重做（四 Tab、Canvas 线性图标、DSH 窄屏适配）、数据与备份中心（自动备份 + 凭据内容级脱敏）、局域网共享、快捷终端、启动诊断、分享当前界面。</li>
-        <li><strong>桌面版 3.14.0</strong>：重启服务进度卡片不再卡死；全部系统弹窗升级为统一自绘对话框；内置手机版离线引擎与解压修复；桌面端自动更新强制 SHA-256 校验（fail-closed）。</li>
-        <li><strong>安全加固</strong>：手机端更新校验缺 SHA-256 一律中止；外部连接链接仅限本机/局域网/组网地址并弹确认；引擎日志全链路脱敏；WebView 收紧 file/混合内容/第三方 Cookie。</li>
+        <li><strong>安全基线</strong>：手机端与桌面端更新校验缺合法 SHA-256 一律中止并删包；外部连接链接仅限本机/局域网/组网地址并弹确认；引擎日志全链路脱敏。</li>
       </ul>
       <div class="btns">
         <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest">获取最新 Windows 安装包</a>
-        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.6.0.apk">下载手机版 2.6.0 APK</a>
+        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.7.0.apk">下载手机版 2.7.0 APK</a>
         <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop">查看 GitHub 仓库</a>
       </div>
     </section>
@@ -72,7 +71,7 @@
       <p>KK Go 属于 <strong>DeepSeek Harness（DSH）</strong> 生态，兼容所有 DSH 客户端与插件；仓库里的 <code>dsh-*</code> 系列开源项目同样面向整个 DSH 生态，不局限于某一款客户端。</p>
     </section>
 
-    <p class="note">安装提示：下载 <code>KKGo-Setup-3.15.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。</p>
+    <p class="note">安装提示：下载 <code>KKGo-Setup-3.16.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。</p>
   </main>
 </body>
 </html>

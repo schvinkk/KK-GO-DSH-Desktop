@@ -932,7 +932,10 @@ namespace DshGo
                     {
                         try
                         {
-                            task.Wait(30000);
+                            bool completed = task.Wait(30000);
+                            if (!completed) throw new TimeoutException("WebView2 初始化超时（30 秒）");
+                            if (task.IsFaulted) throw task.Exception.GetBaseException();
+                            if (IsDisposed) return;
                             Action navigate = delegate
                             {
                                 if (IsDisposed) return;
@@ -944,7 +947,21 @@ namespace DshGo
                             if (ctl.InvokeRequired) ctl.BeginInvoke(navigate);
                             else navigate();
                         }
-                        catch (Exception ex) { Program.Log("WebView2 导航失败: " + ex.Message); }
+                        catch (Exception ex)
+                        {
+                            Exception root = ex is AggregateException && ex.InnerException != null ? ex.InnerException : ex;
+                            Program.Log("WebView2 初始化/导航失败，回退默认浏览器: " + root.Message);
+                            try
+                            {
+                                if (!IsDisposed)
+                                    BeginInvoke(new Action(delegate
+                                    {
+                                        try { _ready = false; _webCtl = null; } catch { }
+                                    }));
+                            }
+                            catch { }
+                            try { FallbackToBrowser(_lastUrl); } catch { }
+                        }
                     });
                 }
                 catch (Exception ex)
@@ -1020,8 +1037,9 @@ namespace DshGo
                         if (method == "listDir") result = HandleListDir(StrOf(prm, "path"));
                         else if (method == "readFile") result = HandleReadFile(StrOf(prm, "path"));
                         else if (method == "writeFile") result = HandleWriteFile(StrOf(prm, "path"), StrOf(prm, "content"));
-                        else if (method == "runShell") result = HandleRunShell(StrOf(prm, "command"), StrOf(prm, "cwd"));
-                        else if (method == "http") result = HandleHttp(prm);
+                        // 安全收紧：原生桥即使未来接线，也绝不允许网页侧发起任意本机命令或 SSRF 请求
+                        else if (method == "runShell") result = Fail("桌面端已禁用网页桥的 runShell 能力");
+                        else if (method == "http") result = Fail("桌面端已禁用网页桥的 http 能力");
                         else result = Fail("未知桥接方法: " + method);
                         ReplyBridge(id, result);
                     }

@@ -29,7 +29,7 @@ namespace DshGo
         internal const string AppName = "KK Go";
         // 版本信息：build.ps1 在出包前会把这一段同步为 build.config.json 的版本，
         // 供「关于」「检查更新」显示与比对，确保用户看到的就是实际安装的版本。
-        internal const string AppVersion = "3.15.0";
+        internal const string AppVersion = "3.16.0";
         internal const string KernelVersion = "0.2.2-rc.5";
         /// <summary>当前托盘实例（更新中心 / 内核升级回调需要）。</summary>
         internal static TrayApp Tray;
@@ -110,6 +110,11 @@ namespace DshGo
                 return Path.Combine(AppDir, "runtime", "node_modules", "npm", "bin", "npm-cli.js");
             }
         }
+        internal static string GetProcessPathSafe(int pid)
+        {
+            try { var p = Process.GetProcessById(pid); if (p.HasExited) return ""; return p.MainModule.FileName; }
+            catch { return ""; }
+        }
         internal static bool IsOurNodePath(string path)
         {
             try
@@ -175,6 +180,19 @@ namespace DshGo
         }
         internal static string LogPath { get { return Path.Combine(CfgDir, "desktop.log"); } }
         internal static string PidPath { get { return Path.Combine(CfgDir, "desktop.pid"); } }
+        // 外部 `KK Go.exe stop` 写入的短期停服标记：托盘据此退出，不把服务退出当崩溃自愈
+        internal static bool TakeStopRequest()
+        {
+            try
+            {
+                string p = Path.Combine(CfgDir, "stop.requested");
+                if (!File.Exists(p)) return false;
+                bool fresh = (DateTime.UtcNow - File.GetLastWriteTimeUtc(p)).TotalSeconds < 20;
+                try { File.Delete(p); } catch { }
+                return fresh;
+            }
+            catch { return false; }
+        }
 
         /// <summary>
         /// 选一个默认数据目录。三条硬规则，逐条都不能破：
@@ -423,6 +441,7 @@ namespace DshGo
                 RepairProfileForPlugins();
                 Log("启动 " + AppName + " port=" + Port + " args=" + string.Join(",", args));
 
+                try { Program.TakeStopRequest(); } catch { } // 清掉上次异常残留的停服标记
                 var tray = new TrayApp(args);
                 Program.Tray = tray;
                 tray.Startup();
@@ -433,9 +452,16 @@ namespace DshGo
             }
         }
 
-        // 停止服务：按 pid 杀进程树
+        // 停止服务：按 pid 杀进程树（校验为本安装目录的 node.exe），并通知托盘退出。
         internal static void StopServiceAndExit()
         {
+            // 先写短期停服标记：托盘监控看到标记后会主动退出，不会把服务当“意外退出”自愈拉起
+            try
+            {
+                Directory.CreateDirectory(CfgDir);
+                File.WriteAllText(Path.Combine(CfgDir, "stop.requested"), DateTime.UtcNow.ToString("o"));
+            }
+            catch { }
             StopMobileBridgeFromPidFile();
             try
             {
@@ -444,44 +470,109 @@ namespace DshGo
                     int pid;
                     if (int.TryParse(File.ReadAllText(PidPath).Trim(), out pid) && pid > 0)
                     {
-                        var p = Process.GetProcessById(pid);
-                        // 必须杀整棵进程树：只杀 node 主进程会留下子进程继续占端口/文件句柄
-                        KillProcessTree(pid);
-                        Log("已停止服务进程树 pid=" + pid);
+                        if (IsOurServicePid(pid))
+                        {
+                            // 必须杀整棵进程树：只杀 node 主进程会留下子进程继续占端口/文件句柄
+                            KillProcessTree(pid);
+                            Log("已停止服务进程树 pid=" + pid);
+                        }
+                        else
+                        {
+                            Log("stop: 跳过非 KK Go 进程 pid=" + pid + "（镜像校验不通过）");
+                        }
                     }
-                    File.Delete(PidPath);
+                    try { File.Delete(PidPath); } catch { }
                 }
             }
             catch (Exception ex) { Log("stop 失败: " + ex.Message); }
+            // 等托盘主进程自行退出（最多 8 秒），超时则只结束与本程序同路径的托盘进程兜底
+            try
+            {
+                int me = Process.GetCurrentProcess().Id;
+                string selfExe = Path.GetFullPath(Process.GetCurrentProcess().MainModule.FileName);
+                for (int i = 0; i < 32; i++)
+                {
+                    bool any = false;
+                    foreach (var p in Process.GetProcessesByName(AppName))
+                    {
+                        try
+                        {
+                            if (p.Id == me) continue;
+                            string exe = Path.GetFullPath(p.MainModule.FileName);
+                            if (string.Equals(exe, selfExe, StringComparison.OrdinalIgnoreCase)) { any = true; break; }
+                        }
+                        catch { }
+                    }
+                    if (!any) break;
+                    Thread.Sleep(250);
+                }
+                foreach (var p in Process.GetProcessesByName(AppName))
+                {
+                    try
+                    {
+                        if (p.Id == me) continue;
+                        string exe = Path.GetFullPath(p.MainModule.FileName);
+                        if (!string.Equals(exe, selfExe, StringComparison.OrdinalIgnoreCase)) continue;
+                        p.Kill();
+                        Log("stop: 托盘进程未按期退出，已结束 pid=" + p.Id);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            try { if (File.Exists(Path.Combine(CfgDir, "stop.requested"))) File.Delete(Path.Combine(CfgDir, "stop.requested")); } catch { }
+        }
+
+        // 校验 PID 对应的进程确实是本安装目录内置 runtime\node.exe，避免 PID 复用时误杀其他程序
+        static bool IsOurServicePid(int pid)
+        {
+            try
+            {
+                var p = Process.GetProcessById(pid);
+                if (p.HasExited) return false;
+                return Program.IsOurNodePath(p.MainModule.FileName);
+            }
+            catch { return false; }
         }
 
         // 彻底关闭：杀掉 dsh 服务进程树 + 所有 KK Go 主进程（卸载器调用）。
         // 顺序很重要：先杀服务（它锁着 runtime\node.exe），再杀主进程。
         internal static void ShutdownEverything()
         {
+            try
+            {
+                Directory.CreateDirectory(CfgDir);
+                File.WriteAllText(Path.Combine(CfgDir, "stop.requested"), DateTime.UtcNow.ToString("o"));
+            }
+            catch { }
             StopMobileBridgeFromPidFile();
             try
             {
-                // 1) dsh 服务进程（独立 node.exe），连同其子孙一起杀
+                // 1) dsh 服务进程（独立 node.exe），校验镜像后连同其子孙一起杀
                 if (File.Exists(PidPath))
                 {
                     int pid;
-                    if (int.TryParse(File.ReadAllText(PidPath).Trim(), out pid) && pid > 0)
+                    if (int.TryParse(File.ReadAllText(PidPath).Trim(), out pid) && pid > 0 && IsOurServicePid(pid))
                         KillProcessTree(pid);
                     try { File.Delete(PidPath); } catch { }
                 }
 
-                // 2) 托盘主进程（可能开了多个安装实例），排除自己
+                // 2) 托盘主进程（可能开了多个安装实例），排除自己，且只结束与本程序同一路径的进程
                 int me = Process.GetCurrentProcess().Id;
+                string selfExe = "";
+                try { selfExe = Path.GetFullPath(Process.GetCurrentProcess().MainModule.FileName); } catch { }
                 foreach (var p in Process.GetProcessesByName(AppName))
                 {
                     try
                     {
                         if (p.Id == me) continue;
+                        string exe = Path.GetFullPath(p.MainModule.FileName);
+                        if (!string.Equals(exe, selfExe, StringComparison.OrdinalIgnoreCase)) continue;
                         KillProcessTree(p.Id);
                     }
                     catch { }
                 }
+                try { File.Delete(Path.Combine(CfgDir, "stop.requested")); } catch { }
                 Log("shutdown 完成");
             }
             catch (Exception ex) { Log("shutdown 失败: " + ex.Message); }
@@ -933,6 +1024,7 @@ namespace DshGo
         }
         volatile bool _stopping;
         volatile bool _manualRestart;
+        volatile bool _adopted;
         readonly object _svcLock = new object();
         long _logOffset;
         string _prevClientUrl = "";
@@ -946,6 +1038,7 @@ namespace DshGo
         Process _mobileBridge;
         int _mobileBridgePort;
         int _mobileBridgeTargetPort;
+        string _mobileBridgeBindHost = "";
 
         internal TrayApp(string[] args)
         {
@@ -1145,22 +1238,18 @@ namespace DshGo
             return HasClientUrl() && !IsPortOpen();
         }
 
-        // 以管理员权限添加内置 node 的入站放行规则
+        // 以管理员权限添加内置 node 的入站放行规则（复用安装器同款脚本，规则按回环/局域网分离）
         bool AddFirewallRuleElevated()
         {
             try
             {
                 string node = Program.NodeExe;
                 if (!File.Exists(node)) { Program.Log("找不到内置 node.exe，跳过防火墙修复"); return false; }
-                // 用 PowerShell 的 New-NetFirewallRule：单引号里的路径可以带空格，
-                // 整条命令用双引号包住交给 powershell 自己解析，避免多层转义出错。
-                string ps = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"New-NetFirewallRule " +
-                            "-DisplayName 'KK Go 内置运行时' -Direction Inbound -Program '" + node + "' " +
-                            "-Action Allow -Profile Any -ErrorAction Stop | Out-Null\"";
-                var psi = new ProcessStartInfo("powershell.exe", ps);
+                string script = Path.Combine(Program.AppDir, "tools", "add-firewall-rule.ps1");
+                if (!File.Exists(script)) { Program.Log("找不到 add-firewall-rule.ps1，跳过防火墙修复"); return false; }
+                var psi = new ProcessStartInfo("powershell.exe",
+                    "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + script + "\"");
                 // 必须 UseShellExecute=true：Verb="runas" 只有走 ShellExecute 才能触发 UAC。
-                // 顺带绕开了 ProcessStartInfo.EnvironmentVariables 的重复键缺陷（UseShellExecute
-                // 时 .NET 不会去字典化环境变量）。
                 psi.UseShellExecute = true;
                 psi.Verb = "runas";
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
@@ -1252,7 +1341,15 @@ namespace DshGo
         bool StartServiceCore()
         {
             Program.RepairProfileForPlugins();
-            if (IsPortOpen()) { Program.Log("端口已有服务，接管"); DshClient.SetServiceState(true, "服务在线 · :" + Program.Port); return true; }
+            _adopted = false;
+            if (IsPortOpen())
+            {
+                Program.Log("端口已有服务，接管");
+                _adopted = true;
+                DshClient.SetServiceState(true, "服务在线 · :" + Program.Port);
+                EnsureMobileBridge();
+                return true;
+            }
             // 端口被占用（netstat 判断，不受防火墙影响）→ 自动换空闲端口，避免 EADDRINUSE 起不来
             if (Program.IsPortBound(Program.Port))
             {
@@ -1551,7 +1648,22 @@ namespace DshGo
         // 崩溃自愈核心：服务意外退出 → 延迟自动重启；连续失败则提示用户
         void ServiceExited(NativeLauncher.ServiceProcess svc)
         {
+            // 命令行 `KK Go.exe stop` 请求：停止服务并退出托盘，绝不触发自愈重启
+            if (Program.TakeStopRequest())
+            {
+                _stopping = true;
+                _adopted = false;
+                Program.Log("收到外部 stop 请求：服务已停止，托盘退出");
+                ShowOnUi(delegate
+                {
+                    try { _tray.Visible = false; } catch { }
+                    try { _tray.Dispose(); } catch { }
+                    Application.Exit();
+                });
+                return;
+            }
             if (_stopping || _manualRestart) return;
+            if (_adopted) return; // 接管的外部服务没有本进程 watcher；防御性返回
             if (!ReferenceEquals(svc, _service)) return; // 已被手动重启/替换的旧进程，忽略
             // 启动阶段就已经失败并报过错：不再自愈重启，避免无限重启刷屏
             if (_startupFailed) { Program.Log("启动已失败，跳过自愈重启"); return; }
@@ -1815,6 +1927,7 @@ namespace DshGo
             try
             {
                 int pid = 0;
+                bool knownProcess = _service != null;
                 if (_service != null) { try { pid = _service.ProcessId; } catch { } }
                 if (pid <= 0)
                 {
@@ -1825,7 +1938,11 @@ namespace DshGo
                     }
                     catch { }
                 }
-                if (pid > 0) Program.KillProcessTree(pid);
+                // PID 文件可能过期并被系统复用：只有确认是本安装目录 node.exe 才结束进程树
+                bool pidOurs = pid > 0 && (knownProcess || Program.IsOurNodePath(Program.GetProcessPathSafe(pid)));
+                if (pidOurs) Program.KillProcessTree(pid);
+                else if (pid > 0) Program.Log("跳过非 KK Go 的 PID=" + pid + "（不结束其他程序）");
+                _adopted = false;
                 if (_service != null)
                 {
                     try { _service.Kill(); } catch { }
@@ -1858,7 +1975,7 @@ namespace DshGo
                 }
                 Program.ResetActualPort();
             }
-            finally { _stopping = false; }
+            finally { _adopted = false; _stopping = false; }
         }
 
         /// <summary>内核升级：停服务 → 备份旧 dsh → 换入新 dsh → 启动验证；失败自动回滚。</summary>
@@ -1995,7 +2112,7 @@ namespace DshGo
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 int waited = 0;
-                while (!_stopping && _service != null && !_service.HasExited)
+                while (!_stopping && (_adopted || (_service != null && !_service.HasExited)))
                 {
                     // 必须等 token 地址出现：dsh 根路径不带 token 会拒绝，
                     // 只探端口通会导致窗口打开是一片空白/错误页。
@@ -2003,6 +2120,21 @@ namespace DshGo
                     {
                         Program.Log("服务就绪，打开客户端窗口");
                         if (!DshClient.HasWindow) OpenWindow();
+                        return;
+                    }
+                    // 接管已有服务但本机日志里拿不到访问 token：给出明确处置入口，避免启动窗一直转圈
+                    if (_adopted && waited >= 15)
+                    {
+                        Program.Log("接管已有端口服务，但无法解析带 token 的访问地址");
+                        ShowOnUi(delegate
+                        {
+                            try { if (_splash != null && !_splash.IsDisposed) _splash.Close(); _splash = null; } catch { }
+                            var r = KkDialog.Show(_uiAnchor, "端口已有服务，但无法自动打开",
+                                "检测到端口 " + Program.Port + " 上已有 KK Go 服务在运行，但读不到它的访问令牌。\n\n" +
+                                "可以点「重启服务」让 KK Go 重新拉起并接管界面；如果该端口是其他程序占用的，请到健康中心检查。",
+                                "重启服务", "关闭", KkKind.Warning, null);
+                            if (r == DialogResult.Yes) RestartServiceConfirmed();
+                        });
                         return;
                     }
                     // 根据启动阶段更新进度窗文案
@@ -2246,7 +2378,8 @@ namespace DshGo
         {
             try
             {
-                if (_mobileBridge != null && !_mobileBridge.HasExited && _mobileBridgeTargetPort == Program.Port) return;
+                if (_mobileBridge != null && !_mobileBridge.HasExited && _mobileBridgeTargetPort == Program.Port
+                    && string.Equals(_mobileBridgeBindHost, GetLanIp(), StringComparison.OrdinalIgnoreCase)) return;
                 StopMobileBridge();
                 string script = Path.Combine(Program.AppDir, "mobile", "kkgo-mobile-bridge.cjs");
                 string node = Program.NodeExe;
@@ -2261,7 +2394,10 @@ namespace DshGo
                     if (!Program.IsPortBound(p)) { port = p; break; }
                 }
                 if (port == 0) { Program.Log("手机访问桥找不到空闲端口"); return; }
-                var psi = new ProcessStartInfo(node, "\"" + script + "\" " + port + " " + Program.Port);
+                // 只绑定当前局域网 IP（无局域网地址时退回 127.0.0.1，不暴露到所有网卡）
+                string bindHost = GetLanIp();
+                if (string.IsNullOrEmpty(bindHost)) bindHost = "127.0.0.1";
+                var psi = new ProcessStartInfo(node, "\"" + script + "\" " + port + " " + Program.Port + " " + bindHost);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
@@ -2271,8 +2407,9 @@ namespace DshGo
                 _mobileBridge = p2;
                 _mobileBridgePort = port;
                 _mobileBridgeTargetPort = Program.Port;
+                _mobileBridgeBindHost = bindHost;
                 try { File.WriteAllText(Path.Combine(Program.AppDir, "mobile-bridge.pid"), p2.Id.ToString()); } catch { }
-                Program.Log("手机访问桥已启动 pid=" + p2.Id + " 监听=" + port + " -> 127.0.0.1:" + Program.Port);
+                Program.Log("手机访问桥已启动 pid=" + p2.Id + " 监听=" + bindHost + ":" + port + " -> 127.0.0.1:" + Program.Port);
             }
             catch (Exception ex) { Program.Log("启动手机访问桥失败: " + ex.Message); }
         }
@@ -2283,6 +2420,7 @@ namespace DshGo
             _mobileBridge = null;
             _mobileBridgePort = 0;
             _mobileBridgeTargetPort = 0;
+            _mobileBridgeBindHost = "";
             Program.StopMobileBridgeFromPidFile();
         }
 

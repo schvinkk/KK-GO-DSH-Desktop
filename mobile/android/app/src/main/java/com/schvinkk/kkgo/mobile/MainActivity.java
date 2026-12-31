@@ -116,7 +116,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.6.0";
+    private static final String APP_VERSION = "2.7.0";
+    private static final int APP_VERSION_CODE = 13;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final int TAB_CHAT = 0;
@@ -146,7 +147,7 @@ public class MainActivity extends Activity {
     private final KkIconView[] navIcons = new KkIconView[4];
     private final TextView[] navLabels = new TextView[4];
     private int currentTab = TAB_CHAT;
-    private boolean webActive = false;
+    private volatile boolean webActive = false;
 
     private ScrollView setupView;
     private FrameLayout webContainer;
@@ -174,7 +175,8 @@ public class MainActivity extends Activity {
     private TextView errorText;
 
     private SharedPreferences prefs;
-    private String currentUrl = "";
+    private volatile String currentUrl = "";
+    private volatile String webPageUrl = "";
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingPermissionRequest;
     private boolean webCreated = false;
@@ -261,6 +263,7 @@ public class MainActivity extends Activity {
     private boolean backupBusy = false;
     private boolean autoBackupRunning = false;
     private long lastAutoBackupCheck = 0L;
+    private long engineReadyAt = 0L;
     private LinearLayout backupProgressPanel;
     private ProgressBar backupProgressBar;
     private TextView backupProgressText;
@@ -308,7 +311,7 @@ public class MainActivity extends Activity {
             "  if (window.__kkgoMobileInjected) return;\n" +
             "  window.__kkgoMobileInjected = true;\n" +
             "  window.KKGoMobile = {\n" +
-            "    version: '2.6.0',\n" +
+            "    version: '2.7.0',\n" +
             "    attach: function(){\n" +
             "      var el = document.querySelector('input[type=file]');\n" +
             "      if (!el) return false;\n" +
@@ -538,6 +541,29 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    /**
+     * 原生 JS Bridge 只允许在受信任页面（HTTPS，或本机/私有网段 HTTP）中调用。
+     * 公网明文 HTTP 页面不注入能力；桥方法内部仍会逐个再次校验，避免页面跳转后被带走。
+     */
+    private boolean isBridgeTrustedCall() {
+        if (!webActive) return false;
+        String page = webPageUrl;
+        if (TextUtils.isEmpty(page)) page = currentUrl;
+        return isTrustedWebUrl(currentUrl) && isTrustedWebUrl(page);
+    }
+
+    private static boolean isTrustedWebUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            if ("https".equals(scheme)) return u.getHost() != null && !u.getHost().isEmpty();
+            if ("http".equals(scheme)) return isPrivateConnectUrl(url);
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     /** 仅接受 http/https 且主机为本机、私有网段或组网（CGNAT 100.64/10）IP 字面量的连接地址。 */
     private static boolean isPrivateConnectUrl(String url) {
         try {
@@ -684,7 +710,7 @@ public class MainActivity extends Activity {
                 "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
         col.addView(homeQuickSection, KkUi.lpMatchWrap());
 
-        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 12", 11, KkUi.TEXT_DIM, false);
+        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build " + APP_VERSION_CODE, 11, KkUi.TEXT_DIM, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
         flp.topMargin = dp(22);
@@ -1295,6 +1321,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     localStarting = false;
+                    engineReadyAt = System.currentTimeMillis();
                     engineErrorText = "";
                     engineExitText = "";
                     enginePhaseText = "服务已就绪";
@@ -1488,7 +1515,7 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("User-Agent", "KKGoMobile/1.0");
+                conn.setRequestProperty("User-Agent", "KKGoMobile/" + APP_VERSION);
                 int code = conn.getResponseCode();
                 if (code >= 200 && code < 400) {
                     result = "连接成功（HTTP " + code + "），可以进入。";
@@ -2969,7 +2996,7 @@ public class MainActivity extends Activity {
         LinearLayout aboutTexts = KkUi.column(this);
         aboutTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         aboutTexts.addView(KkUi.text(this, "KK Go 手机版", 16, KkUi.TEXT, true));
-        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build 11 · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
+        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build " + APP_VERSION_CODE + " · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams vslp = KkUi.lpMatchWrap();
         vslp.topMargin = dp(3);
         aboutTexts.addView(verSub, vslp);
@@ -2989,7 +3016,7 @@ public class MainActivity extends Activity {
         aboutCard.addView(kv1, kv1lp);
         aboutCard.addView(KkUi.infoRow(this, "Node.js / Python",
                 KkUi.valueText(this, LocalEngine.NODE_VERSION + " / 3.12")));
-        aboutCard.addView(KkUi.infoRow(this, "应用版本", KkUi.valueText(this, "v" + APP_VERSION + " (11)")));
+        aboutCard.addView(KkUi.infoRow(this, "应用版本", KkUi.valueText(this, "v" + APP_VERSION + " (" + APP_VERSION_CODE + ")")));
 
         LinearLayout aboutBtns = KkUi.row(this);
         LinearLayout.LayoutParams ablp = KkUi.lpMatchWrap();
@@ -3162,7 +3189,7 @@ public class MainActivity extends Activity {
             LocalEngine eng = LocalEngine.get(this);
             StringBuilder sb = new StringBuilder();
             sb.append("=== KK Go 手机版诊断信息 ===\n");
-            sb.append("应用版本：v").append(APP_VERSION).append(" (Build 11)\n");
+            sb.append("应用版本：v").append(APP_VERSION).append(" (Build ").append(APP_VERSION_CODE).append(")\n");
             sb.append("设备：").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                     .append(" · Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
             sb.append("CPU 架构：").append(TextUtils.join(", ", Build.SUPPORTED_ABIS)).append("\n");
@@ -3731,7 +3758,10 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (now - BackupManager.lastAutoAt(this) < 24L * 3600_000L) return;
         LocalEngine eng = LocalEngine.get(this);
-        if (!eng.isExtracted() || eng.isStarting() || eng.isRunning()) return;
+        if (!eng.isExtracted() || eng.isStarting() || localStarting) return;
+        // 引擎运行中也可做每日备份：启动后先稳定运行 5 分钟再快照，避免刚启动写配置时内容不一致；
+        // 停止引擎后会立刻触发一次（由 stopLocalEngine 调度），不再强依赖 Activity 存活时手动停止。
+        if (eng.isRunning() && engineReadyAt > 0 && now - engineReadyAt < 5L * 60_000L) return;
         if (now - lastAutoBackupCheck < 60_000L) return;
         lastAutoBackupCheck = now;
         autoBackupRunning = true;
@@ -4927,7 +4957,12 @@ public class MainActivity extends Activity {
                 }
                 appendShizuku(fres.output);
                 if (!fres.output.endsWith("\n")) appendShizuku("\n");
-                String status = fres.timedOut ? "超时已终止（30 秒）" : ("退出码 " + fres.exitCode);
+                String status;
+                if (!fres.exitCodeKnown) {
+                    status = fres.timedOut ? "超时已终止（30 秒，已清理子进程）" : "命令已结束（退出码不可用）";
+                } else {
+                    status = fres.timedOut ? "超时已终止（30 秒，已清理子进程）" : ("退出码 " + fres.exitCode);
+                }
                 appendShizuku("[" + status + " · " + fres.elapsedMs + " ms]\n");
                 if (shizukuOutputMeta != null) {
                     shizukuOutputMeta.setText(status + " · " + String.format(Locale.US, "%.2f s", fres.elapsedMs / 1000f));
@@ -5149,7 +5184,19 @@ public class MainActivity extends Activity {
     }
 
     private void openWeb(String url) {
+        if (TextUtils.isEmpty(url)) return;
+        String scheme = "";
+        try {
+            Uri u = Uri.parse(url);
+            scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+        }
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            toast("只支持打开 http/https 地址");
+            return;
+        }
         currentUrl = url;
+        webPageUrl = url;
         if (!webCreated) {
             buildWebScreen();
         }
@@ -5454,7 +5501,7 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
-        s.setAllowContentAccess(true);
+        s.setAllowContentAccess(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
@@ -5467,7 +5514,7 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         String ua = s.getUserAgentString();
         if (ua != null && !ua.contains("KKGoMobile")) {
-            s.setUserAgentString(ua + " KKGoMobile/2.6");
+            s.setUserAgentString(ua + " KKGoMobile/" + APP_VERSION);
         }
 
         CookieManager cm = CookieManager.getInstance();
@@ -5479,6 +5526,8 @@ public class MainActivity extends Activity {
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                webPageUrl = url == null ? "" : url;
+                webActive = !TextUtils.isEmpty(webPageUrl);
                 if (progressBar != null) {
                     progressBar.setVisibility(View.VISIBLE);
                     progressBar.setProgress(5);
@@ -5498,8 +5547,12 @@ public class MainActivity extends Activity {
                     progressBar.setVisibility(View.GONE);
                 }
                 CookieManager.getInstance().flush();
-                applyPageTheme(view);
-                view.evaluateJavascript(INJECT_JS, null);
+                webPageUrl = url == null ? "" : url;
+                boolean trusted = isTrustedWebUrl(webPageUrl);
+                if (trusted) {
+                    applyPageTheme(view);
+                    view.evaluateJavascript(INJECT_JS, null);
+                }
                 statusDot.setBackground(KkUi.round(MainActivity.this, OK, 99));
                 hostText.setTextColor(KkUi.TEXT_SUB);
             }
@@ -6474,6 +6527,8 @@ public class MainActivity extends Activity {
             }
         }
         resumeUpdateDownloadState();
+        // 从 Shizuku 授权页/安装页返回时强制刷新一次，避免状态停留在“未授权”
+        refreshShizukuUi();
         // 从后台/系统设置返回后刷新本机引擎状态（例如刚授权完文件访问或引擎已在后台启动完成）
         try {
             LocalEngine eng = LocalEngine.get(this);
@@ -6566,6 +6621,7 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public String getInfo() {
+            if (!isBridgeTrustedCall()) return "{}";
             String model = Build.MANUFACTURER + " " + Build.MODEL;
             String ver = APP_VERSION;
             try {
@@ -6579,11 +6635,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void toast(String msg) {
+            if (!isBridgeTrustedCall()) return;
             ui.post(() -> Toast.makeText(MainActivity.this, safe(msg), Toast.LENGTH_SHORT).show());
         }
 
         @JavascriptInterface
         public void copyText(String text) {
+            if (!isBridgeTrustedCall()) return;
             ui.post(() -> {
                 ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null) {
@@ -6595,6 +6653,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void shareText(String text, String title) {
+            if (!isBridgeTrustedCall()) return;
             ui.post(() -> {
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType("text/plain");
@@ -6610,6 +6669,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void vibrate(int ms) {
+            if (!isBridgeTrustedCall()) return;
             try {
                 Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
                 if (v != null && v.hasVibrator()) {
@@ -6622,6 +6682,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void saveFile(String name, String mime, String base64) {
+            if (!isBridgeTrustedCall()) return;
             try {
                 if (base64 == null) {
                     toast("保存失败：文件内容为空");
@@ -6640,11 +6701,13 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openExternal(String url) {
+            if (!isBridgeTrustedCall()) return;
             ui.post(() -> MainActivity.this.openExternal(url));
         }
 
         @JavascriptInterface
         public void armorResult(String ok) {
+            if (!isBridgeTrustedCall()) return;
             final boolean success = "1".equals(ok) || "true".equalsIgnoreCase(String.valueOf(ok));
             ui.post(() -> MainActivity.this.onArmorInjectResult(success));
         }

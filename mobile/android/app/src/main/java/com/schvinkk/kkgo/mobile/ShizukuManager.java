@@ -57,16 +57,22 @@ final class ShizukuManager {
         final int exitCode;
         final boolean timedOut;
         final long elapsedMs;
+        final boolean exitCodeKnown;
 
         Result(String output, int exitCode, boolean timedOut, long elapsedMs) {
+            this(output, exitCode, timedOut, elapsedMs, true);
+        }
+
+        Result(String output, int exitCode, boolean timedOut, long elapsedMs, boolean exitCodeKnown) {
             this.output = output == null ? "" : output;
             this.exitCode = exitCode;
             this.timedOut = timedOut;
             this.elapsedMs = elapsedMs;
+            this.exitCodeKnown = exitCodeKnown;
         }
 
         boolean isSuccess() {
-            return !timedOut && exitCode == 0;
+            return !timedOut && exitCodeKnown && exitCode == 0;
         }
     }
 
@@ -244,6 +250,8 @@ final class ShizukuManager {
         }
         int timeout = Math.max(1000, Math.min(timeoutMs <= 0 ? 30000 : timeoutMs, 120000));
         long startedAt = System.currentTimeMillis();
+        String taskId = Long.toHexString(System.nanoTime());
+        String pidFile = "/data/local/tmp/kkgo-shizuku-" + taskId + ".pid";
         IRemoteProcess proc = null;
         ParcelFileDescriptor outFd = null;
         ParcelFileDescriptor errFd = null;
@@ -253,7 +261,9 @@ final class ShizukuManager {
             if (binder == null) throw new IOException("Shizuku binder 不可用");
             IShizukuService service = IShizukuService.Stub.asInterface(binder);
             if (service == null) throw new IOException("Shizuku 服务不可用");
-            proc = service.newProcess(new String[]{"sh", "-c", cmd}, null, null);
+            // 记录远端 sh 的 PID（退出时自动清理），超时后据此递归结束整棵子进程树，避免残留进程。
+            String wrapped = "trap 'rm -f " + pidFile + "' 0; echo $$ > " + pidFile + "; " + cmd;
+            proc = service.newProcess(new String[]{"sh", "-c", wrapped}, null, null);
             if (proc == null) throw new IOException("Shizuku 服务未能创建进程（服务端可能不支持 newProcess）");
             try {
                 outFd = proc.getInputStream();
@@ -291,18 +301,22 @@ final class ShizukuManager {
                 finished = waitAlive(proc, timeout);
             }
             int exitCode;
+            boolean exitCodeKnown = true;
             if (finished) {
                 try {
                     exitCode = proc.exitValue();
                 } catch (Throwable e) {
-                    exitCode = EXIT_SUCCESS_FALLBACK;
+                    exitCode = EXIT_FAILURE;
+                    exitCodeKnown = false;
                 }
             } else {
                 try {
                     proc.destroy();
                 } catch (Throwable ignored) {
                 }
+                cleanupTimedOutTree(service, pidFile);
                 exitCode = EXIT_TIMEOUT;
+                exitCodeKnown = false;
             }
             if (outDrain != null) outDrain.join(READER_JOIN_TIMEOUT_MS);
             if (errDrain != null) errDrain.join(READER_JOIN_TIMEOUT_MS);
@@ -321,7 +335,7 @@ final class ShizukuManager {
                 if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
                 sb.append("[输出超过 256KB，已截断]");
             }
-            return new Result(sb.toString(), exitCode, !finished, System.currentTimeMillis() - startedAt);
+            return new Result(sb.toString(), exitCode, !finished, System.currentTimeMillis() - startedAt, exitCodeKnown);
         } catch (IOException e) {
             throw e;
         } catch (Throwable e) {
@@ -336,6 +350,37 @@ final class ShizukuManager {
                 } catch (Throwable ignored) {
                 }
             }
+        }
+    }
+
+    /**
+     * 命令超时后，通过同一 Shizuku 服务起一个短命清理脚本：读取包装 shell 写入的 PID，
+     * 递归遍历 /proc/<pid>/task/<pid>/children 先 TERM 再 KILL，最后删除 PID 文件。
+     * 清理进程自身有 1.5 秒上限，不阻塞界面返回。
+     */
+    private static void cleanupTimedOutTree(IShizukuService service, String pidFile) {
+        try {
+            String script = "p=$(cat '" + pidFile + "' 2>/dev/null); "
+                    + "if [ -n \"$p\" ]; then "
+                    + "kt() { for c in $(cat /proc/$1/task/$1/children 2>/dev/null); do kt $c; done; kill -TERM $1 2>/dev/null; }; "
+                    + "kt $p; sleep 1; "
+                    + "kk() { for c in $(cat /proc/$1/task/$1/children 2>/dev/null); do kk $c; done; kill -KILL $1 2>/dev/null; }; "
+                    + "kk $p; fi; rm -f '" + pidFile + "' >/dev/null 2>&1";
+            IRemoteProcess cleaner = service.newProcess(new String[]{"sh", "-c", script}, null, null);
+            if (cleaner == null) return;
+            try {
+                try {
+                    cleaner.waitForTimeout(1500, TimeUnit.MILLISECONDS.name());
+                } catch (Throwable ignored) {
+                    waitAlive(cleaner, 1000);
+                }
+            } finally {
+                try {
+                    cleaner.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 

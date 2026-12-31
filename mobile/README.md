@@ -1,6 +1,14 @@
-# KK Go 手机版（原生 Android APK v2.6.0）
+# KK Go 手机版（原生 Android APK v2.7.0）
 
 > 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。APK 直接内置 Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
+
+## v2.7.0：圆桌评审剩余安全与稳定性修复（versionCode 13）
+
+- **原生 JS Bridge 收权**：`KKGoNative` 各方法执行前统一校验当前页面与连接地址，只有 HTTPS 或本机/私网 HTTP 页面可调用；公网明文 HTTP 页面不注入主题与脚本；`openExternal` 仅允许 `http/https/mailto/tel`。
+- **WebView 再收紧**：关闭 `setAllowContentAccess(false)`（此前仅关 file 访问）；Bridge/版本号统一读取构建版本（2.7.0 / Build 13）。
+- **Shizuku 超时清理**：命令包装记录远端 sh PID（退出自动清理），超时后递归遍历 `/proc/<pid>/task/<pid>/children` 先 TERM 再 KILL 整棵子进程树并删除 PID 文件；`Result.exitCodeKnown` 区分「真实失败退出码」与「查询不到退出码」，界面不再把查询失败显示为 `-1`；从系统授权页返回自动刷新 Shizuku 状态。
+- **自动备份双触发**：不再强依赖引擎停止——引擎启动稳定运行 5 分钟后即可触发每日自动备份（停止时仍立即触发），继续保留文本配置内容级凭据脱敏与解压安全上限。
+- **沿用 2.6.0 安全基线**：更新校验 fail-closed、深链仅私网并弹确认、引擎日志脱敏、破甲工坊跨端互通、危险命令二次确认。
 
 ## v2.6.0：破甲工坊 + Shizuku 高级权限控制台 + 安全加固
 
@@ -37,7 +45,7 @@
 
 ### 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.6.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
+1. 安装 `dist/KKGo-Mobile-2.7.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
 2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
 4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
@@ -84,10 +92,12 @@
 ## 构建
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.6.0 -VersionCode 12
+pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.7.0 -VersionCode 13
 ```
 
-产物输出到 `dist/KKGo-Mobile-2.6.0.apk` 与 `.sha256`。
+产物输出到 `dist/KKGo-Mobile-2.7.0.apk` 与 `.sha256`。
+
+> 仓库体积说明：`offline-rootfs.bin`（304 MB）与 `dsh-runtime.bin`（131 MB）超过 GitHub 单文件 100 MB 限制，不随 git 源码提交；源码与其余素材均已入库，核心引擎素材可直接从 Release 的 APK 资产或构建机 `android/app/src/main/assets/` 获取。
 
 ## Shizuku 使用前提
 

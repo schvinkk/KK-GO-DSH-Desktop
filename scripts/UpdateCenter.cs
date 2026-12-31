@@ -566,6 +566,22 @@ namespace DshGo
                         catch (Exception ex) { last = ex; }
                     }
                     if (!downloaded) { error = "下载 Node " + version + " 失败：" + (last != null ? last.Message : "文件不完整"); return false; }
+                    report("正在校验 Node 安装包 SHA-256…");
+                    string expectedNodeSha;
+                    try { expectedNodeSha = FetchNodeSha256(version, file); }
+                    catch (Exception shaEx)
+                    {
+                        try { if (File.Exists(zip)) File.Delete(zip); } catch { }
+                        error = "无法获取 Node 官方 SHA-256 校验值，已中止安装：" + shaEx.Message;
+                        return false;
+                    }
+                    string actualNodeSha = ComputeFileSha(zip);
+                    if (string.IsNullOrEmpty(expectedNodeSha) || !string.Equals(actualNodeSha, expectedNodeSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { if (File.Exists(zip)) File.Delete(zip); } catch { }
+                        error = "Node 安装包 SHA-256 校验失败，已中止安装";
+                        return false;
+                    }
                     report("正在解压 Node " + version + "…");
                     System.IO.Compression.ZipFile.ExtractToDirectory(zip, extractDir);
                     string[] found = Directory.GetFiles(extractDir, "node.exe", SearchOption.AllDirectories);
@@ -671,10 +687,45 @@ namespace DshGo
             catch (Exception ex) { detail = ex.Message; return false; }
         }
 
+        static string FetchNodeSha256(string version, string fileName)
+        {
+            string[] urls = new string[]
+            {
+                "https://npmmirror.com/mirrors/node/" + version + "/SHASUMS256.txt",
+                "https://nodejs.org/dist/" + version + "/SHASUMS256.txt"
+            };
+            Exception last = null;
+            foreach (string u in urls)
+            {
+                try
+                {
+                    string txt = Aurora.HttpGet(u, 15000, "text/plain", null);
+                    if (string.IsNullOrEmpty(txt)) continue;
+                    var m = Regex.Match(txt, "(?m)^([0-9a-fA-F]{64})\\s+\\*?" + Regex.Escape(fileName) + "\\s*$");
+                    if (m.Success) return m.Groups[1].Value.ToLowerInvariant();
+                    last = new Exception("校验文件中没有 " + fileName + " 的记录");
+                }
+                catch (Exception ex) { last = ex; }
+            }
+            throw last ?? new Exception("校验文件为空");
+        }
+
+        static string ComputeFileSha(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder();
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
         static void DownloadTo(string url, string dest)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "KKGo-HyperOS/3.10";
+            req.UserAgent = "KKGo-HyperOS/3.16";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
@@ -719,7 +770,8 @@ namespace DshGo
             {
                 foreach (var kv in versions.Keys)
                 {
-                    if (string.IsNullOrEmpty(kv)) continue;
+                    // 只接受严格的 semver 版本号，避免镜像返回异常字符串后被拼进后续命令/路径
+                    if (!IsValidKernelVersion(kv)) continue;
                     var kc = new KernelChoice();
                     kc.Version = kv;
                     List<string> t;
@@ -729,6 +781,12 @@ namespace DshGo
             }
             list.Sort(delegate (KernelChoice a, KernelChoice b) { return CompareVersion(b.Version, a.Version); });
             return list;
+        }
+
+        internal static bool IsValidKernelVersion(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return false;
+            return Regex.IsMatch(version, "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$");
         }
 
         internal static int CompareVersion(string a, string b)
@@ -839,6 +897,11 @@ namespace DshGo
             try
             {
                 Program.Log("内核升级: 开始准备 " + version);
+                if (!KernelCatalog.IsValidKernelVersion(version))
+                {
+                    error = "内核版本号不合法：" + version;
+                    return null;
+                }
                 string node = Program.NodeExe;
                 string npmCli = Program.NpmCli;
                 if (!File.Exists(node) || !File.Exists(npmCli))
@@ -888,7 +951,7 @@ namespace DshGo
                     if (Directory.Exists(newBrand)) Directory.Delete(newBrand, true);
                     CopyDir(oldBrand, newBrand, false);
                 }
-                string brandVer = "3.4.0";
+                string brandVer = Program.AppVersion;
                 string brandPkg = Path.Combine(newBrand, "package.json");
                 if (File.Exists(brandPkg))
                 {
@@ -1542,9 +1605,15 @@ namespace DshGo
                 Aurora.OpenUrl(rel.ReleasePageUrl);
                 return;
             }
+            if (!IsSafeFileName(exe.Name) || !IsHttpsUrl(exe.Url))
+            {
+                KkDialog.Error(this, "软件更新", "更新资产名称或下载地址不安全，已中止更新。", null);
+                return;
+            }
             AssetInfo shaAsset = null;
             foreach (var a in rel.Assets)
                 if (a.Name != null && a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)) { shaAsset = a; break; }
+            if (shaAsset != null && (!IsSafeFileName(shaAsset.Name) || !IsHttpsUrl(shaAsset.Url))) shaAsset = null;
             string expectedSha = IsSha256Hex(exe.Sha256) ? exe.Sha256.Trim().ToLowerInvariant() : "";
             var confirm = KkDialog.Show(this, "安装软件更新 v" + rel.Tag.TrimStart('v', 'V'),
                 "即将下载并安装：\n" + exe.Name +
@@ -1554,9 +1623,21 @@ namespace DshGo
 
             _btnSwInstall.Enabled = false;
             _btnSwCheck.Enabled = false;
-            string dir = Path.Combine(Path.GetTempPath(), "KKGoUpdate");
-            try { Directory.CreateDirectory(dir); } catch { }
+            string dir = Path.Combine(Program.AppDir, ".kkgo", "update-cache");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                foreach (string old in Directory.GetFiles(dir)) { try { File.Delete(old); } catch { } }
+            }
+            catch { }
             string file = Path.Combine(dir, exe.Name);
+            if (!IsInsideDir(dir, file))
+            {
+                _btnSwInstall.Enabled = true;
+                _btnSwCheck.Enabled = true;
+                KkDialog.Error(this, "软件更新", "更新文件路径越界，已中止更新。", null);
+                return;
+            }
             _lblSwStatus.Text = "开始下载 " + exe.Name + " …";
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -1606,14 +1687,24 @@ namespace DshGo
                     }
                     UI(delegate
                     {
-                        _lblSwStatus.Text = "校验通过 ✓ 正在启动安装程序…KK Go 将自动关闭并重新打开。";
+                        // 写批处理：用引号与参数逐步执行，检查安装器退出码；失败时保留安装包并记录结果，不自动重启旧窗口
+                        string resultFile = Path.Combine(dir, "apply-result.txt");
+                        string targetExe = Path.Combine(Program.AppDir, "KK Go.exe");
                         string cmdFile = Path.Combine(dir, "kkgo-apply-update.cmd");
                         string script =
                             "@echo off\r\n" +
+                            "chcp 65001 >nul\r\n" +
                             "\"" + file + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\n" +
-                            "timeout /t 2 /nobreak >nul\r\n" +
-                            "start \"\" \"" + Path.Combine(Program.AppDir, "KK Go.exe") + "\"\r\n";
+                            "set \"KKGO_EXIT=%ERRORLEVEL%\"\r\n" +
+                            "if not \"%KKGO_EXIT%\"==\"0\" (\r\n" +
+                            "  echo FAILED exit=%KKGO_EXIT% > \"" + resultFile + "\"\r\n" +
+                            "  exit /b %KKGO_EXIT%\r\n" +
+                            ")\r\n" +
+                            "del /f /q \"" + file + "\" >nul 2>&1\r\n" +
+                            "echo OK > \"" + resultFile + "\"\r\n" +
+                            "if exist \"" + targetExe + "\" start \"\" \"" + targetExe + "\"\r\n";
                         File.WriteAllText(cmdFile, script, new UTF8Encoding(false));
+                        _lblSwStatus.Text = "校验通过，正在启动安装程序…KK Go 将自动关闭并重新打开。";
                         var psi = new ProcessStartInfo("cmd.exe", "/c \"" + cmdFile + "\"");
                         psi.UseShellExecute = false;
                         psi.CreateNoWindow = true;
@@ -1645,6 +1736,31 @@ namespace DshGo
             if (s == null) return false;
             string v = s.Trim();
             return Regex.IsMatch(v, "^[0-9a-fA-F]{64}$");
+        }
+
+        static bool IsSafeFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+            if (name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0 || name.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+            return string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal);
+        }
+
+        static bool IsHttpsUrl(string url)
+        {
+            Uri u;
+            return !string.IsNullOrEmpty(url) && Uri.TryCreate(url, UriKind.Absolute, out u) && string.Equals(u.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsInsideDir(string dir, string file)
+        {
+            try
+            {
+                string root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(file);
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
 
         static string ComputeFileSha256(string path)
@@ -1722,17 +1838,20 @@ namespace DshGo
         static void DownloadFile(string url, string dest, long expectedSize, Action<long, long> progress)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "KKGo-HyperOS/3.4";
+            req.UserAgent = "KKGo-HyperOS/3.16";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
+            long got = 0;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (var s = resp.GetResponseStream())
             using (var fs = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 long total = resp.ContentLength > 0 ? resp.ContentLength : expectedSize;
+                if (expectedSize > 0 && resp.ContentLength > 0 && resp.ContentLength != expectedSize)
+                    throw new Exception("服务器返回大小与发布信息不一致（" + resp.ContentLength + " != " + expectedSize + "）");
                 byte[] buf = new byte[65536];
-                long got = 0; int lastPct = -1;
+                int lastPct = -1;
                 int n;
                 while ((n = s.Read(buf, 0, buf.Length)) > 0)
                 {
@@ -1744,6 +1863,11 @@ namespace DshGo
                         if (pct != lastPct) { lastPct = pct; progress(got, total); }
                     }
                 }
+            }
+            if (expectedSize > 0 && got != expectedSize)
+            {
+                try { File.Delete(dest); } catch { }
+                throw new Exception("下载文件大小不完整（" + got + " / " + expectedSize + " 字节）");
             }
         }
 
