@@ -44,6 +44,11 @@ final class KkIconView extends View {
     static final int FOLDER_PLUS = 29;
     static final int SWAP = 30;
     static final int DELETE_FILE = 31;
+    static final int SHARE = 32;
+    static final int BACKUP = 33;
+    static final int LAN = 34;
+    static final int DIAG = 35;
+    static final int GLOBE = 36;
 
     private int icon;
     private int color;
@@ -387,6 +392,55 @@ final class KkIconView extends View {
                 path.lineTo(16.4f, 19.8f);
                 path.lineTo(17.4f, 7.2f);
                 canvas.drawPath(path, paint);
+                break;
+            case SHARE:
+                canvas.drawCircle(6.2f, 12f, 2.4f, paint);
+                canvas.drawCircle(17.2f, 5.8f, 2.4f, paint);
+                canvas.drawCircle(17.2f, 18.2f, 2.4f, paint);
+                canvas.drawLine(8.4f, 10.9f, 15.0f, 6.9f, paint);
+                canvas.drawLine(8.4f, 13.1f, 15.0f, 17.1f, paint);
+                break;
+            case BACKUP:
+                rect.set(3.2f, 8.2f, 20.8f, 19.6f);
+                canvas.drawRoundRect(rect, 2.4f, 2.4f, paint);
+                rect.set(4.6f, 4f, 19.4f, 7.8f);
+                canvas.drawRoundRect(rect, 1.8f, 1.8f, paint);
+                canvas.drawLine(12f, 16.4f, 12f, 10.8f, paint);
+                path.moveTo(9.4f, 13.2f);
+                path.lineTo(12f, 10.6f);
+                path.lineTo(14.6f, 13.2f);
+                canvas.drawPath(path, paint);
+                break;
+            case LAN:
+                rect.set(8.4f, 3.2f, 15.6f, 8.2f);
+                canvas.drawRoundRect(rect, 1.8f, 1.8f, paint);
+                canvas.drawCircle(5f, 18f, 2.0f, paint);
+                canvas.drawCircle(12f, 18f, 2.0f, paint);
+                canvas.drawCircle(19f, 18f, 2.0f, paint);
+                path.moveTo(12f, 8.4f);
+                path.lineTo(12f, 12.2f);
+                path.moveTo(5.4f, 15.8f);
+                path.lineTo(5.4f, 12.2f);
+                path.lineTo(18.6f, 12.2f);
+                path.lineTo(18.6f, 15.8f);
+                canvas.drawPath(path, paint);
+                break;
+            case DIAG:
+                rect.set(3.4f, 4.4f, 20.6f, 19.6f);
+                canvas.drawRoundRect(rect, 3.2f, 3.2f, paint);
+                path.moveTo(6.4f, 12.4f);
+                path.lineTo(9.4f, 12.4f);
+                path.lineTo(11f, 8.8f);
+                path.lineTo(13.2f, 15.4f);
+                path.lineTo(14.8f, 12.4f);
+                path.lineTo(17.6f, 12.4f);
+                canvas.drawPath(path, paint);
+                break;
+            case GLOBE:
+                canvas.drawCircle(12f, 12f, 8.6f, paint);
+                rect.set(7.6f, 3.4f, 16.4f, 20.6f);
+                canvas.drawOval(rect, paint);
+                canvas.drawLine(3.6f, 12f, 20.4f, 12f, paint);
                 break;
             default:
                 canvas.drawCircle(12f, 12f, 8f, paint);

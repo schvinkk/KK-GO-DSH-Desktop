@@ -9,6 +9,7 @@ import android.os.Environment;
 import android.os.StatFs;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -18,6 +19,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,10 +30,14 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -77,7 +84,7 @@ final class LocalEngine {
     private static final long MIN_FREE_BYTES = 2L * 1024L * 1024L * 1024L;
     private static final long LOG_ROTATE_BYTES = 2L * 1024L * 1024L;
     private static final Pattern TOKEN_URL = Pattern.compile(
-            "https?://(?:127\\.0\\.0\\.1|localhost|0\\.0\\.0\\.0):(\\d+)/?\\?token=[A-Za-z0-9._~%\\-]+");
+            "https?://[A-Za-z0-9.\\-]+:(\\d+)/?\\?token=[A-Za-z0-9._~%\\-]+");
     private static final Pattern PROOT_TMP_DIR = Pattern.compile("^proot-([1-9][0-9]*)-[A-Za-z0-9]{6}$");
     private static final int LOG_LIMIT = 64 * 1024;
 
@@ -96,6 +103,9 @@ final class LocalEngine {
     private Process process;
     private int port = DEFAULT_PORT;
     private String readyUrl = "";
+    private String lanUrl = "";
+    private boolean lanShareActive = false;
+    private String lanBindHost = "";
     private boolean starting = false;
     private boolean stopping = false;
     private Listener listener;
@@ -148,6 +158,76 @@ final class LocalEngine {
 
     synchronized String getReadyUrl() {
         return readyUrl == null ? "" : readyUrl;
+    }
+
+    static final String PREF_LAN_SHARE = "lan_share_enabled";
+
+    /** 是否允许同一局域网内的电脑/平板浏览器访问手机上的 DSH（默认关闭，仅绑定 127.0.0.1）。 */
+    boolean isLanShareEnabled() {
+        try {
+            return ctx.getSharedPreferences("kkgo_mobile", Context.MODE_PRIVATE)
+                    .getBoolean(PREF_LAN_SHARE, false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 本次启动若开启了局域网共享，返回 http://<手机局域网IP>:<端口>/?token=…；否则返回空串。 */
+    synchronized String getLanUrl() {
+        return lanUrl == null ? "" : lanUrl;
+    }
+
+    /**
+     * 查找当前手机可用于局域网共享的 IPv4 地址。
+     * 只接受 Wi-Fi / 热点 / 以太网 / USB 共享等局域网网卡，不返回蜂窝数据或回环地址
+     * （DSH 只允许绑定一个具体网卡地址，绑定蜂窝 IP 对同 Wi-Fi 设备没有意义）。
+     */
+    static String findLanIpv4() {
+        try {
+            Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
+            if (nis == null) return null;
+            while (nis.hasMoreElements()) {
+                NetworkInterface ni = nis.nextElement();
+                if (ni == null || !ni.isUp() || ni.isLoopback()) continue;
+                String name = ni.getName() == null ? "" : ni.getName().toLowerCase(Locale.ROOT);
+                boolean lanNic = name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan")
+                        || name.startsWith("eth") || name.startsWith("rndis") || name.startsWith("usb")
+                        || name.startsWith("p2p") || name.startsWith("en");
+                if (!lanNic) continue;
+                List<InterfaceAddress> addrs = ni.getInterfaceAddresses();
+                if (addrs == null) continue;
+                for (InterfaceAddress ia : addrs) {
+                    if (ia == null) continue;
+                    InetAddress a = ia.getAddress();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress() || a.isLinkLocalAddress()) continue;
+                    String ip = a.getHostAddress();
+                    if (ip != null && !ip.isEmpty()) return ip;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 把 DSH 输出的任意主机地址改写为指定 host（令牌、路径与查询参数原样保留）。 */
+    private static String normalizeUrlWithHost(String raw, String host, String portText) {
+        int schemeEnd = raw.indexOf("://");
+        int pathStart = schemeEnd >= 0 ? raw.indexOf('/', schemeEnd + 3) : -1;
+        int q = raw.indexOf('?');
+        String path = "/";
+        if (pathStart >= 0) {
+            int end = (q > pathStart) ? q : raw.length();
+            path = raw.substring(pathStart, end);
+            if (path.isEmpty()) path = "/";
+        }
+        String query = q >= 0 ? raw.substring(q) : "";
+        return "http://" + host + ":" + portText + path + query;
+    }
+
+    /** 无论 DSH 打印 0.0.0.0、localhost、127.0.0.1 还是局域网 IP，都归一成手机内可用的 127.0.0.1 地址。 */
+    private static String normalizeLocalUrl(String raw, String portText) {
+        return normalizeUrlWithHost(raw, "127.0.0.1", portText);
     }
 
     /** 当前/首选端口（引擎未启动时返回默认端口，界面显示为“自动分配”更准确，由调用方按运行状态判断）。 */
@@ -248,6 +328,202 @@ final class LocalEngine {
 
     long getRuntimeBytes() {
         return treeSize(linuxDir);
+    }
+
+    // ------------------------------------------------------------------
+    // 启动诊断（借鉴 DSHA：故障时自动留档，便于定位“哪一步失败”，并脱敏 token）
+    // ------------------------------------------------------------------
+
+    File getDiagDir() {
+        return new File(ctx.getFilesDir(), "diag");
+    }
+
+    static String redactSecrets(String s) {
+        if (s == null) return "";
+        String out = s.replaceAll("(?i)token=[A-Za-z0-9._~%\\-]+", "token=***");
+        out = out.replaceAll("sk-[A-Za-z0-9_\\-]{8,}", "sk-***");
+        return out;
+    }
+
+    /** 将一次失败/异常退出写入 files/diag/startup-*.txt，只保留最近 5 份。 */
+    void saveDiagnostic(String reason, int exitCode) {
+        try {
+            File dir = getDiagDir();
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return;
+            String ts = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(new Date());
+            File out = new File(dir, "startup-" + ts + ".txt");
+            String version = "?";
+            try {
+                version = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+            } catch (Exception ignored) {
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("KK Go 手机版启动诊断\n");
+            sb.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+            sb.append("app_version=").append(version).append('\n');
+            sb.append("reason=").append(redactSecrets(reason)).append('\n');
+            sb.append("exit_code=").append(exitCode).append('\n');
+            sb.append("port=").append(port).append('\n');
+            sb.append("lan_share=").append(isLanShareEnabled()).append('\n');
+            sb.append("full_storage_access=").append(hasFullStorageAccess()).append('\n');
+            sb.append("runtime_installed=").append(isExtracted()).append('\n');
+            sb.append("rootfs=").append(rootfsDir.getAbsolutePath()).append('\n');
+            sb.append("---- log tail ----\n");
+            String tail = redactSecrets(tailText());
+            if (tail.length() > 6000) tail = tail.substring(tail.length() - 6000);
+            sb.append(tail).append('\n');
+            writeText(out, sb.toString());
+            pruneDiagnostics(dir, 5);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void pruneDiagnostics(File dir, int keep) {
+        File[] files = dir.listFiles((d, name) -> name.startsWith("startup-") && name.endsWith(".txt"));
+        if (files == null || files.length <= keep) return;
+        Arrays.sort(files, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        for (int i = keep; i < files.length; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 快捷终端：在同一个 proot 运行时中执行非交互命令（借鉴 DSHA 终端能力）
+    // ------------------------------------------------------------------
+
+    /**
+     * 在当前手机的 KK Go Ubuntu 运行时内执行一条非交互命令（bash -lc），返回合并后的输出与退出码。
+     * 注意：会阻塞当前线程，调用方必须放在后台线程；超时后强制结束进程。
+     */
+    String execGuestCommand(String command, int timeoutSec) throws IOException {
+        if (command == null || command.trim().isEmpty()) return "";
+        if (!isExtracted()) throw new IOException("本机运行时尚未安装，请先启动一次本机引擎");
+        if (isStarting()) throw new IOException("本机引擎正在启动或安装，请稍后再试");
+        int timeout = Math.max(3, Math.min(timeoutSec, 90));
+        File nativeDir = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libproot.so");
+        if (nativeDir == null) nativeDir = new File(ctx.getApplicationInfo().nativeLibraryDir);
+        File proot = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libproot.so");
+        File loader = findNative(new File(ctx.getApplicationInfo().nativeLibraryDir), "libprootloader.so");
+        if (proot == null || loader == null) throw new IOException("proot 可执行文件缺失");
+        nativeDir = proot.getParentFile();
+        File loader32 = new File(nativeDir, "libprootloader32.so");
+        StorageInfo storage = resolveStorage();
+        String rootfs = canonical(rootfsDir);
+        String ca = "/usr/local/share/kkgo/ca-certificates.crt";
+        String full = "export HOME=/root; export PATH=/root/dsh-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+                + "export TMPDIR=/tmp; export TMP=/tmp; export TEMP=/tmp; export TERM=xterm-256color; "
+                + "export LANG=C.UTF-8; export LC_ALL=C.UTF-8; export DSH_HOME=/root/.dsh; export NO_COLOR=1; "
+                + "export NODE_OPTIONS=--dns-result-order=ipv4first; "
+                + "export npm_config_registry=" + NPM_MIRROR + "; export pnpm_config_registry=" + NPM_MIRROR + "; "
+                + "export SSL_CERT_FILE=" + ca + "; export NODE_EXTRA_CA_CERTS=" + ca + "; export CURL_CA_BUNDLE=" + ca + "; "
+                + "cd /root/workspace 2>/dev/null || cd /root; "
+                + command;
+
+        List<String> argv = new ArrayList<>();
+        argv.add(proot.getAbsolutePath());
+        argv.add("-L");
+        argv.add("--kill-on-exit");
+        argv.add("--link2symlink");
+        argv.add("--sysvipc");
+        argv.add("-0");
+        argv.add("--rootfs=" + rootfs);
+        argv.add("--cwd=/root");
+        addBind(argv, rootfs, rootfs);
+        addBind(argv, "/dev", "/dev");
+        if (new File("/dev/urandom").exists()) addBind(argv, "/dev/urandom", "/dev/random");
+        addBind(argv, "/proc", "/proc");
+        addBind(argv, "/sys", "/sys");
+        if (new File("/system").exists()) addBind(argv, "/system", "/system");
+        if (new File("/apex").exists()) addBind(argv, "/apex", "/apex");
+        addBind(argv, "/proc/self/fd", "/dev/fd");
+        File empty = new File(rootfsDir, "var/lib/kkgo/empty");
+        if (!empty.isDirectory()) empty.mkdirs();
+        addBind(argv, canonical(empty), "/sys/fs/selinux");
+        File shm = new File(rootfsDir, "var/lib/kkgo/shm");
+        if (!shm.isDirectory()) shm.mkdirs();
+        addBind(argv, canonical(shm), "/dev/shm");
+        if (storage.host != null) {
+            addBind(argv, canonical(storage.host), "/sdcard");
+            if (storage.fullAccess && new File("/storage").exists()) addBind(argv, "/storage", "/storage");
+        }
+        argv.add("/bin/bash");
+        argv.add("-lc");
+        argv.add(full);
+
+        ProcessBuilder pb = new ProcessBuilder(argv);
+        pb.directory(linuxDir);
+        pb.redirectErrorStream(true);
+        Map<String, String> env = pb.environment();
+        env.clear();
+        String androidRoot = System.getenv("ANDROID_ROOT");
+        if (androidRoot == null || androidRoot.isEmpty()) androidRoot = "/system";
+        String androidData = System.getenv("ANDROID_DATA");
+        if (androidData == null || androidData.isEmpty()) androidData = "/data";
+        File l2sDir = new File(rootfsDir, "root/.l2s");
+        if (!l2sDir.isDirectory()) l2sDir.mkdirs();
+        env.put("PATH", "/system/bin:/system/xbin");
+        env.put("ANDROID_ROOT", androidRoot);
+        env.put("ANDROID_DATA", androidData);
+        env.put("HOME", ctx.getFilesDir().getAbsolutePath());
+        env.put("TMPDIR", tmpDir.getAbsolutePath());
+        env.put("PROOT_TMP_DIR", tmpDir.getAbsolutePath());
+        env.put("PROOT_L2S_DIR", l2sDir.getAbsolutePath());
+        env.put("PROOT_LOADER", loader.getAbsolutePath());
+        if (loader32.isFile()) env.put("PROOT_LOADER_32", loader32.getAbsolutePath());
+        env.put("LD_LIBRARY_PATH", libDir.getAbsolutePath() + ":" + nativeDir.getAbsolutePath());
+
+        Process p = pb.start();
+        final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        final int maxOut = 128 * 1024;
+        final boolean[] truncated = {false};
+        Thread reader = new Thread(() -> {
+            byte[] b = new byte[4096];
+            int n;
+            try (InputStream in = p.getInputStream()) {
+                while ((n = in.read(b)) > 0) {
+                    synchronized (buf) {
+                        int room = maxOut - buf.size();
+                        if (room > 0) buf.write(b, 0, Math.min(n, room));
+                        if (n > room) truncated[0] = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }, "kkgo-term-reader");
+        reader.setDaemon(true);
+        reader.start();
+        boolean finished;
+        try {
+            finished = p.waitFor(timeout, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            p.destroyForcibly();
+            throw new IOException("命令被中断");
+        }
+        try {
+            if (!finished) {
+                p.destroyForcibly();
+                try {
+                    p.waitFor(800, TimeUnit.MILLISECONDS);
+                } catch (Exception ignored) {
+                }
+            }
+            reader.join(1500);
+        } catch (InterruptedException ignored) {
+        }
+        String out;
+        synchronized (buf) {
+            out = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+        }
+        out = out.replace("\r\n", "\n").trim();
+        if (truncated[0]) out = out + "\n…（输出过长，已截断）";
+        if (!finished) return (out.isEmpty() ? "" : out + "\n") + "[超时 " + timeout + " 秒，已终止进程]";
+        return (out.isEmpty() ? "(无输出)" : out) + "\n[退出码 " + p.exitValue() + "]";
     }
 
     /** 运行时健康自检：逐项检查关键二进制、兼容模块与目录，返回可直接展示的文本报告。 */
@@ -385,6 +661,9 @@ final class LocalEngine {
             p = process;
             process = null;
             readyUrl = "";
+            lanUrl = "";
+            lanShareActive = false;
+            lanBindHost = "";
             starting = false;
         }
         killGuestPidFromFile("停止引擎");
@@ -445,6 +724,7 @@ final class LocalEngine {
             launchGuest();
         } catch (Throwable t) {
             log("启动流程异常（完整堆栈）：\n" + android.util.Log.getStackTraceString(t));
+            saveDiagnostic("启动流程异常：" + describeError(t), -1);
             emitError("本机引擎启动失败：" + describeError(t));
             stop();
         } finally {
@@ -1032,6 +1312,15 @@ final class LocalEngine {
         StorageInfo storage = resolveStorage();
         prepareGuestConfig(storage);
         writeResolvConf();
+        final boolean lanShare = isLanShareEnabled();
+        final String lanIp = lanShare ? findLanIpv4() : null;
+        // DSH 0.2.2-rc.1 明确拒绝 --host 0.0.0.0（通配地址会暴露远程代码执行），
+        // 只允许绑定一个具体网卡地址：局域网共享时绑定当前手机的 Wi-Fi/热点 IPv4。
+        final boolean bindLan = lanShare && lanIp != null && !lanIp.isEmpty();
+        final String host = bindLan ? lanIp : "127.0.0.1";
+        if (lanShare && !bindLan) {
+            log("局域网共享已开启，但未检测到 Wi-Fi/热点/以太网 IPv4 地址，本次仍绑定 127.0.0.1；连接局域网后重启引擎生效");
+        }
 
         String rootfs = canonical(rootfsDir);
         String ca = "/usr/local/share/kkgo/ca-certificates.crt";
@@ -1049,7 +1338,7 @@ final class LocalEngine {
                 + "python3 /usr/local/share/kkgo/register-builtin-plugins.py > /root/.dsh/kkgo-register.log 2>&1; "
                 + "cd /root/workspace; echo $$ > /tmp/kkgo-web.pid; "
                 + "exec /usr/local/bin/node /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "
-                + "--profile web --no-open --host 127.0.0.1 --port " + chosen;
+                + "--profile web --no-open --host " + host + " --port " + chosen;
 
         List<String> argv = new ArrayList<>();
         argv.add(proot.getAbsolutePath());
@@ -1111,13 +1400,17 @@ final class LocalEngine {
         env.put("LD_LIBRARY_PATH", libDir.getAbsolutePath() + ":" + nativeDir.getAbsolutePath());
 
         clearOldPidFile();
-        log("启动本机 DSH：port=" + chosen + " rootfs=" + rootfs);
+        log("启动本机 DSH：port=" + chosen + " rootfs=[" + rootfs + "] lanShare=" + lanShare
+                + (bindLan ? " bindHost=" + host : " bindHost=127.0.0.1"));
         emitPhase("正在启动本机 DSH 服务…（首次加载插件可能需要几分钟）", true, 0);
         stopping = false;
         Process p = pb.start();
         synchronized (this) {
             process = p;
             readyUrl = "";
+            lanUrl = "";
+            lanShareActive = bindLan;
+            lanBindHost = bindLan ? host : "";
         }
         startOutputReader(p);
         startExitWatcher(p);
@@ -1150,6 +1443,7 @@ final class LocalEngine {
                 if (p != process || !readyUrl.isEmpty() || stopping) return;
             }
             log("启动超时：等待 DSH 输出访问地址超过 " + (STARTUP_TIMEOUT_MS / 1000) + " 秒");
+            saveDiagnostic("启动超时（" + (STARTUP_TIMEOUT_MS / 1000) + " 秒内未输出访问地址）", -1);
             emitError("本机 DSH 启动超时（" + (STARTUP_TIMEOUT_MS / 1000) + " 秒内没有输出访问地址）。"
                     + "可能是首次加载插件较慢或内存不足，请查看日志后重试。\n\n最近日志：\n" + briefTail(tailText()));
             stop();
@@ -1168,11 +1462,23 @@ final class LocalEngine {
                     log(line);
                     Matcher m = TOKEN_URL.matcher(line);
                     if (m.find()) {
-                        String url = m.group();
-                        url = url.replace("localhost", "127.0.0.1").replace("0.0.0.0", "127.0.0.1");
+                        String raw = m.group();
+                        String url;
+                        String lan = "";
                         synchronized (LocalEngine.this) {
                             if (p != process) continue;
+                            if (lanShareActive && !lanBindHost.isEmpty()) {
+                                // 绑定局域网地址时，手机浏览器也走该地址（DSH 只监听这一个网卡地址）
+                                url = normalizeUrlWithHost(raw, lanBindHost, m.group(1));
+                                lan = url;
+                            } else {
+                                url = normalizeLocalUrl(raw, m.group(1));
+                            }
                             readyUrl = url;
+                            lanUrl = lan;
+                        }
+                        if (lanShareActive && !lan.isEmpty()) {
+                            log("局域网共享地址已就绪（同 Wi-Fi 设备可访问）");
                         }
                         postReady(url);
                     }
@@ -1218,6 +1524,7 @@ final class LocalEngine {
             if (current && !stopping) {
                 final int c = code;
                 final String t2 = tailText();
+                saveDiagnostic("引擎意外退出", c);
                 synchronized (lock) {
                     if (listener != null) {
                         listener.onExit(c, t2);

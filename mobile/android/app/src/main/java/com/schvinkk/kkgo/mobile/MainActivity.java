@@ -17,6 +17,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -39,6 +40,7 @@ import android.text.TextUtils;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -108,7 +110,7 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.4.0";
+    private static final String APP_VERSION = "2.5.0";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final int TAB_CHAT = 0;
@@ -242,12 +244,43 @@ public class MainActivity extends Activity {
     private String themeCss = null;
     private String logoDataUrl = null;
 
+    // 子页面（数据与备份 / 快捷终端 / 启动诊断）
+    private FrameLayout subPageHost;
+    private TextView subPageTitle;
+    private ScrollView subPageScroll;
+    private FrameLayout subPageBottom;
+    private String subPageKey = "";
+
+    // 数据与备份
+    private boolean backupBusy = false;
+    private boolean autoBackupRunning = false;
+    private long lastAutoBackupCheck = 0L;
+    private LinearLayout backupProgressPanel;
+    private ProgressBar backupProgressBar;
+    private TextView backupProgressText;
+    private LinearLayout backupListCard;
+    private FrameLayout backupAutoSwitch;
+    private View backupAutoThumb;
+
+    // 局域网共享
+    private FrameLayout settingsLanSwitch;
+    private View settingsLanThumb;
+    private TextView settingsLanState;
+
+    // 快捷终端
+    private boolean terminalRunning = false;
+    private TextView terminalOutput;
+    private TextView terminalRunningText;
+    private TextView terminalRunBtn;
+    private EditText terminalInput;
+    private final StringBuilder terminalBuffer = new StringBuilder();
+
     private static final String INJECT_JS =
             "(function(){\n" +
             "  if (window.__kkgoMobileInjected) return;\n" +
             "  window.__kkgoMobileInjected = true;\n" +
             "  window.KKGoMobile = {\n" +
-            "    version: '2.4.0',\n" +
+            "    version: '2.5.0',\n" +
             "    attach: function(){\n" +
             "      var el = document.querySelector('input[type=file]');\n" +
             "      if (!el) return false;\n" +
@@ -435,7 +468,7 @@ public class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        logoLp.rightMargin = dp(11);
+        logoLp.rightMargin = dp(10);
         header.addView(logo, logoLp);
 
         LinearLayout brandCol = KkUi.column(this);
@@ -506,9 +539,18 @@ public class MainActivity extends Activity {
                 "引擎日志", "启动与运行完整输出", () -> showEngineLogDialog());
         addQuickTile(quickRow2, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
                 "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
+
+        LinearLayout quickRow3 = KkUi.row(this);
+        LinearLayout.LayoutParams q3lp = KkUi.lpMatchWrap();
+        q3lp.topMargin = dp(10);
+        homeQuickSection.addView(quickRow3, q3lp);
+        addQuickTile(quickRow3, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
+                "数据备份", "会话与工作区备份恢复", () -> openBackupPage());
+        addQuickTile(quickRow3, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "快捷终端", "在手机运行时执行命令", () -> openTerminalPage());
         col.addView(homeQuickSection, KkUi.lpMatchWrap());
 
-        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 10", 11, KkUi.TEXT_DIM, false);
+        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 11", 11, KkUi.TEXT_DIM, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
         flp.topMargin = dp(22);
@@ -738,7 +780,7 @@ public class MainActivity extends Activity {
 
         connectStatus = KkUi.text(this, "", 12.5f, KkUi.TEXT_SUB, false);
         connectStatus.setLineSpacing(dp(2), 1.06f);
-        connectStatus.setPadding(dp(11), dp(9), dp(11), dp(9));
+        connectStatus.setPadding(dp(10), dp(9), dp(10), dp(9));
         connectStatus.setVisibility(View.GONE);
         LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
         cslp.topMargin = dp(10);
@@ -822,6 +864,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int tab) {
         if (tab < 0 || tab > TAB_SETTINGS) return;
+        if (subPageHost != null && subPageHost.getVisibility() == View.VISIBLE) closeSubPage();
         currentTab = tab;
         applyTabVisibility();
         if (tab == TAB_ENGINE) {
@@ -901,6 +944,7 @@ public class MainActivity extends Activity {
                         if (currentTab == TAB_SETTINGS) refreshSettingsUi();
                         refreshStorageInfoAsync(false);
                     }
+                    if (activityResumed) maybeRunAutoBackup();
                 } catch (Exception ignored) {
                 }
                 ui.postDelayed(this, 2000);
@@ -943,6 +987,8 @@ public class MainActivity extends Activity {
         refreshEngineUi();
         refreshSettingsUi();
         toast("本机引擎已停止");
+        // 停止后的空闲时间适合做每日自动备份（此时 .dsh 不再被写入，数据一致）
+        if (ui != null) ui.postDelayed(this::maybeRunAutoBackup, 1600);
     }
 
     /** 后台保活设置：引导用户把 KK Go 加入电池优化白名单，避免户外/锁屏后本机引擎被系统冻结。 */
@@ -1201,28 +1247,31 @@ public class MainActivity extends Activity {
                 ? "将停止当前引擎并重新启动本机 DSH 服务，工作区与设置数据不会丢失。"
                 : "将重新启动本机引擎；如果运行时尚未安装，首次会自动解压约 1.6 GB 文件。";
         KkDialog.show(this, "重启本机引擎", msg,
-                "立即重启", () -> {
-                    try {
-                        eng.stop();
-                    } catch (Exception ignored) {
-                    }
-                    localStarting = false;
-                    engineErrorText = "";
-                    engineExitText = "";
-                    enginePhaseText = "正在重新启动引擎…";
-                    engineIndeterminate = true;
-                    enginePercent = 0;
-                    if (localProgress != null) {
-                        localProgress.setVisibility(View.VISIBLE);
-                        localProgress.setIndeterminate(true);
-                    }
-                    refreshEngineUi();
-                    toast("正在重启本机引擎…");
-                    ui.postDelayed(() -> {
-                        if (!isFinishing() && !isDestroyed()) startLocalMode(true);
-                    }, 1100);
-                },
+                "立即重启", this::restartEngineNow,
                 "取消", null, null, null);
+    }
+
+    /** 立即停止并重启本机引擎（重启期间回到启动进度）。 */
+    private void restartEngineNow() {
+        try {
+            LocalEngine.get(this).stop();
+        } catch (Exception ignored) {
+        }
+        localStarting = false;
+        engineErrorText = "";
+        engineExitText = "";
+        enginePhaseText = "正在重新启动引擎…";
+        engineIndeterminate = true;
+        enginePercent = 0;
+        if (localProgress != null) {
+            localProgress.setVisibility(View.VISIBLE);
+            localProgress.setIndeterminate(true);
+        }
+        refreshEngineUi();
+        toast("正在重启本机引擎…");
+        ui.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) startLocalMode(true);
+        }, 1100);
     }
 
     private static String briefTail(String s) {
@@ -1401,7 +1450,7 @@ public class MainActivity extends Activity {
         engProgressText = KkUi.text(this, "正在读取引擎状态…", 13, KkUi.TEXT_SUB, false);
         engProgressText.setLineSpacing(dp(3), 1.08f);
         LinearLayout.LayoutParams ptLp = KkUi.lpMatchWrap();
-        ptLp.topMargin = dp(11);
+        ptLp.topMargin = dp(10);
         statusCard.addView(engProgressText, ptLp);
 
         LinearLayout btnRow = KkUi.row(this);
@@ -1462,6 +1511,24 @@ public class MainActivity extends Activity {
                 "运行时自检", "检查组件、兼容模块与目录完整性", "", true, false);
         healthRow.setOnClickListener(v -> runRuntimeHealthCheck());
         opCard.addView(healthRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout termRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "快捷终端", "在手机运行时里执行诊断与常用命令", "", true, false);
+        termRow.setOnClickListener(v -> openTerminalPage());
+        opCard.addView(termRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout diagRow = KkUi.actionRow(this, KkIconView.DIAG, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "启动诊断记录", "最近 5 次启动失败 / 异常退出记录", "", true, false);
+        diagRow.setOnClickListener(v -> openDiagnosticsPage());
+        opCard.addView(diagRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout backupRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
+                "数据与备份", "备份 / 恢复会话、配置与工作区", "", true, false);
+        backupRow.setOnClickListener(v -> openBackupPage());
+        opCard.addView(backupRow);
         KkUi.addDivider(this, opCard, 64);
 
         LinearLayout cleanRow = KkUi.actionRow(this, KkIconView.TRASH, KkUi.WARN_SOFT, KkUi.WARN,
@@ -1538,7 +1605,7 @@ public class MainActivity extends Activity {
     private TextView addRuntimeTile(LinearLayout row, String label, int leftMarginDp, String value) {
         LinearLayout tile = KkUi.column(this);
         tile.setBackground(KkUi.round(this, KkUi.SURFACE_SOFT, 14, KkUi.STROKE, 1));
-        tile.setPadding(dp(12), dp(11), dp(12), dp(11));
+        tile.setPadding(dp(12), dp(10), dp(12), dp(10));
         TextView l = KkUi.text(this, label, 11.5f, KkUi.TEXT_DIM, true);
         tile.addView(l);
         TextView v = KkUi.text(this, value, 15.5f, KkUi.TEXT, true);
@@ -1697,7 +1764,9 @@ public class MainActivity extends Activity {
 
         int port = eng.getPort();
         if (running || starting) {
-            engPortText.setText("127.0.0.1:" + port);
+            String lan = running ? eng.getLanUrl() : "";
+            if (!TextUtils.isEmpty(lan)) engPortText.setText("局域网 :" + port);
+            else engPortText.setText("127.0.0.1:" + port);
         } else {
             engPortText.setText("离线本机引擎");
         }
@@ -2315,7 +2384,7 @@ public class MainActivity extends Activity {
         row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setPadding(dp(14), dp(10), dp(14), dp(10));
 
         int icon, bg, fg;
         if (f.isDirectory()) {
@@ -2588,6 +2657,70 @@ public class MainActivity extends Activity {
         uiCard.addView(refreshUiRow);
         col.addView(uiCard, KkUi.lpMatchWrap());
 
+        // 数据与工具（2.5.0 特色功能）
+        addSectionLabel(col, "数据与工具", 22);
+        LinearLayout toolsCard = KkUi.plainCard(this);
+        toolsCard.setClipToOutline(true);
+        LinearLayout backupRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
+                "数据与备份", "会话 / 配置 / 工作区备份与恢复 · 每日自动备份", "", true, false);
+        backupRow.setOnClickListener(v -> openBackupPage());
+        toolsCard.addView(backupRow);
+        KkUi.addDivider(this, toolsCard, 64);
+        LinearLayout termRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "快捷终端", "在手机运行时里执行诊断与常用命令", "", true, false);
+        termRow.setOnClickListener(v -> openTerminalPage());
+        toolsCard.addView(termRow);
+        KkUi.addDivider(this, toolsCard, 64);
+        LinearLayout diagRow = KkUi.actionRow(this, KkIconView.DIAG, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "启动诊断记录", "保留最近 5 次启动失败 / 异常退出记录", "", true, false);
+        diagRow.setOnClickListener(v -> openDiagnosticsPage());
+        toolsCard.addView(diagRow);
+        col.addView(toolsCard, KkUi.lpMatchWrap());
+
+        // 局域网共享（借鉴 DSHA 的局域网访问能力）
+        addSectionLabel(col, "互联与共享", 22);
+        LinearLayout lanCard = KkUi.plainCard(this);
+        lanCard.setClipToOutline(true);
+
+        LinearLayout lanRow = KkUi.row(this);
+        lanRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        lanRow.setClickable(true);
+        lanRow.setFocusable(true);
+        lanRow.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout lanBadge = KkUi.iconBadge(this, KkIconView.LAN, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        lblp.rightMargin = dp(12);
+        lanRow.addView(lanBadge, lblp);
+        LinearLayout lanTexts = KkUi.column(this);
+        lanTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        lanTexts.addView(KkUi.text(this, "局域网共享", 14.5f, KkUi.TEXT, true));
+        settingsLanState = KkUi.text(this, "已关闭 · 仅手机本机可访问", 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams lslp = KkUi.lpMatchWrap();
+        lslp.topMargin = dp(3);
+        lanTexts.addView(settingsLanState, lslp);
+        lanRow.addView(lanTexts);
+
+        settingsLanSwitch = new FrameLayout(this);
+        settingsLanThumb = new View(this);
+        settingsLanThumb.setBackground(KkUi.round(this, KkUi.WHITE, 99));
+        settingsLanThumb.setElevation(dp(1.5f));
+        FrameLayout.LayoutParams lthlp = new FrameLayout.LayoutParams(dp(20), dp(20));
+        lthlp.gravity = Gravity.CENTER_VERTICAL;
+        lthlp.leftMargin = dp(3);
+        settingsLanSwitch.addView(settingsLanThumb, lthlp);
+        LinearLayout.LayoutParams lswlp = new LinearLayout.LayoutParams(dp(44), dp(26));
+        lswlp.leftMargin = dp(10);
+        lanRow.addView(settingsLanSwitch, lswlp);
+        lanRow.setOnClickListener(v -> toggleLanShare(!LocalEngine.get(this).isLanShareEnabled()));
+        lanCard.addView(lanRow);
+        KkUi.addDivider(this, lanCard, 64);
+
+        LinearLayout lanCopyRow = KkUi.actionRow(this, KkIconView.GLOBE, KkUi.OK_SOFT, KkUi.OK,
+                "查看局域网地址", "电脑浏览器打开，手机与电脑需在同一 Wi-Fi", "查看", true, false);
+        lanCopyRow.setOnClickListener(v -> showLanAddressDialog());
+        lanCard.addView(lanCopyRow);
+        col.addView(lanCard, KkUi.lpMatchWrap());
+
         // 软件更新
         addSectionLabel(col, "软件更新", 22);
         LinearLayout updateCard = KkUi.card(this);
@@ -2623,7 +2756,7 @@ public class MainActivity extends Activity {
 
         TextView updateFoot = KkUi.text(this, "更新通道：GitHub Release · 自动 SHA-256 校验 · 覆盖安装不丢数据", 11.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams uflp = KkUi.lpMatchWrap();
-        uflp.topMargin = dp(11);
+        uflp.topMargin = dp(10);
         updateCard.addView(updateFoot, uflp);
         col.addView(updateCard, KkUi.lpMatchWrap());
 
@@ -2673,7 +2806,7 @@ public class MainActivity extends Activity {
         LinearLayout aboutTexts = KkUi.column(this);
         aboutTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         aboutTexts.addView(KkUi.text(this, "KK Go 手机版", 16, KkUi.TEXT, true));
-        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build 10 · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
+        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build 11 · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams vslp = KkUi.lpMatchWrap();
         vslp.topMargin = dp(3);
         aboutTexts.addView(verSub, vslp);
@@ -2693,7 +2826,7 @@ public class MainActivity extends Activity {
         aboutCard.addView(kv1, kv1lp);
         aboutCard.addView(KkUi.infoRow(this, "Node.js / Python",
                 KkUi.valueText(this, LocalEngine.NODE_VERSION + " / 3.12")));
-        aboutCard.addView(KkUi.infoRow(this, "应用版本", KkUi.valueText(this, "v" + APP_VERSION + " (10)")));
+        aboutCard.addView(KkUi.infoRow(this, "应用版本", KkUi.valueText(this, "v" + APP_VERSION + " (11)")));
 
         LinearLayout aboutBtns = KkUi.row(this);
         LinearLayout.LayoutParams ablp = KkUi.lpMatchWrap();
@@ -2786,9 +2919,78 @@ public class MainActivity extends Activity {
     private void refreshSettingsUi() {
         if (settingsVersionPill == null) return;
         applyThemeSwitchUi();
+        applyLanShareUi();
+        applyBackupAutoUi();
         settingsVersionPill.setText("v" + APP_VERSION);
         applyStorageTexts();
         styleSettingsModeTabs();
+    }
+
+    private void applyLanShareUi() {
+        if (settingsLanSwitch == null) return;
+        boolean on = LocalEngine.get(this).isLanShareEnabled();
+        settingsLanSwitch.setBackground(KkUi.round(this, on ? KkUi.ACCENT : 0xFFD5DCE7, 99));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) settingsLanThumb.getLayoutParams();
+        lp.leftMargin = dp(on ? 21 : 3);
+        settingsLanThumb.setLayoutParams(lp);
+        if (settingsLanState != null) {
+            LocalEngine eng = LocalEngine.get(this);
+            String state;
+            boolean warn = false;
+            if (!on) {
+                state = "已关闭 · 仅手机本机可访问";
+            } else if (eng.isRunning()) {
+                if (!TextUtils.isEmpty(eng.getLanUrl())) {
+                    state = "已开启 · 同 Wi-Fi 设备可通过局域网地址访问";
+                } else {
+                    state = "已开启 · 启动时未检测到 Wi-Fi/热点，当前仅本机可访问（连接后重启引擎）";
+                    warn = true;
+                }
+            } else {
+                state = "已开启 · 启动引擎后生效（需连接 Wi-Fi/热点）";
+            }
+            settingsLanState.setText(state);
+            settingsLanState.setTextColor(warn ? KkUi.AMBER : (on ? KkUi.ACCENT_DEEP : KkUi.TEXT_DIM));
+        }
+    }
+
+    private void toggleLanShare(boolean on) {
+        prefs.edit().putBoolean(LocalEngine.PREF_LAN_SHARE, on).apply();
+        applyLanShareUi();
+        LocalEngine eng = LocalEngine.get(this);
+        boolean running = eng.isRunning();
+        if (running) {
+            KkDialog.show(this, on ? "局域网共享已开启" : "局域网共享已关闭",
+                    on ? "需要重启本机引擎才会让 DSH 监听当前 Wi-Fi/热点地址。\n\n开启后，同一 Wi-Fi 下拿到完整地址和 token 的电脑/平板即可访问手机上的会话与文件；DSH 只会绑定一个具体网卡地址，不会暴露到所有网络。请只在可信网络使用。"
+                            : "需要重启本机引擎，之后 DSH 只监听本机 127.0.0.1，局域网内其他设备无法访问。",
+                    "立即重启", this::restartEngineNow,
+                    "稍后", null, null, null);
+        } else {
+            toast(on ? "局域网共享已开启，启动引擎后生效" : "局域网共享已关闭");
+        }
+    }
+
+    private void showLanAddressDialog() {
+        LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isLanShareEnabled()) {
+            toast("请先开启局域网共享");
+            return;
+        }
+        if (!eng.isRunning()) {
+            toast("请先启动本机引擎（开启共享后需重启引擎生效）");
+            return;
+        }
+        final String url = eng.getLanUrl();
+        if (TextUtils.isEmpty(url)) {
+            String hint = "当前引擎没有监听局域网地址。\n\n请确认手机已连接 Wi-Fi 或开启热点，然后到引擎页重启一次本机引擎，再回来查看局域网地址。\n\n（DSH 只允许绑定一个具体网卡地址；未检测到 Wi-Fi/热点时，引擎会安全地退回仅本机可访问。）";
+            KkDialog.show(this, "局域网地址暂不可用", hint, "知道了", null, null, null, null, null);
+            return;
+        }
+        String msg = "请在电脑/平板的浏览器中打开下面的完整地址（含 ?token=）：\n\n" + url
+                + "\n\n· 手机与电脑需处于同一 Wi-Fi / 热点网络\n· 地址中的 token 等同登录凭据，请勿发给不可信的人\n· 手机端停止引擎、断开 Wi-Fi 或重启引擎后，此地址可能失效";
+        KkDialog.show(this, "局域网访问地址", msg,
+                "复制地址", () -> copyPlainText("局域网访问地址", url),
+                "关闭", null, null, null);
     }
 
     private void copyDiagnostics() {
@@ -2796,7 +2998,7 @@ public class MainActivity extends Activity {
             LocalEngine eng = LocalEngine.get(this);
             StringBuilder sb = new StringBuilder();
             sb.append("=== KK Go 手机版诊断信息 ===\n");
-            sb.append("应用版本：v").append(APP_VERSION).append(" (Build 10)\n");
+            sb.append("应用版本：v").append(APP_VERSION).append(" (Build 11)\n");
             sb.append("设备：").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                     .append(" · Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
             sb.append("CPU 架构：").append(TextUtils.join(", ", Build.SUPPORTED_ABIS)).append("\n");
@@ -2820,6 +3022,945 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toast("收集诊断信息失败：" + shortErr(e));
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // 子页面基础设施（全屏覆盖：返回 + 标题 + 滚动内容 + 可选底部操作栏）
+    // ---------------------------------------------------------------------
+
+    private void ensureSubPageHost() {
+        if (subPageHost != null) return;
+        subPageHost = new FrameLayout(this);
+        subPageHost.setBackgroundColor(BG);
+        subPageHost.setClickable(true);
+
+        LinearLayout col = KkUi.column(this);
+        subPageHost.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout header = KkUi.row(this);
+        header.setBackgroundColor(KkUi.SURFACE);
+        header.setPadding(dp(10), 0, dp(14), 0);
+        FrameLayout back = barIconButton(KkIconView.CHEVRON_LEFT, "返回", this::closeSubPage);
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        subPageTitle = KkUi.text(this, "", 17, KkUi.TEXT, true);
+        subPageTitle.setSingleLine(true);
+        subPageTitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = dp(4);
+        header.addView(subPageTitle, tlp);
+        col.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+
+        View line = new View(this);
+        line.setBackgroundColor(0xFFEEF1F6);
+        col.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+
+        subPageScroll = new ScrollView(this);
+        subPageScroll.setBackgroundColor(BG);
+        subPageScroll.setVerticalScrollBarEnabled(false);
+        subPageScroll.setFillViewport(false);
+        col.addView(subPageScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        subPageBottom = new FrameLayout(this);
+        subPageBottom.setBackgroundColor(KkUi.SURFACE);
+        subPageBottom.setElevation(dp(8));
+        subPageBottom.setVisibility(View.GONE);
+        col.addView(subPageBottom, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(subPageHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        subPageHost.setVisibility(View.GONE);
+    }
+
+    private void openSubPage(String key, String title, View content, View bottom) {
+        ensureSubPageHost();
+        subPageKey = key == null ? "" : key;
+        subPageTitle.setText(title == null ? "" : title);
+        subPageScroll.removeAllViews();
+        subPageScroll.scrollTo(0, 0);
+        subPageScroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        subPageBottom.removeAllViews();
+        if (bottom != null) {
+            subPageBottom.addView(bottom, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            subPageBottom.setVisibility(View.VISIBLE);
+        } else {
+            subPageBottom.setVisibility(View.GONE);
+        }
+        subPageHost.setVisibility(View.VISIBLE);
+        subPageHost.bringToFront();
+    }
+
+    private boolean isSubPageOpen(String key) {
+        return subPageHost != null && subPageHost.getVisibility() == View.VISIBLE && key.equals(subPageKey);
+    }
+
+    private void closeSubPage() {
+        if (subPageHost == null) return;
+        hideKeyboardAndClearFocus();
+        subPageHost.setVisibility(View.GONE);
+        subPageKey = "";
+        if (subPageScroll != null) subPageScroll.removeAllViews();
+        if (subPageBottom != null) {
+            subPageBottom.removeAllViews();
+            subPageBottom.setVisibility(View.GONE);
+        }
+        backupProgressPanel = null;
+        backupProgressBar = null;
+        backupProgressText = null;
+        backupListCard = null;
+        backupAutoSwitch = null;
+        backupAutoThumb = null;
+        terminalOutput = null;
+        terminalRunningText = null;
+        terminalRunBtn = null;
+        terminalInput = null;
+        refreshEngineUi();
+        refreshSettingsUi();
+    }
+
+    private void hideKeyboardAndClearFocus() {
+        try {
+            View f = getCurrentFocus();
+            if (f != null) {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(f.getWindowToken(), 0);
+                f.clearFocus();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private LinearLayout pageColumn() {
+        LinearLayout col = KkUi.column(this);
+        col.setPadding(dp(20), dp(16), dp(20), dp(30));
+        return col;
+    }
+
+    // ---------------------------------------------------------------------
+    // 数据与备份中心
+    // ---------------------------------------------------------------------
+
+    private void openBackupPage() {
+        LinearLayout col = pageColumn();
+
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
+        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
+        hero.addView(KkUi.text(this, "留一份随时可退的底", 15.5f, KkUi.TEXT, true));
+        TextView heroSub = KkUi.text(this,
+                "备份为无密码 .tar.gz，自动排除 API Key、登录凭据、缓存、node_modules 与符号链接。\n会话数据建议停止引擎后备份，一致性最好；文件保存在应用内，卸载会清除，重要备份请导出到「下载/KKGo」。",
+                12.3f, KkUi.TEXT_SUB, false);
+        heroSub.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
+        hslp.topMargin = dp(6);
+        hero.addView(heroSub, hslp);
+        col.addView(hero, KkUi.lpMatchWrap());
+
+        backupProgressPanel = KkUi.softPanel(this, KkUi.ACCENT_SOFT, 14);
+        backupProgressPanel.setPadding(dp(14), dp(12), dp(14), dp(12));
+        backupProgressPanel.setVisibility(View.GONE);
+        backupProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        backupProgressBar.setIndeterminate(true);
+        backupProgressBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
+        backupProgressBar.setBackground(KkUi.round(this, 0xFFDCE9FF, 99));
+        backupProgressPanel.addView(backupProgressBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(5)));
+        backupProgressText = KkUi.text(this, "正在备份…", 12.5f, KkUi.ACCENT_DEEP, true);
+        LinearLayout.LayoutParams bptlp = KkUi.lpMatchWrap();
+        bptlp.topMargin = dp(9);
+        backupProgressPanel.addView(backupProgressText, bptlp);
+        LinearLayout.LayoutParams bpplp = KkUi.lpMatchWrap();
+        bpplp.topMargin = dp(12);
+        col.addView(backupProgressPanel, bpplp);
+
+        addSectionLabel(col, "新建备份", 20);
+        LinearLayout createCard = KkUi.plainCard(this);
+        createCard.setClipToOutline(true);
+        LinearLayout fullRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "完整备份", "会话与配置 + 工作区与文档", "", true, false);
+        fullRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_FULL));
+        createCard.addView(fullRow);
+        KkUi.addDivider(this, createCard, 64);
+        LinearLayout dshRow = KkUi.actionRow(this, KkIconView.CHAT, KkUi.OK_SOFT, KkUi.OK,
+                "仅会话与配置", "DSH 会话、设置与插件配置（自动备份同款）", "", true, false);
+        dshRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_DSH));
+        createCard.addView(dshRow);
+        KkUi.addDivider(this, createCard, 64);
+        LinearLayout workRow = KkUi.actionRow(this, KkIconView.FOLDER, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "仅工作区与文档", "workspace 与 Documents 目录", "", true, false);
+        workRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_WORKSPACE));
+        createCard.addView(workRow);
+        col.addView(createCard, KkUi.lpMatchWrap());
+
+        LinearLayout listHead = KkUi.row(this);
+        LinearLayout.LayoutParams lhlp = KkUi.lpMatchWrap();
+        lhlp.topMargin = dp(20);
+        lhlp.bottomMargin = dp(9);
+        TextView listLabel = KkUi.sectionLabel(this, "已有备份");
+        listLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        listHead.addView(listLabel);
+        TextView refreshBtn = KkUi.text(this, "刷新", 12.5f, KkUi.ACCENT_DEEP, true);
+        refreshBtn.setPadding(dp(10), dp(4), dp(2), dp(4));
+        refreshBtn.setClickable(true);
+        refreshBtn.setOnClickListener(v -> refreshBackupList());
+        listHead.addView(refreshBtn);
+        col.addView(listHead, lhlp);
+
+        backupListCard = KkUi.column(this);
+        col.addView(backupListCard, KkUi.lpMatchWrap());
+
+        addSectionLabel(col, "自动备份", 20);
+        LinearLayout autoCard = KkUi.plainCard(this);
+        autoCard.setClipToOutline(true);
+        LinearLayout autoRow = KkUi.row(this);
+        autoRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        autoRow.setClickable(true);
+        autoRow.setFocusable(true);
+        autoRow.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout autoBadge = KkUi.iconBadge(this, KkIconView.CLOCK, KkUi.OK_SOFT, KkUi.OK, 36, 12);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        ablp.rightMargin = dp(12);
+        autoRow.addView(autoBadge, ablp);
+        LinearLayout autoTexts = KkUi.column(this);
+        autoTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        autoTexts.addView(KkUi.text(this, "每日自动备份", 14.5f, KkUi.TEXT, true));
+        autoTexts.addView(KkUi.text(this, "每日自动备份会话与配置，保留最近 3 份", 12, KkUi.TEXT_DIM, false));
+        autoRow.addView(autoTexts);
+
+        backupAutoSwitch = new FrameLayout(this);
+        backupAutoThumb = new View(this);
+        backupAutoThumb.setBackground(KkUi.round(this, KkUi.WHITE, 99));
+        backupAutoThumb.setElevation(dp(1.5f));
+        FrameLayout.LayoutParams bathlp = new FrameLayout.LayoutParams(dp(20), dp(20));
+        bathlp.gravity = Gravity.CENTER_VERTICAL;
+        bathlp.leftMargin = dp(3);
+        backupAutoSwitch.addView(backupAutoThumb, bathlp);
+        LinearLayout.LayoutParams baslp = new LinearLayout.LayoutParams(dp(44), dp(26));
+        baslp.leftMargin = dp(10);
+        autoRow.addView(backupAutoSwitch, baslp);
+        autoRow.setOnClickListener(v -> toggleAutoBackup(!BackupManager.isAutoEnabled(this)));
+        autoCard.addView(autoRow);
+        KkUi.addDivider(this, autoCard, 64);
+        TextView autoNote = KkUi.text(this,
+                "自动备份在引擎停止后的空闲时间于后台执行，不打断对话；每天最多一次。空间不足或引擎正在安装时会自动跳过，下次再补上。",
+                11.8f, KkUi.TEXT_DIM, false);
+        autoNote.setLineSpacing(dp(2), 1.08f);
+        autoNote.setPadding(dp(16), dp(10), dp(16), dp(13));
+        autoCard.addView(autoNote);
+        col.addView(autoCard, KkUi.lpMatchWrap());
+
+        openSubPage("backup", "数据与备份", col, null);
+        refreshBackupList();
+        applyBackupAutoUi();
+    }
+
+    private void refreshBackupList() {
+        if (backupListCard == null) return;
+        backupListCard.removeAllViews();
+        List<BackupManager.BackupInfo> list;
+        try {
+            list = BackupManager.listBackups(this);
+        } catch (Exception e) {
+            list = new ArrayList<>();
+        }
+        if (list.isEmpty()) {
+            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 18);
+            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1));
+            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+            empty.addView(KkUi.text(this, "还没有备份", 14, KkUi.TEXT_SUB, true));
+            TextView es = KkUi.text(this, "点上方任意范围即可创建第一份备份；重要数据建议同时导出到下载目录长期保存。",
+                    12, KkUi.TEXT_DIM, false);
+            es.setLineSpacing(dp(2), 1.08f);
+            LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
+            eslp.topMargin = dp(5);
+            empty.addView(es, eslp);
+            backupListCard.addView(empty, KkUi.lpMatchWrap());
+            return;
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        for (int i = 0; i < list.size(); i++) {
+            final BackupManager.BackupInfo b = list.get(i);
+            String title = fmt.format(new Date(b.mtime)) + " · " + b.scopeLabel();
+            String sub = (b.auto ? "自动备份" : "手动备份") + " · " + BackupManager.humanSize(b.size) + " · 点击管理";
+            LinearLayout row = KkUi.actionRow(this,
+                    b.auto ? KkIconView.CLOCK : KkIconView.BACKUP,
+                    b.auto ? KkUi.OK_SOFT : KkUi.ACCENT_SOFT,
+                    b.auto ? KkUi.OK : KkUi.ACCENT,
+                    title, sub, "", true, false);
+            row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 16, KkUi.STROKE, 1), 0x0F000000));
+            row.setOnClickListener(v -> showBackupActions(b));
+            LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
+            if (i > 0) rlp.topMargin = dp(8);
+            backupListCard.addView(row, rlp);
+        }
+    }
+
+    private void showBackupActions(final BackupManager.BackupInfo b) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        String info = "范围：" + b.scopeLabel()
+                + "\n时间：" + fmt.format(new Date(b.mtime))
+                + "\n大小：" + BackupManager.humanSize(b.size)
+                + "\n文件：" + b.name
+                + "\n\n恢复前会停止引擎并自动留一份安全备份；导出会复制到「下载/KKGo」。";
+        KkDialog.show(this, "备份管理", info,
+                "恢复此备份", () -> confirmRestoreBackup(b),
+                "导出到下载", () -> exportBackupToDownloads(b),
+                "删除", () -> confirmDeleteBackup(b));
+    }
+
+    private void confirmDeleteBackup(final BackupManager.BackupInfo b) {
+        KkDialog.show(this, "删除这份备份？",
+                "将删除应用内备份：" + b.name + "\n大小：" + BackupManager.humanSize(b.size) + "。\n删除后无法找回；如已导出到下载目录，导出文件不受影响。",
+                "删除", () -> {
+                    if (backupBusy) {
+                        toast("备份任务进行中，请稍候");
+                        return;
+                    }
+                    if (b.file != null && b.file.delete()) {
+                        toast("已删除备份");
+                        refreshBackupList();
+                    } else {
+                        toast("删除失败，文件可能已不存在");
+                        refreshBackupList();
+                    }
+                },
+                "取消", null, null, null);
+    }
+
+    private void exportBackupToDownloads(final BackupManager.BackupInfo b) {
+        if (b == null || b.file == null || !b.file.isFile()) {
+            toast("备份文件不存在");
+            return;
+        }
+        final String savedName = sanitizeName(b.name);
+        toast("正在导出 " + savedName + "…");
+        new Thread(() -> {
+            String err = null;
+            try {
+                ContentResolver cr = getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, savedName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/gzip");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/KKGo");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("无法写入系统下载目录");
+                boolean ok = false;
+                try (InputStream in = new FileInputStream(b.file); OutputStream os = cr.openOutputStream(uri)) {
+                    if (os == null) throw new IOException("无法打开输出流");
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    ok = true;
+                } finally {
+                    if (!ok) {
+                        try {
+                            cr.delete(uri, null, null);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                cr.update(uri, values, null, null);
+            } catch (Exception e) {
+                err = AppUpdateManager.shortErr(e);
+            }
+            final String fe = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fe != null) toast("导出失败：" + fe);
+                else toast("已导出到 下载/KKGo/" + savedName);
+            });
+        }, "kkgo-backup-export").start();
+    }
+
+    private void startCreateBackup(final String scope) {
+        if (backupBusy) {
+            toast("正在处理备份任务，请稍候…");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isExtracted()) {
+            toast("请先启动一次本机引擎，完成运行时安装后再备份");
+            return;
+        }
+        if (eng.isStarting()) {
+            toast("引擎正在启动或安装，请稍候再备份");
+            return;
+        }
+        if (eng.isRunning() && (BackupManager.SCOPE_FULL.equals(scope) || BackupManager.SCOPE_DSH.equals(scope))) {
+            KkDialog.show(this, "引擎正在运行",
+                    "正在写入会话或配置，为保证备份内容一致，建议先停止引擎再备份。\n\n停止引擎不会删除任何数据，备份完成后可再到引擎页重新启动。",
+                    "停止引擎并备份", () -> {
+                        stopLocalEngine();
+                        ui.postDelayed(() -> {
+                            if (!isFinishing() && !isDestroyed() && !backupBusy) startCreateBackupNow(scope);
+                        }, 1500);
+                    },
+                    "直接备份", () -> startCreateBackupNow(scope),
+                    null, null);
+            return;
+        }
+        startCreateBackupNow(scope);
+    }
+
+    private void startCreateBackupNow(final String scope) {
+        if (backupBusy || autoBackupRunning) {
+            toast("正在处理备份任务，请稍候…");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        backupBusy = true;
+        setBackupProgressUi(true, "正在准备备份（" + BackupManager.labelOf(scope) + "）…");
+        new Thread(() -> {
+            try {
+                BackupManager.BackupInfo info = BackupManager.createBackup(getApplicationContext(), eng, scope, false,
+                        (phase, bytes, files) -> ui.post(() -> {
+                            if (isSubPageOpen("backup") && backupProgressText != null) {
+                                backupProgressText.setText(phase + " · " + BackupManager.humanSize(bytes) + " / " + files + " 个文件");
+                            }
+                        }));
+                ui.post(() -> {
+                    backupBusy = false;
+                    setBackupProgressUi(false, "");
+                    if (isFinishing() || isDestroyed()) return;
+                    toast("备份完成：" + info.name + "（" + BackupManager.humanSize(info.size) + "）");
+                    if (isSubPageOpen("backup")) refreshBackupList();
+                });
+            } catch (Throwable t) {
+                final String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                ui.post(() -> {
+                    backupBusy = false;
+                    setBackupProgressUi(false, "");
+                    if (isFinishing() || isDestroyed()) return;
+                    KkDialog.show(MainActivity.this, "备份失败", msg, "知道了", null, null, null, null, null);
+                });
+            }
+        }, "kkgo-backup-create").start();
+    }
+
+    private void setBackupProgressUi(boolean visible, String msg) {
+        if (backupProgressPanel != null) backupProgressPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible && backupProgressText != null) backupProgressText.setText(msg);
+    }
+
+    private void applyBackupAutoUi() {
+        if (backupAutoSwitch == null || backupAutoThumb == null) return;
+        boolean on = BackupManager.isAutoEnabled(this);
+        backupAutoSwitch.setBackground(KkUi.round(this, on ? KkUi.ACCENT : 0xFFD5DCE7, 99));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) backupAutoThumb.getLayoutParams();
+        lp.leftMargin = dp(on ? 21 : 3);
+        backupAutoThumb.setLayoutParams(lp);
+    }
+
+    private void toggleAutoBackup(boolean on) {
+        BackupManager.setAutoEnabled(this, on);
+        applyBackupAutoUi();
+        toast(on ? "已开启每日自动备份（保留最近 3 份）" : "已关闭每日自动备份");
+    }
+
+    private void confirmRestoreBackup(final BackupManager.BackupInfo b) {
+        if (backupBusy || autoBackupRunning) {
+            toast("正在处理备份任务，请稍候…");
+            return;
+        }
+        LocalEngine eng = LocalEngine.get(this);
+        if (eng.isStarting() || localStarting) {
+            toast("引擎正在启动或安装，请稍候再恢复");
+            return;
+        }
+        String msg = "将把「" + b.name + "」（" + b.scopeLabel() + " · " + BackupManager.humanSize(b.size) + "）恢复到手机运行时。\n\n"
+                + "· 恢复前会停止当前本机引擎\n"
+                + "· 会自动先创建一份同范围的安全备份\n"
+                + "· 备份中的同名文件会覆盖现有文件（会话历史与工作区改动请先确认）\n"
+                + "· 恢复完成后需要重新启动引擎";
+        KkDialog.show(this, "恢复备份", msg,
+                "停止并恢复", () -> performRestoreBackup(b),
+                "取消", null, null, null);
+    }
+
+    private void performRestoreBackup(final BackupManager.BackupInfo b) {
+        if (backupBusy || autoBackupRunning) {
+            toast("正在处理备份任务，请稍候…");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        backupBusy = true;
+        final boolean hadEngine = eng.isRunning() || eng.isStarting() || localStarting;
+        if (hadEngine) {
+            stopLocalEngine();
+        }
+        setBackupProgressUi(true, "正在停止引擎并准备恢复…");
+        new Thread(() -> {
+            try {
+                if (hadEngine) Thread.sleep(1400);
+                ui.post(() -> {
+                    if (isSubPageOpen("backup") && backupProgressText != null) {
+                        backupProgressText.setText("正在创建恢复前安全备份（" + b.scopeLabel() + "）…");
+                    }
+                });
+                final String safetyScope = TextUtils.isEmpty(b.scope) ? BackupManager.SCOPE_FULL : b.scope;
+                BackupManager.createBackup(getApplicationContext(), eng, safetyScope, true, null);
+                ui.post(() -> {
+                    if (isSubPageOpen("backup") && backupProgressText != null) {
+                        backupProgressText.setText("正在恢复备份，请勿关闭应用…");
+                    }
+                });
+                BackupManager.restoreBackup(getApplicationContext(), eng, b.file,
+                        (phase, bytes, files) -> ui.post(() -> {
+                            if (isSubPageOpen("backup") && backupProgressText != null) {
+                                backupProgressText.setText(phase + " · " + BackupManager.humanSize(bytes) + " / " + files + " 个文件");
+                            }
+                        }));
+                ui.post(() -> {
+                    backupBusy = false;
+                    setBackupProgressUi(false, "");
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshEngineUi();
+                    refreshSettingsUi();
+                    KkDialog.show(MainActivity.this, "恢复完成",
+                            "已将备份恢复到手机运行时，并保留了恢复前的安全备份。\n\n建议立即重新启动本机引擎，让会话与配置生效。",
+                            "立即启动", () -> {
+                                closeSubPage();
+                                selectTab(TAB_CHAT);
+                                startLocalMode(true);
+                            },
+                            "稍后", () -> {
+                                closeSubPage();
+                                selectTab(TAB_ENGINE);
+                            }, null, null);
+                });
+            } catch (Throwable t) {
+                final String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                ui.post(() -> {
+                    backupBusy = false;
+                    setBackupProgressUi(false, "");
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshEngineUi();
+                    refreshSettingsUi();
+                    if (isSubPageOpen("backup")) refreshBackupList();
+                    KkDialog.show(MainActivity.this, "恢复失败", msg, "知道了", null, null, null, null, null);
+                });
+            }
+        }, "kkgo-backup-restore").start();
+    }
+
+    private void maybeRunAutoBackup() {
+        if (autoBackupRunning || backupBusy) return;
+        if (!BackupManager.isAutoEnabled(this)) return;
+        long now = System.currentTimeMillis();
+        if (now - BackupManager.lastAutoAt(this) < 24L * 3600_000L) return;
+        LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isExtracted() || eng.isStarting() || eng.isRunning()) return;
+        if (now - lastAutoBackupCheck < 60_000L) return;
+        lastAutoBackupCheck = now;
+        autoBackupRunning = true;
+        new Thread(() -> {
+            BackupManager.BackupInfo made = null;
+            try {
+                made = BackupManager.autoBackupIfDue(getApplicationContext(), eng, null);
+            } catch (Throwable ignored) {
+            }
+            final BackupManager.BackupInfo fmade = made;
+            runOnUiThread(() -> {
+                autoBackupRunning = false;
+                if (fmade == null || isFinishing() || isDestroyed()) return;
+                if (isSubPageOpen("backup")) refreshBackupList();
+                toast("已自动备份会话与配置 · " + BackupManager.humanSize(fmade.size));
+            });
+        }, "kkgo-auto-backup").start();
+    }
+
+    // ---------------------------------------------------------------------
+    // 快捷终端
+    // ---------------------------------------------------------------------
+
+    private void openTerminalPage() {
+        final LocalEngine eng = LocalEngine.get(this);
+        terminalBuffer.setLength(0);
+        terminalBuffer.append("KK Go 快捷终端\n")
+                .append("在手机内置 Ubuntu 运行时中以 root 执行，工作目录 /root/workspace。\n")
+                .append("支持非交互命令（ls、cat、node -v、df -h 等），单条命令最长运行 30 秒，输出上限 128 KB。\n");
+
+        LinearLayout col = pageColumn();
+
+        LinearLayout envCard = KkUi.card(this);
+        LinearLayout envRow = KkUi.row(this);
+        FrameLayout envBadge = KkUi.iconBadge(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER, 38, 12);
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        eblp.rightMargin = dp(12);
+        envRow.addView(envBadge, eblp);
+        LinearLayout envTexts = KkUi.column(this);
+        envTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        envTexts.addView(KkUi.text(this, "手机内置运行时", 14.5f, KkUi.TEXT, true));
+        TextView envSub = KkUi.text(this,
+                "DSH " + eng.getDshVersion() + " · Node " + LocalEngine.NODE_VERSION
+                        + " · Python " + eng.getPythonVersion() + " · " + (eng.isExtracted() ? "已安装" : "未安装"),
+                11.8f, eng.isExtracted() ? KkUi.TEXT_DIM : KkUi.AMBER, false);
+        LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
+        eslp.topMargin = dp(3);
+        envTexts.addView(envSub, eslp);
+        envRow.addView(envTexts);
+        envCard.addView(envRow);
+        if (!eng.isExtracted()) {
+            TextView warn = KkUi.text(this, "运行时尚未安装：请先到「引擎」页启动一次本机引擎，完成约 1.6 GB 的解压后再使用终端。",
+                    12, KkUi.AMBER, false);
+            warn.setLineSpacing(dp(2), 1.06f);
+            LinearLayout.LayoutParams wlp = KkUi.lpMatchWrap();
+            wlp.topMargin = dp(10);
+            envCard.addView(warn, wlp);
+        }
+        col.addView(envCard, KkUi.lpMatchWrap());
+
+        addSectionLabel(col, "快捷命令", 18);
+        final String[][] quick = new String[][]{
+                {"系统信息", "cat /etc/os-release | head -n 4; echo; uname -a", String.valueOf(KkIconView.INFO)},
+                {"版本组件", "node -v; python3 --version; pnpm -v 2>/dev/null || true", String.valueOf(KkIconView.CPU)},
+                {"磁盘占用", "df -h / /root /tmp", String.valueOf(KkIconView.STORAGE)},
+                {"工作区文件", "ls -lah /root/workspace; echo; ls -lah /root/Documents 2>/dev/null || true", String.valueOf(KkIconView.FOLDER)},
+                {"内存与进程", "free -h 2>/dev/null || head -n 4 /proc/meminfo; echo; ps -ef | head -n 12", String.valueOf(KkIconView.SWAP)},
+                {"已装插件", "ls -1 /root/.dsh 2>/dev/null | head -n 40; echo; ls -1 /usr/local/lib/node_modules/@deepseek-ai 2>/dev/null | head -n 40", String.valueOf(KkIconView.PAPERCLIP)}
+        };
+        for (int r = 0; r < 3; r++) {
+            LinearLayout qrow = KkUi.row(this);
+            for (int c = 0; c < 2; c++) {
+                final String[] item = quick[r * 2 + c];
+                LinearLayout btn = KkUi.iconTextButton(this, Integer.parseInt(item[2]), item[0],
+                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 13, 42);
+                btn.setOnClickListener(v -> {
+                    if (terminalInput != null) terminalInput.setText(item[1]);
+                    runTerminalCommand(item[1]);
+                });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                if (c == 1) blp.leftMargin = dp(8);
+                qrow.addView(btn, blp);
+            }
+            LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
+            if (r > 0) qlp.topMargin = dp(8);
+            col.addView(qrow, qlp);
+        }
+
+        LinearLayout outHead = KkUi.row(this);
+        LinearLayout.LayoutParams ohlp = KkUi.lpMatchWrap();
+        ohlp.topMargin = dp(20);
+        ohlp.bottomMargin = dp(9);
+        TextView outLabel = KkUi.sectionLabel(this, "命令输出");
+        outLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        outHead.addView(outLabel);
+        TextView copyOut = KkUi.text(this, "复制输出", 12.5f, KkUi.ACCENT_DEEP, true);
+        copyOut.setPadding(dp(10), dp(4), dp(10), dp(4));
+        copyOut.setClickable(true);
+        copyOut.setOnClickListener(v -> copyPlainText("终端输出", terminalBuffer.toString()));
+        outHead.addView(copyOut);
+        TextView clearOut = KkUi.text(this, "清空", 12.5f, KkUi.TEXT_SUB, true);
+        clearOut.setPadding(dp(8), dp(4), dp(2), dp(4));
+        clearOut.setClickable(true);
+        clearOut.setOnClickListener(v -> {
+            terminalBuffer.setLength(0);
+            if (terminalOutput != null) terminalOutput.setText("（输出已清空）");
+        });
+        outHead.addView(clearOut);
+        col.addView(outHead, ohlp);
+
+        FrameLayout outBox = new FrameLayout(this);
+        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 16, KkUi.STROKE, 1));
+        terminalOutput = KkUi.text(this, terminalBuffer.toString(), 11.5f, 0xFF2B3648, false);
+        terminalOutput.setTypeface(Typeface.MONOSPACE);
+        terminalOutput.setLineSpacing(dp(2), 1.06f);
+        terminalOutput.setPadding(dp(13), dp(13), dp(13), dp(13));
+        outBox.addView(terminalOutput, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(outBox, KkUi.lpMatchWrap());
+
+        terminalRunningText = KkUi.text(this, "就绪 · 命令在 proot 运行时中执行", 11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams trlp = KkUi.lpMatchWrap();
+        trlp.topMargin = dp(8);
+        col.addView(terminalRunningText, trlp);
+
+        // 底部固定输入栏
+        LinearLayout bottom = KkUi.column(this);
+        View bline = new View(this);
+        bline.setBackgroundColor(0xFFEEF1F6);
+        bottom.addView(bline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+        LinearLayout inputRow = KkUi.row(this);
+        inputRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        terminalInput = new EditText(this);
+        terminalInput.setHint("输入命令，如 ls /root/workspace");
+        terminalInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        terminalInput.setTextColor(KkUi.TEXT);
+        terminalInput.setHintTextColor(KkUi.TEXT_DIM);
+        terminalInput.setSingleLine(true);
+        terminalInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 13, KkUi.STROKE, 1));
+        terminalInput.setPadding(dp(13), dp(10), dp(13), dp(10));
+        terminalInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        terminalInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == android.view.KeyEvent.ACTION_DOWN)) {
+                runTerminalCommand(terminalInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        inputRow.addView(terminalInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        terminalRunBtn = KkUi.primaryButton(this, "运行");
+        terminalRunBtn.setOnClickListener(v -> {
+            if (terminalInput != null) runTerminalCommand(terminalInput.getText().toString());
+        });
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(74), dp(44));
+        rblp.leftMargin = dp(8);
+        inputRow.addView(terminalRunBtn, rblp);
+        bottom.addView(inputRow, KkUi.lpMatchWrap());
+
+        openSubPage("terminal", "快捷终端", col, bottom);
+        updateTerminalRunUi();
+        if (subPageScroll != null) subPageScroll.scrollTo(0, 0);
+    }
+
+    private void appendTerminal(String s) {
+        if (s == null) return;
+        terminalBuffer.append(s);
+        if (terminalBuffer.length() > 96 * 1024) {
+            terminalBuffer.delete(0, terminalBuffer.length() - 96 * 1024);
+        }
+        if (terminalOutput != null) terminalOutput.setText(terminalBuffer.toString());
+        if (subPageScroll != null) {
+            subPageScroll.post(() -> {
+                try {
+                    if (isSubPageOpen("terminal")) subPageScroll.fullScroll(View.FOCUS_DOWN);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
+
+    private void updateTerminalRunUi() {
+        if (terminalRunBtn != null) {
+            terminalRunBtn.setText(terminalRunning ? "运行中" : "运行");
+            terminalRunBtn.setEnabled(!terminalRunning);
+            terminalRunBtn.setAlpha(terminalRunning ? 0.55f : 1f);
+        }
+        if (terminalRunningText != null) {
+            terminalRunningText.setText(terminalRunning ? "正在执行命令，请稍候（单条最长 30 秒）…" : "就绪 · 命令在 proot 运行时中执行");
+            terminalRunningText.setTextColor(terminalRunning ? KkUi.ACCENT_DEEP : KkUi.TEXT_DIM);
+        }
+    }
+
+    private void runTerminalCommand(String raw) {
+        final String cmd = raw == null ? "" : raw.trim();
+        if (cmd.isEmpty()) {
+            toast("请输入要执行的命令");
+            return;
+        }
+        if (terminalRunning) {
+            toast("上一条命令还在运行，请稍候…");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isExtracted()) {
+            appendTerminal("\n$ " + cmd + "\n[未安装] 请先到引擎页启动一次本机引擎，完成运行时安装。\n");
+            toast("请先启动一次本机引擎");
+            return;
+        }
+        if (eng.isStarting()) {
+            toast("引擎正在启动或安装，请稍候再试");
+            return;
+        }
+        terminalRunning = true;
+        updateTerminalRunUi();
+        appendTerminal("\n$ " + cmd + "\n");
+        new Thread(() -> {
+            String out;
+            try {
+                out = eng.execGuestCommand(cmd, 30);
+            } catch (Throwable e) {
+                String m = e.getMessage();
+                out = "执行失败：" + (m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
+            }
+            final String fout = out;
+            runOnUiThread(() -> {
+                terminalRunning = false;
+                updateTerminalRunUi();
+                if (isSubPageOpen("terminal")) appendTerminal(fout + "\n");
+            });
+        }, "kkgo-terminal-cmd").start();
+    }
+
+    // ---------------------------------------------------------------------
+    // 启动诊断记录
+    // ---------------------------------------------------------------------
+
+    private String readTextFileLimited(File f, int maxBytes) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while (bos.size() < maxBytes && (n = in.read(buf, 0, Math.min(buf.length, maxBytes - bos.size()))) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private List<File> listDiagnosticFiles() {
+        List<File> out = new ArrayList<>();
+        try {
+            File[] files = LocalEngine.get(this).getDiagDir().listFiles((d, name) ->
+                    name != null && name.startsWith("startup-") && name.endsWith(".txt"));
+            if (files != null) {
+                for (File f : files) if (f.isFile()) out.add(f);
+            }
+        } catch (Exception ignored) {
+        }
+        Collections.sort(out, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return Long.compare(b.lastModified(), a.lastModified());
+            }
+        });
+        return out;
+    }
+
+    private static String diagReason(String content) {
+        if (content == null) return "启动异常记录";
+        for (String line : content.split("\n")) {
+            if (line.startsWith("reason=")) {
+                String r = line.substring("reason=".length()).trim();
+                if (!r.isEmpty()) return r;
+            }
+        }
+        return "启动异常记录";
+    }
+
+    private void openDiagnosticsPage() {
+        LinearLayout col = pageColumn();
+        final List<File> files = listDiagnosticFiles();
+
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
+        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
+        hero.addView(KkUi.text(this, "启动诊断记录", 15.5f, KkUi.TEXT, true));
+        TextView heroSub = KkUi.text(this,
+                "引擎启动失败、超时或意外退出时自动记录最近日志（token 等敏感信息已脱敏），最多保留 5 份。发给开发者可快速定位原因。",
+                12.3f, KkUi.TEXT_SUB, false);
+        heroSub.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
+        hslp.topMargin = dp(6);
+        hero.addView(heroSub, hslp);
+        col.addView(hero, KkUi.lpMatchWrap());
+
+        addSectionLabel(col, files.isEmpty() ? "诊断记录" : "最近记录（" + files.size() + "）", 20);
+        if (files.isEmpty()) {
+            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 18);
+            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1));
+            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+            empty.addView(KkUi.text(this, "暂无诊断记录", 14, KkUi.TEXT_SUB, true));
+            TextView es = KkUi.text(this, "这说明最近没有启动失败或异常退出。若引擎出现问题，可先复现一次再回到这里查看。",
+                    12, KkUi.TEXT_DIM, false);
+            es.setLineSpacing(dp(2), 1.08f);
+            LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
+            eslp.topMargin = dp(5);
+            empty.addView(es, eslp);
+            col.addView(empty, KkUi.lpMatchWrap());
+        } else {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+            for (int i = 0; i < files.size(); i++) {
+                final File f = files.get(i);
+                final String content = readTextFileLimited(f, 32 * 1024);
+                LinearLayout card = KkUi.column(this);
+                card.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1), 0x0F000000));
+                card.setPadding(dp(14), dp(13), dp(14), dp(13));
+                card.setClickable(true);
+                card.setFocusable(true);
+                LinearLayout top = KkUi.row(this);
+                TextView title = KkUi.text(this, fmt.format(new Date(f.lastModified())), 13.5f, KkUi.TEXT, true);
+                title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                top.addView(title);
+                TextView pill = KkUi.pill(this, files.size() > 0 && i == 0 ? "最近" : "诊断", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+                top.addView(pill);
+                card.addView(top, KkUi.lpMatchWrap());
+                TextView reason = KkUi.text(this, diagReason(content), 12.5f, KkUi.WARN, true);
+                reason.setSingleLine(true);
+                reason.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
+                rlp.topMargin = dp(6);
+                card.addView(reason, rlp);
+                String preview = content.replace("\r", "").trim();
+                if (preview.length() > 360) preview = preview.substring(0, 360) + "\n…（点击查看完整记录）";
+                TextView body = KkUi.text(this, preview, 10.5f, 0xFF3A475E, false);
+                body.setTypeface(Typeface.MONOSPACE);
+                body.setLineSpacing(dp(2), 1.06f);
+                LinearLayout.LayoutParams blp = KkUi.lpMatchWrap();
+                blp.topMargin = dp(7);
+                card.addView(body, blp);
+                card.setOnClickListener(v -> KkDialog.showLog(MainActivity.this,
+                        "启动诊断 · " + fmt.format(new Date(f.lastModified())),
+                        "启动诊断记录 · 点击「复制全部」可发给开发者", content));
+                LinearLayout.LayoutParams clp = KkUi.lpMatchWrap();
+                if (i > 0) clp.topMargin = dp(9);
+                col.addView(card, clp);
+            }
+        }
+
+        LinearLayout btns = KkUi.row(this);
+        LinearLayout.LayoutParams blp = KkUi.lpMatchWrap();
+        blp.topMargin = dp(16);
+        col.addView(btns, blp);
+        TextView copyAll = KkUi.tonalButton(this, "复制全部记录");
+        copyAll.setOnClickListener(v -> {
+            List<File> now = listDiagnosticFiles();
+            if (now.isEmpty()) {
+                toast("暂无诊断记录可复制");
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("KK Go 手机版启动诊断记录（共 ").append(now.size()).append(" 份）\n");
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+            for (File f : now) {
+                sb.append("\n==================== ").append(fmt.format(new Date(f.lastModified())))
+                        .append(" ====================\n");
+                sb.append(readTextFileLimited(f, 32 * 1024)).append("\n");
+            }
+            copyPlainText("KK Go 启动诊断记录", sb.toString());
+        });
+        btns.addView(copyAll, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        TextView clearAll = KkUi.outlineButton(this, "清空记录");
+        clearAll.setOnClickListener(v -> {
+            final List<File> now = listDiagnosticFiles();
+            if (now.isEmpty()) {
+                toast("暂无诊断记录");
+                return;
+            }
+            KkDialog.show(this, "清空诊断记录？", "将删除现有的 " + now.size() + " 份启动诊断记录，不影响引擎与工作区数据。",
+                    "清空", () -> {
+                        int n = 0;
+                        for (File f : now) {
+                            if (f.delete()) n++;
+                        }
+                        toast("已清空 " + n + " 份诊断记录");
+                        if (isSubPageOpen("diagnostics")) openDiagnosticsPage();
+                    },
+                    "取消", null, null, null);
+        });
+        LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        calp.leftMargin = dp(10);
+        btns.addView(clearAll, calp);
+
+        LinearLayout.LayoutParams footLp = KkUi.lpMatchWrap();
+        footLp.topMargin = dp(14);
+        TextView foot = KkUi.text(this, "诊断记录位置：" + LocalEngine.get(this).getDiagDir().getAbsolutePath() + "（应用私有目录，其他应用不可读取）",
+                11, KkUi.TEXT_DIM, false);
+        foot.setLineSpacing(dp(2), 1.05f);
+        col.addView(foot, footLp);
+
+        openSubPage("diagnostics", "启动诊断记录", col, null);
     }
 
     // ---------------------------------------------------------------------
@@ -3018,9 +4159,126 @@ public class MainActivity extends Activity {
 
     private void showWebMenu() {
         KkDialog.show(this, "更多操作", null,
-                "引擎中心", () -> selectTab(TAB_ENGINE),
-                "文件管理", () -> selectTab(TAB_FILES),
-                "设置", () -> selectTab(TAB_SETTINGS));
+                "分享当前界面", this::shareCurrentScreen,
+                "刷新网页", () -> {
+                    if (webView == null) return;
+                    pageFailed = false;
+                    if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
+                    if (webView.getUrl() == null) webView.loadUrl(currentUrl);
+                    else webView.reload();
+                },
+                "浏览器打开", this::openCurrentInBrowser);
+    }
+
+    private void openCurrentInBrowser() {
+        if (TextUtils.isEmpty(currentUrl)) {
+            toast("当前没有可打开的地址");
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)));
+        } catch (Exception e) {
+            toast("无法打开系统浏览器");
+        }
+    }
+
+    /** 截取当前 WebView 可见界面，保存到 下载/KKGo 并调起系统分享面板（借鉴 dsh-Go 分享卡思路）。 */
+    private void shareCurrentScreen() {
+        if (!webActive || webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) {
+            toast("当前没有可分享的对话界面");
+            return;
+        }
+        final int w = webView.getWidth();
+        final int h = webView.getHeight();
+        final Bitmap bmp;
+        try {
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        } catch (Throwable t) {
+            toast("截取界面失败：内存不足");
+            return;
+        }
+        // 优先用系统 PixelCopy 抓取窗口中的 WebView 区域（对硬件加速 WebView 更可靠），失败再退回 View.draw
+        try {
+            int[] loc = new int[2];
+            webView.getLocationInWindow(loc);
+            Rect src = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+            PixelCopy.request(getWindow(), src, bmp, result -> {
+                if (result == PixelCopy.SUCCESS) saveAndShareScreenshot(bmp);
+                else shareScreenshotByDraw();
+            }, new Handler(Looper.getMainLooper()));
+        } catch (Throwable t) {
+            shareScreenshotByDraw();
+        }
+    }
+
+    private void shareScreenshotByDraw() {
+        if (webView == null || webView.getWidth() <= 0 || webView.getHeight() <= 0) {
+            toast("当前没有可分享的对话界面");
+            return;
+        }
+        try {
+            Bitmap bmp = Bitmap.createBitmap(webView.getWidth(), webView.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(Color.WHITE);
+            webView.draw(canvas);
+            saveAndShareScreenshot(bmp);
+        } catch (Throwable t) {
+            toast("截取界面失败：" + shortErr(new Exception(String.valueOf(t.getMessage()))));
+        }
+    }
+
+    private void saveAndShareScreenshot(final Bitmap bmp) {
+        if (isFinishing() || isDestroyed()) return;
+        final String name = "kkgo-screen-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png";
+        new Thread(() -> {
+            String err = null;
+            Uri uri = null;
+            ContentResolver cr = getContentResolver();
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/KKGo");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("无法写入系统下载目录");
+                try (OutputStream os = cr.openOutputStream(uri)) {
+                    if (os == null) throw new IOException("无法打开输出流");
+                    if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, os)) throw new IOException("PNG 编码失败");
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                cr.update(uri, values, null, null);
+            } catch (Exception e) {
+                err = AppUpdateManager.shortErr(e);
+                if (uri != null) {
+                    try {
+                        cr.delete(uri, null, null);
+                    } catch (Exception ignored) {
+                    }
+                    uri = null;
+                }
+            }
+            final Uri furi = uri;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (ferr != null || furi == null) {
+                    toast("保存截图失败：" + (ferr == null ? "未知错误" : ferr));
+                    return;
+                }
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("image/png");
+                send.putExtra(Intent.EXTRA_STREAM, furi);
+                send.putExtra(Intent.EXTRA_SUBJECT, "KK Go 对话界面");
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(send, "分享 KK Go 界面"));
+                } catch (Exception e) {
+                    toast("截图已保存到 下载/KKGo/" + name + "，但无法打开分享面板");
+                }
+            });
+        }, "kkgo-screen-share").start();
     }
 
 
@@ -4075,6 +5333,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (subPageHost != null && subPageHost.getVisibility() == View.VISIBLE) {
+            closeSubPage();
+            return;
+        }
         if (currentTab != TAB_CHAT) {
             selectTab(TAB_CHAT);
             return;
@@ -4348,7 +5610,7 @@ public class MainActivity extends Activity {
     private TextView chip(String label) {
         TextView tv = KkUi.pill(this, label, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tv.setPadding(dp(11), dp(7), dp(11), dp(7));
+        tv.setPadding(dp(10), dp(7), dp(10), dp(7));
         tv.setClickable(true);
         return tv;
     }
