@@ -4,10 +4,5 @@
     {"name": "@deepseek-ai/dsh-base", "internal": true},
     {"name": "@deepseek-ai/dsh-web-app", "internal": true}
   ],
-  "plugins": [
-    {"name": "dsh-device-shell-guide", "guestDirectory": "/root/dsha-device-shell-guide", "entrypoint": "lib/index.js", "internal": false},
-    {"name": "dsh-task-notifier", "guestDirectory": "/root/dsha-task-notifier", "entrypoint": "lib/index.js", "internal": false},
-    {"name": "dsh-status-overlay", "guestDirectory": "/root/dsha-status-overlay", "entrypoint": "lib/index.js", "internal": false},
-    {"name": "dsh-web-mobile", "guestDirectory": "/root/dsha-web-mobile", "entrypoint": "lib/index.js", "internal": false}
-  ]
+  "plugins": []
 }

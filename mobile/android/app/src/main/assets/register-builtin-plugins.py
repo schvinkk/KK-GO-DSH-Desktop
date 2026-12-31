@@ -1258,11 +1258,33 @@ def register():
     if skipped:
         lines.append("尊重禁用标记跳过：%s" % ", ".join(skipped))
     if not present:
-        lines.append("内置插件均已禁用，无需注册")
+        # KK Go 手机版不携带 DSHA 的额外内置插件（设备引导/通知/状态浮层等），
+        # 但仍必须确保 web profile 存在并把官方核心 bundle（dsh-base / dsh-web-app）写进去，
+        # 否则首次启动没有可用 profile。这里在“无待注册插件”时补建/校准 profile。
+        if not missing:
+            try:
+                doc = read_manifest()
+                if doc is None:
+                    ensure_profile_files()
+                    write_manifest(new_manifest({}))
+                    lines.append("已新建 web profile（官方核心 bundle）")
+                else:
+                    merged, _added = merge_manifest(doc, {})
+                    if merged != doc:
+                        write_manifest(merged)
+                        lines.append("已校准 web profile（官方核心 bundle）")
+                    else:
+                        lines.append("web profile 已就绪")
+            except RuntimeError as e:
+                lines.append(str(e))
+                _write_log(lines, ok=False)
+                print('BUILTIN_REGISTER_FAIL: %s' % e)
+                return 1
+        lines.append("无额外内置插件需要注册")
         _write_log(lines, ok=not missing)
         if not missing:
             write_register_identity()
-        print(("BUILTIN_REGISTER_PARTIAL" if missing else "BUILTIN_REGISTER_OK") + ": 无待注册内置插件（已禁用 %s）" % ", ".join(skipped))
+        print(("BUILTIN_REGISTER_PARTIAL" if missing else "BUILTIN_REGISTER_OK") + ": 无额外内置插件（官方核心 bundle 已就绪）")
         return 1 if missing else 0
 
     changed = []

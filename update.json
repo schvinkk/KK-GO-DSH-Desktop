@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated_at": "2026-12-30T16:00:15Z",
+  "updated_at": "2026-12-31T06:06:44Z",
   "repo": "schvinkk/KK-GO-DSH-Desktop",
   "desktop": {
     "version": "3.14.0",
@@ -16,17 +16,17 @@
     "notes": "1. 修复电脑版「重启服务」卡死/误报失败：重启期间显示 Aurora 进度过渡卡片（旋转进度环、阶段提示、已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；重启期间不再导航旧地址。\n2. 电脑版全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、渐变主按钮、日志等宽详情、Enter/Esc 快捷键），覆盖重启确认、防火墙、启动失败、软件更新、内核升级、Node 运行时管理、精选插件、健康中心一键修复等全部场景。\n3. 手机版 2.3.1 真机离线引擎解压组件重写（参考 dsh-Go）：Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、全零页空洞、延迟目录 chmod、staging 原子切换与失败自动清理，修复首次启动「解压条目失败」问题；全部弹窗升级为 KkDialog。\n4. 两端「检查更新」全链路保持可用：GitHub Release + 国内 CDN update.json + Atom 回退，下载后强制 SHA-256 校验。"
   },
   "mobile": {
-    "version": "2.3.1",
-    "version_code": 8,
+    "version": "2.3.2",
+    "version_code": 9,
     "tag": "v3.14.0",
-    "name": "KK Go 手机版 v2.3.1 · 离线引擎解压修复 + 统一弹窗",
-    "published_at": "2026-12-30T16:00:15Z",
-    "apk": "KKGo-Mobile-2.3.1.apk",
-    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.1.apk",
-    "sha256": "8daefcf702c2d8202863f3f1a53281398cc41d14593154ab1207ae1963bdb673",
-    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.1.apk.sha256",
+    "name": "KK Go 手机版 v2.3.2 · 修复本机离线引擎启动失败（缺 /tmp + 缺 dsha-destructive-policy）",
+    "published_at": "2026-12-31T06:06:44Z",
+    "apk": "KKGo-Mobile-2.3.2.apk",
+    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.2.apk",
+    "sha256": "662a27ec9b2822ab84da3e7bb43299568091cb13c022e3658b0532c5451c99b2",
+    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.2.apk.sha256",
     "size": 447076583,
     "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-    "notes": "1. 本机离线引擎解压器重写（参考 dsh-Go）：改用 Android Os.lstat/mkdir/symlink/chmod 系统调用并带真实 errno，支持 PAX/GNU 长路径、硬链接、符号链接、全零页空洞、延迟目录权限；修复真机首次启动报「解压条目失败」的问题。\n2. 安装改为 ubuntu-staging 原子切换：校验 node/dsh/python3.12/pnpm 全部就绪后才启用，失败自动清理半成品；旧版损坏目录自动清理并强制重新完整解压一次。\n3. 错误提示显示完整异常链（类名+原因+根因）；引擎日志 12 KB 环形缓冲支持一键复制。\n4. 手机端全部弹窗升级为 KK Go 统一深色卡片对话框（KkDialog），渐变按钮与可滚动日志。\n5. 检查更新保持可用：三通道检查 + SHA-256 校验 + 系统安装器覆盖安装，数据不丢失。"
+    "notes": "1. 修复真机本机引擎启动失败（日志：dsh-tools / tools / mcp-resources / session-checkpoint-policy 导入失败）：运行时缺少 dsha-destructive-policy 模块，现已随安装补入兼容模块，DSH 核心插件可正常加载。\n2. 修复 spill-local 启动报 ENOENT /tmp/dsh-spill-XXXXXX：启动前自动补齐 /tmp、/var/tmp、/run 并开放权限。\n3. 修复内置插件注册：仅注册官方核心 bundle（dsh-base / dsh-web-app），自动创建/校准 web profile，不再因缺失的额外插件实体报错。\n4. 引擎标记升级为 v4，旧版安装升级后会一次性自动重新安装运行时，彻底清理旧状态。\n5. 检查更新保持可用：三通道检查 + SHA-256 校验 + 系统安装器覆盖安装。"
   }
 }

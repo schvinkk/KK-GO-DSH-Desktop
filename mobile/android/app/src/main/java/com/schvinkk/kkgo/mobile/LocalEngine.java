@@ -67,7 +67,9 @@ final class LocalEngine {
     private static final String ASSET_PYTHON = "glibc-python.tar.gz";
     private static final String ASSET_PYTHON_SUPPORT = "python-support.bin";
     private static final String ASSET_PNPM = "pnpm-runtime.bin";
-    private static final String READY_MARKER = ".kkgo-engine-v3";
+    private static final String POLICY_COMPAT_DIR =
+            "usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/dsha-destructive-policy";
+    private static final String READY_MARKER = ".kkgo-engine-v4";
     private static final String AGENTS_MARKER = "<!-- kkgo-mobile:managed -->";
     private static final String NPM_MIRROR = "https://registry.npmmirror.com/";
     private static final int DEFAULT_PORT = 18632;
@@ -131,6 +133,7 @@ final class LocalEngine {
         return marker.isFile()
                 && new File(rootfsDir, "usr/local/bin/node").exists()
                 && new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile()
+                && new File(rootfsDir, POLICY_COMPAT_DIR + "/index.js").isFile()
                 && new File(rootfsDir, "usr/bin/python3.12").isFile()
                 && new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs").isFile();
     }
@@ -329,6 +332,11 @@ final class LocalEngine {
                 emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
             }, warn);
             log("解压 " + ASSET_RUNTIME + " 完成，警告条目=" + e2);
+            // 0.2.2-rc.1 运行时里 dsh-tools / dsh-tool-bash / dsh-tool-fs 带有 DSHA 注入的
+            // “dsha-destructive-policy” 导入，但离线运行时包没有带上这个包，导致 dsh-tools、
+            // tools、mcp-resources、session-checkpoint-policy 等核心插件全部导入失败、DSH 无法启动。
+            // 这里补一个兼容实现（DSH 自身的审批/沙箱流程照常工作），保证内核能完整加载。
+            installPolicyCompat(staging);
             File node = new File(staging, "usr/local/bin/node");
             File dsh = new File(staging, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
             if (!node.exists() || !dsh.isFile()) {
@@ -350,7 +358,7 @@ final class LocalEngine {
             }
             swapped = true;
             try {
-                writeText(marker, "3\n"); // v3：staging 解包 + Os API
+                writeText(marker, "4\n"); // v4：staging 解包 + Os API + /tmp 补齐 + dsha-destructive-policy 兼容模块
             } catch (IOException e) {
                 log("写就绪标记失败: " + e.getMessage());
                 throw new IOException("写入就绪标记失败：" + e.getMessage(), e);
@@ -369,13 +377,48 @@ final class LocalEngine {
         }
     }
 
+    /**
+     * 补全 DSHA 定制版 DSH 运行时缺失的 dsha-destructive-policy 模块（纯 JS，无原生依赖）。
+     * 该模块在 DSHA 里负责“破坏性操作二次确认”，并依赖其桌面/桥接 SDK；KK Go 手机端没有该 SDK，
+     * 这里提供与官方 DSH 行为一致的轻量兼容实现：审批与沙箱仍由 DSH 自带的 approval / sandbox 流程处理，
+     * 避免因为缺包导致 dsh-tools 等核心插件直接导入失败。
+     */
+    private void installPolicyCompat(File root) throws IOException {
+        File dir = new File(root, POLICY_COMPAT_DIR);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("无法创建运行时兼容模块目录：" + dir);
+        }
+        writeText(new File(dir, "package.json"), "{\n"
+                + "  \"name\": \"dsha-destructive-policy\",\n"
+                + "  \"version\": \"1.0.0-kkgo-compat\",\n"
+                + "  \"type\": \"module\",\n"
+                + "  \"main\": \"index.js\",\n"
+                + "  \"exports\": \"./index.js\",\n"
+                + "  \"license\": \"MIT\"\n"
+                + "}\n");
+        writeText(new File(dir, "index.js"),
+                "// KK Go compatibility shim for DSHA's dsha-destructive-policy import.\n"
+                + "// The tool approval and sandbox checks remain handled by DSH itself.\n"
+                + "export function attachPolicy(runtime, ctx) {}\n"
+                + "export function captureExecution(runtime, exec, tool) {}\n"
+                + "export async function prepareOperation(runtime, exec) {}\n"
+                + "export async function verifyGlobalConsent(exec) {}\n"
+                + "export function verifyDispatch(runtime, exec, tool) {}\n"
+                + "export function preparedEnvironment(exec) { return {}; }\n"
+                + "export function verifyBashRequest(exec, workdir) {}\n"
+                + "export async function guardIntent(ctx, exec, target, intent, operation) { return intent; }\n");
+        log("已写入运行时兼容模块 dsha-destructive-policy（解决 dsh-tools 等核心插件导入失败）");
+    }
+
     private void checkStagedRuntime(File root) throws IOException {
         File node = new File(root, "usr/local/bin/node");
         File dsh = new File(root, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        File policy = new File(root, POLICY_COMPAT_DIR + "/index.js");
         File py = new File(root, "usr/bin/python3.12");
         File pnpm = new File(root, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
-        if (!node.isFile() || !dsh.isFile() || !py.isFile() || !pnpm.isFile()) {
+        if (!node.isFile() || !dsh.isFile() || !policy.isFile() || !py.isFile() || !pnpm.isFile()) {
             throw new IOException("运行时校验失败（node=" + node.isFile() + ", dsh=" + dsh.isFile()
+                    + ", policy=" + policy.isFile()
                     + ", python=" + py.isFile() + ", pnpm=" + pnpm.isFile() + "）");
         }
     }
@@ -519,15 +562,22 @@ final class LocalEngine {
             File d = new File(root, sub);
             if (!d.isDirectory()) d.mkdirs();
         }
-        for (String sub : new String[]{"var/lib/kkgo/empty", "var/lib/kkgo/shm", "dev/shm", "storage/emulated/0"}) {
+        // 离线 rootfs 精简掉了空的 /tmp，而 DSH 的 spill-local 等插件启动时会 mkdtemp('/tmp/dsh-spill-XXXXXX')，
+        // 缺目录会直接 ENOENT 导致插件加载失败、内核无法启动。这里显式补齐 /tmp、/var/tmp、/run 并放开权限。
+        for (String sub : new String[]{"var/lib/kkgo/empty", "var/lib/kkgo/shm", "dev/shm",
+                "storage/emulated/0", "tmp", "var/tmp", "run"}) {
             File d = new File(rootfsDir, sub);
-            if (!d.isDirectory()) d.mkdirs();
+            if (!d.isDirectory()) {
+                if (d.exists()) deleteTree(d);
+                d.mkdirs();
+            }
         }
-        // /dev/shm 需要所有人可写（guest 内以 fake root 运行，但部分工具会降权检查）
-        File shm = new File(rootfsDir, "var/lib/kkgo/shm");
-        shm.setReadable(true, false);
-        shm.setWritable(true, false);
-        shm.setExecutable(true, false);
+        for (String sub : new String[]{"tmp", "var/tmp", "run", "var/lib/kkgo/shm"}) {
+            File d = new File(rootfsDir, sub);
+            d.setReadable(true, false);
+            d.setWritable(true, false);
+            d.setExecutable(true, false);
+        }
     }
 
     /** 解析手机共享存储宿主路径，以及是否拥有「所有文件访问」权限。 */

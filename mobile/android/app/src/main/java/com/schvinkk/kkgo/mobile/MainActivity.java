@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.3.1";
+    private static final String APP_VERSION = "2.3.2";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
 
     private static final int BG = 0xFF0A0F24;
