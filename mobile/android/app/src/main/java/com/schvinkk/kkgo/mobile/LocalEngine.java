@@ -150,6 +150,188 @@ final class LocalEngine {
         return readyUrl == null ? "" : readyUrl;
     }
 
+    /** 当前/首选端口（引擎未启动时返回默认端口，界面显示为“自动分配”更准确，由调用方按运行状态判断）。 */
+    synchronized int getPort() {
+        return port;
+    }
+
+    synchronized boolean isStarting() {
+        return starting;
+    }
+
+    File getLinuxDir() {
+        return linuxDir;
+    }
+
+    File getRootfsDir() {
+        return rootfsDir;
+    }
+
+    File getWorkspaceDir() {
+        return new File(rootfsDir, "root/workspace");
+    }
+
+    File getDocumentsDir() {
+        return new File(rootfsDir, "root/Documents");
+    }
+
+    File getLogFile() {
+        return logFile;
+    }
+
+    File getSharedStorageDir() {
+        return resolveStorage().host;
+    }
+
+    boolean hasFullStorageAccess() {
+        return resolveStorage().fullAccess;
+    }
+
+    /** 从包内 package.json 读取版本号（运行时文件可能尚未解压，读不到时返回 null）。 */
+    private static String readPackageVersion(File pkgJson) {
+        try {
+            if (pkgJson == null || !pkgJson.isFile()) return null;
+            String txt = readTextLimited(pkgJson, 64 * 1024);
+            if (txt == null) return null;
+            Matcher m = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"").matcher(txt);
+            if (m.find()) return m.group(1);
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    String getDshVersion() {
+        String v = readPackageVersion(new File(rootfsDir,
+                "usr/local/lib/node_modules/@deepseek-ai/dsh/package.json"));
+        return v == null ? "0.2.2-rc.1" : v;
+    }
+
+    String getPnpmVersion() {
+        String v = readPackageVersion(new File(rootfsDir, "usr/local/lib/dsha-pnpm/package.json"));
+        if (v == null) {
+            v = readPackageVersion(new File(rootfsDir, "usr/local/lib/dsha-pnpm/dist/package.json"));
+        }
+        return v == null ? "内置离线版" : v;
+    }
+
+    String getPythonVersion() {
+        File markerPy = new File(rootfsDir, "root/.kkgo-python-version");
+        try {
+            if (markerPy.isFile()) {
+                String t = readTextLimited(markerPy, 128);
+                if (t != null && t.contains("3.12")) return "3.12";
+            }
+        } catch (Exception ignored) {
+        }
+        return "3.12";
+    }
+
+    static final String NODE_VERSION = "v24.19.0";
+    static final String KERNEL_FALLBACK = "0.2.2-rc.1";
+
+    /** 统计目录占用（递归；跳过符号链接避免死循环）。可能耗时，请在工作线程调用。 */
+    static long treeSize(File f) {
+        if (f == null) return 0;
+        try {
+            if (isSymlink(f)) return 0;
+            if (f.isFile()) return f.length();
+            if (!f.isDirectory()) return 0;
+            File[] children = f.listFiles();
+            if (children == null) return 0;
+            long total = 0;
+            for (File c : children) total += treeSize(c);
+            return total;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    long getRuntimeBytes() {
+        return treeSize(linuxDir);
+    }
+
+    /** 运行时健康自检：逐项检查关键二进制、兼容模块与目录，返回可直接展示的文本报告。 */
+    String healthCheck() {
+        StringBuilder sb = new StringBuilder();
+        int ok = 0, warn = 0;
+        File[] checks = new File[]{
+                new File(linuxDir, READY_MARKER),
+                new File(rootfsDir, "usr/local/bin/node"),
+                new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"),
+                new File(rootfsDir, POLICY_COMPAT_DIR + "/index.js"),
+                new File(rootfsDir, "usr/bin/python3.12"),
+                new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs"),
+                new File(rootfsDir, "root/dsh-bin/pnpm"),
+                new File(rootfsDir, "usr/local/share/kkgo/register-builtin-plugins.py"),
+                new File(rootfsDir, "usr/local/share/kkgo/builtin-plugins.json"),
+                new File(rootfsDir, "root/workspace"),
+                new File(rootfsDir, "tmp")
+        };
+        String[] names = new String[]{
+                "运行时就绪标记 (.kkgo-engine-v4)",
+                "Node.js 运行时 (" + NODE_VERSION + ")",
+                "DSH 内核入口 lib/bin.js",
+                "dsha-destructive-policy 兼容模块",
+                "Python 3.12 可执行文件",
+                "pnpm 包管理器",
+                "pnpm 启动器 (/root/dsh-bin/pnpm)",
+                "内置插件注册脚本",
+                "内置插件配置 builtin-plugins.json",
+                "工作区目录 (/root/workspace)",
+                "临时目录 (/tmp)"
+        };
+        for (int i = 0; i < checks.length; i++) {
+            boolean exists = checks[i].exists();
+            if (exists) {
+                ok++;
+                sb.append("通过  ").append(names[i]).append("\n");
+            } else {
+                warn++;
+                sb.append("缺失  ").append(names[i]).append("\n");
+            }
+        }
+        File py3 = new File(rootfsDir, "usr/bin/python3");
+        if (py3.exists()) {
+            ok++;
+            sb.append("通过  python3 入口\n");
+        } else {
+            warn++;
+            sb.append("缺失  python3 入口（首次启动会自动补建）\n");
+        }
+        sb.append("\n内核版本：DSH ").append(getDshVersion()).append(" · Node ").append(NODE_VERSION)
+                .append(" · Python ").append(getPythonVersion()).append("\n");
+        sb.append("引擎状态：").append(isRunning() ? ("运行中，端口 " + port) : (isExtracted() ? "已安装，未运行" : "尚未安装"));
+        sb.insert(0, "检查结果：通过 " + ok + " 项" + (warn > 0 ? ("，异常 " + warn + " 项") : "") + "\n\n");
+        return sb.toString();
+    }
+
+    /** 清理临时目录中残留的 proot 临时文件、DSH spill 临时文件，返回释放的字节数。 */
+    long cleanupTemp() {
+        long freed = 0;
+        File[] dirs = new File[]{tmpDir, new File(rootfsDir, "tmp"), new File(rootfsDir, "var/tmp")};
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory()) continue;
+            File[] children = dir.listFiles();
+            if (children == null) continue;
+            for (File c : children) {
+                long sz = treeSize(c);
+                if (deleteTree(c)) freed += sz;
+            }
+        }
+        return freed;
+    }
+
+    /** 运行时自修复（仅重装轻量组件，不删除 rootfs、不丢工作区）：原生库、CA 证书、辅助脚本、目录与权限。 */
+    void repairLightweight() throws IOException {
+        if (isRunning()) throw new IOException("请先停止本机引擎再修复运行时");
+        ensureDirs();
+        prepareNativeLibs();
+        installCaCertificates();
+        installGuestHelpers();
+        ensureGuestDirs();
+        log("已执行运行时轻量自修复（原生库 / 证书 / 辅助脚本 / 目录权限）");
+    }
+
     void attachListener(Listener l) {
         synchronized (lock) {
             listener = l;

@@ -16,7 +16,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaScannerConnection;
@@ -27,6 +29,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.StatFs;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
@@ -62,8 +65,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -71,9 +78,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -98,22 +108,38 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.3.2";
+    private static final String APP_VERSION = "2.4.0";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
+    private static final String KEY_WEB_THEME = "web_theme_enabled";
+    private static final int TAB_CHAT = 0;
+    private static final int TAB_ENGINE = 1;
+    private static final int TAB_FILES = 2;
+    private static final int TAB_SETTINGS = 3;
 
-    private static final int BG = 0xFF0A0F24;
-    private static final int BG_CARD = 0xFF121A3A;
-    private static final int BG_INPUT = 0xFF0B112C;
-    private static final int STROKE = 0xFF2A3566;
-    private static final int TEXT = 0xFFF2F5FF;
-    private static final int TEXT_DIM = 0xFF9AA6D4;
-    private static final int ACCENT = 0xFF6D6BFF;
-    private static final int OK = 0xFF35D08A;
-    private static final int WARN = 0xFFFF6B6B;
+    // 兼容旧代码的浅色主题语义色（与 KkUi 设计系统一致）
+    private static final int BG = KkUi.BG;
+    private static final int BG_CARD = KkUi.SURFACE;
+    private static final int BG_INPUT = 0xFFF6F8FB;
+    private static final int STROKE = KkUi.STROKE;
+    private static final int TEXT = KkUi.TEXT;
+    private static final int TEXT_DIM = 0xFF566276;
+    private static final int ACCENT = KkUi.ACCENT;
+    private static final int OK = 0xFF0D9A74;
+    private static final int WARN = KkUi.WARN;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private FrameLayout root;
+    private LinearLayout shellView;
+    private FrameLayout tabHost;
+    private LinearLayout bottomNav;
+    private final LinearLayout[] navItems = new LinearLayout[4];
+    private final FrameLayout[] navIconBoxes = new FrameLayout[4];
+    private final KkIconView[] navIcons = new KkIconView[4];
+    private final TextView[] navLabels = new TextView[4];
+    private int currentTab = TAB_CHAT;
+    private boolean webActive = false;
+
     private ScrollView setupView;
     private FrameLayout webContainer;
     private EditText urlInput;
@@ -121,8 +147,11 @@ public class MainActivity extends Activity {
     private TextView connectStatus;
     private LinearLayout localCard;
     private LinearLayout remoteCard;
-    private TextView localModeTab;
-    private TextView remoteModeTab;
+    private LinearLayout localModeTab;
+    private LinearLayout remoteModeTab;
+    private TextView localModeTitle, localModeSub, remoteModeTitle, remoteModeSub;
+    private KkIconView localModeIcon, remoteModeIcon;
+    private TextView homeStatusPill;
     private TextView localBtn;
     private TextView stopLocalBtn;
     private TextView localStatus;
@@ -157,12 +186,68 @@ public class MainActivity extends Activity {
     private BroadcastReceiver updateDownloadReceiver;
     private Runnable updatePollRunnable;
 
+    // 引擎中心页
+    private ScrollView engineScroll;
+    private TextView engStatusPill;
+    private TextView engHeadline;
+    private TextView engSubline;
+    private TextView engPortText;
+    private ProgressBar engProgress;
+    private TextView engProgressText;
+    private TextView engPrimaryBtn;
+    private TextView engStopBtn;
+    private TextView engLogPreview;
+    private TextView engKernelVal, engNodeVal, engPythonVal, engPnpmVal;
+    private TextView engCompatVal, engEnvVal;
+    private TextView engStorageVal, engFreeVal, engStorageSub;
+    private TextView engAccessState, engAccessTrail, engKeepAliveState, engKeepAliveTrail;
+    private String enginePhaseText = "";
+    private String engineErrorText = "";
+    private String engineExitText = "";
+    private int enginePercent = 0;
+    private boolean engineIndeterminate = true;
+    private long cachedRuntimeBytes = -1;
+    private long cachedRuntimeAt = 0;
+    private long cachedFreeBytes = -1;
+    private Runnable engineTicker;
+    private boolean activityResumed = false;
+
+    // 文件页
+    private ScrollView filesScroll;
+    private LinearLayout filesList;
+    private TextView filesPathText;
+    private TextView filesSummary;
+    private LinearLayout filesNewBtn;
+    private FrameLayout filesBackBtn;
+    private KkIconView filesBackIcon;
+    private final LinearLayout[] filesRootTabs = new LinearLayout[4];
+    private final TextView[] filesRootLabels = new TextView[4];
+    private final ArrayList<File> filesStack = new ArrayList<>();
+    private int filesRootKind = 0;
+    private boolean filesLoading = false;
+
+    // 设置页
+    private ScrollView settingsScroll;
+    private LinearLayout settingsModeLocal;
+    private LinearLayout settingsModeRemote;
+    private TextView settingsModeLocalTitle, settingsModeRemoteTitle, settingsModeLocalSub, settingsModeRemoteSub;
+    private KkIconView settingsModeLocalIcon, settingsModeRemoteIcon;
+    private FrameLayout settingsThemeSwitch;
+    private View settingsThemeThumb;
+    private TextView settingsThemeState;
+    private TextView settingsVersionPill;
+    private TextView settingsStorageSummary;
+
+    private boolean webThemeEnabled = true;
+    private String themeCss = null;
+    private String logoDataUrl = null;
+
     private static final String INJECT_JS =
             "(function(){\n" +
             "  if (window.__kkgoMobileInjected) return;\n" +
             "  window.__kkgoMobileInjected = true;\n" +
             "  window.KKGoMobile = {\n" +
-            "    version: '2.0.0',\n" +
+            "    version: '2.4.0',\n" +
             "    attach: function(){\n" +
             "      var el = document.querySelector('input[type=file]');\n" +
             "      if (!el) return false;\n" +
@@ -215,6 +300,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        webThemeEnabled = prefs.getBoolean(KEY_WEB_THEME, true);
         configureWindow();
 
         root = new FrameLayout(this);
@@ -222,9 +308,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         registerUpdateDownloadReceiver();
 
-        setupView = buildSetupView();
-        root.addView(setupView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        buildShell();
 
         String saved = prefs.getString(KEY_URL, "");
         currentUrl = saved == null ? "" : saved;
@@ -234,35 +318,73 @@ public class MainActivity extends Activity {
         applyModeUi();
         if (!TextUtils.isEmpty(currentUrl)) urlInput.setText(currentUrl);
 
+        showSetup(false);
         if (MODE_LOCAL.equals(runMode)) {
-            showSetup(false);
-            // 默认主模式：进入后自动启动/恢复手机本机引擎，就绪即进入界面
+            // 默认主模式：进入后自动启动/恢复手机本机引擎，就绪即进入对话界面
             startLocalMode(false);
         } else if (!TextUtils.isEmpty(currentUrl) && !deep) {
-            showSetup(false);
             openWeb(currentUrl);
         } else if (deep) {
             prefs.edit().putString(KEY_URL, currentUrl).apply();
-            showSetup(false);
             openWeb(currentUrl);
-        } else {
-            showSetup(false);
         }
+        refreshEngineUi();
+        refreshSettingsUi();
 
         // 启动后静默检查更新：不阻塞界面、不打扰本机引擎启动；有新版本时更新顶部角标并提示一次
         ui.postDelayed(() -> checkForUpdates(false), 1500);
+        startEngineTicker();
     }
 
     private void configureWindow() {
         Window w = getWindow();
         w.setStatusBarColor(BG);
-        w.setNavigationBarColor(BG);
+        w.setNavigationBarColor(KkUi.SURFACE);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(true);
         }
         View decor = w.getDecorView();
-        decor.setSystemUiVisibility(0);
+        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
+
+    private void buildShell() {
+        shellView = new LinearLayout(this);
+        shellView.setOrientation(LinearLayout.VERTICAL);
+        shellView.setBackgroundColor(BG);
+        root.addView(shellView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        tabHost = new FrameLayout(this);
+        shellView.addView(tabHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setupView = buildSetupView();
+        tabHost.addView(setupView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        engineScroll = buildEnginePage();
+        tabHost.addView(engineScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        engineScroll.setVisibility(View.GONE);
+
+        filesScroll = buildFilesPage();
+        tabHost.addView(filesScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        filesScroll.setVisibility(View.GONE);
+
+        settingsScroll = buildSettingsPage();
+        tabHost.addView(settingsScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        settingsScroll.setVisibility(View.GONE);
+
+        bottomNav = buildBottomNav();
+        shellView.addView(bottomNav, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        installKeyboardWatcher();
+        applyTabVisibility();
     }
 
     @Override
@@ -299,99 +421,254 @@ public class MainActivity extends Activity {
     private ScrollView buildSetupView() {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
-        sv.setBackground(makeGradient(new int[]{0xFF101838, 0xFF070B1A}, 315, 0));
+        sv.setBackgroundColor(BG);
+        sv.setClipToPadding(false);
+        sv.setVerticalScrollBarEnabled(false);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(22);
-        col.setPadding(pad, dp(26), pad, dp(28));
-        sv.addView(col, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout col = KkUi.column(this);
+        col.setPadding(dp(20), dp(16), dp(20), dp(30));
+        sv.addView(col, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 顶部右侧：检查更新入口（首屏可见，不用翻到底部；发现新版本会变成醒目的「发现新版本 vX」）
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.END);
-        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topLp.bottomMargin = dp(2);
-        col.addView(topRow, topLp);
-        updateTopBtn = chip("⟳ 检查更新");
-        updateTopBtn.setOnClickListener(v -> checkForUpdates(true));
-        topRow.addView(updateTopBtn);
-
-        // Hero
+        // 顶部品牌栏：图标 + KK Go PRO + 版本/更新胶囊
+        LinearLayout header = KkUi.row(this);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout.LayoutParams lpLogo = new LinearLayout.LayoutParams(dp(74), dp(74));
-        lpLogo.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(logo, lpLogo);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        logoLp.rightMargin = dp(11);
+        header.addView(logo, logoLp);
 
-        TextView title = text("KK Go 手机版", 27, TEXT, true);
-        title.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
-        col.addView(title, lp);
+        LinearLayout brandCol = KkUi.column(this);
+        brandCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout brandRow = KkUi.row(this);
+        TextView brandName = KkUi.text(this, "KK Go", 21, KkUi.TEXT, true);
+        brandRow.addView(brandName);
+        TextView pro = KkUi.pill(this, "PRO", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        pro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        pro.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams proLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        proLp.leftMargin = dp(7);
+        brandRow.addView(pro, proLp);
+        brandCol.addView(brandRow);
+        TextView brandSub = KkUi.text(this, "DeepSeek Harness 手机版", 11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams bsLp = KkUi.lpMatchWrap();
+        bsLp.topMargin = dp(3);
+        brandCol.addView(brandSub, bsLp);
+        header.addView(brandCol);
 
-        TextView sub = text("DeepSeek Harness · 手机原生客户端", 13, TEXT_DIM, false);
-        sub.setGravity(Gravity.CENTER_HORIZONTAL);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(14);
-        col.addView(sub, lp);
+        updateTopBtn = KkUi.pill(this, "v" + APP_VERSION, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        updateTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        updateTopBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        updateTopBtn.setOnClickListener(v -> checkForUpdates(true));
+        header.addView(updateTopBtn);
+        col.addView(header, KkUi.lpMatchWrap());
 
-        // 运行模式切换：本机运行（默认，不依赖电脑） / 连接电脑（局域网、组网）
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
-        col.addView(modeRow, lp);
-
-        localModeTab = modeTab("📱 本机运行", "手机自带引擎 · 离线可用");
-        localModeTab.setOnClickListener(v -> switchMode(MODE_LOCAL));
-        modeRow.addView(localModeTab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        remoteModeTab = modeTab("🖥 连接电脑", "局域网 / 组网远程");
-        remoteModeTab.setOnClickListener(v -> switchMode(MODE_REMOTE));
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp.leftMargin = dp(8);
-        modeRow.addView(remoteModeTab, mlp);
+        // 模式切换：浅灰分段 + 白色选中滑块
+        LinearLayout modeBox = KkUi.row(this);
+        modeBox.setBackground(KkUi.round(this, 0xFFEAEEF5, 15));
+        modeBox.setPadding(dp(4), dp(4), dp(4), dp(4));
+        localModeTab = buildLocalModeTab();
+        modeBox.addView(localModeTab, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        remoteModeTab = buildRemoteModeTab();
+        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        rmlp.leftMargin = dp(4);
+        modeBox.addView(remoteModeTab, rmlp);
+        col.addView(modeBox, KkUi.lpWithTop(this, 18));
 
         localCard = buildLocalCard();
-        col.addView(localCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(localCard, KkUi.lpWithTop(this, 16));
 
-        // Connect card
-        LinearLayout card = new LinearLayout(this);
-        remoteCard = card;
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRound(BG_CARD, 20, STROKE, 1));
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        col.addView(card, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        remoteCard = buildRemoteCard();
+        col.addView(remoteCard, KkUi.lpWithTop(this, 16));
 
-        card.addView(text("电脑端地址（KK Go / DSH Web）", 12, TEXT_DIM, true));
+        // 快捷入口（本机模式）
+        homeQuickSection = KkUi.column(this);
+        TextView quickLabel = KkUi.sectionLabel(this, "快捷入口");
+        LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
+        qlp.topMargin = dp(22);
+        qlp.bottomMargin = dp(9);
+        homeQuickSection.addView(quickLabel, qlp);
 
-        urlInput = new EditText(this);
-        urlInput.setHint("http://192.168.1.8:18632/?token=...");
-        urlInput.setHintTextColor(0xFF6E7AA8);
-        urlInput.setTextColor(TEXT);
-        urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        urlInput.setSingleLine(true);
-        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        urlInput.setBackground(makeRound(BG_INPUT, 12, STROKE, 1));
-        urlInput.setPadding(dp(12), dp(11), dp(12), dp(11));
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        card.addView(urlInput, lp);
+        LinearLayout quickRow1 = KkUi.row(this);
+        quickRow1.setOrientation(LinearLayout.HORIZONTAL);
+        addQuickTile(quickRow1, KkIconView.CPU, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "引擎中心", "内核、运行时与自检", () -> selectTab(TAB_ENGINE));
+        addQuickTile(quickRow1, KkIconView.FOLDER, KkUi.OK_SOFT, KkUi.OK,
+                "文件管理", "工作区与手机存储", () -> selectTab(TAB_FILES));
+        homeQuickSection.addView(quickRow1);
 
-        LinearLayout tools = new LinearLayout(this);
-        tools.setOrientation(LinearLayout.HORIZONTAL);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        card.addView(tools, lp);
+        LinearLayout quickRow2 = KkUi.row(this);
+        LinearLayout.LayoutParams q2lp = KkUi.lpMatchWrap();
+        q2lp.topMargin = dp(10);
+        homeQuickSection.addView(quickRow2, q2lp);
+        addQuickTile(quickRow2, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "引擎日志", "启动与运行完整输出", () -> showEngineLogDialog());
+        addQuickTile(quickRow2, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
+        col.addView(homeQuickSection, KkUi.lpMatchWrap());
 
-        TextView pasteBtn = chip("📋 粘贴地址");
+        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 10", 11, KkUi.TEXT_DIM, false);
+        foot.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
+        flp.topMargin = dp(22);
+        col.addView(foot, flp);
+
+        return sv;
+    }
+
+    private LinearLayout homeQuickSection;
+
+    private void addQuickTile(LinearLayout row, int icon, int iconBg, int iconFg,
+                              String title, String sub, Runnable onClick) {
+        LinearLayout tile = KkUi.iconAction(this, icon, iconBg, iconFg, title, sub);
+        tile.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (row.getChildCount() > 0) lp.leftMargin = dp(10);
+        row.addView(tile, lp);
+    }
+
+    private LinearLayout buildLocalModeTab() {
+        LinearLayout tab = KkUi.row(this);
+        tab.setGravity(Gravity.CENTER);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        localModeIcon = new KkIconView(this, KkIconView.DEVICE, KkUi.TEXT_SUB);
+        tab.addView(localModeIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        LinearLayout texts = KkUi.column(this);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.leftMargin = dp(7);
+        localModeTitle = KkUi.text(this, "本机运行", 13.5f, KkUi.TEXT_SUB, true);
+        texts.addView(localModeTitle);
+        localModeSub = KkUi.text(this, "手机内置引擎", 10.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(2);
+        texts.addView(localModeSub, slp);
+        tab.addView(texts, tlp);
+        tab.setOnClickListener(v -> switchMode(MODE_LOCAL));
+        return tab;
+    }
+
+    private LinearLayout buildRemoteModeTab() {
+        LinearLayout tab = KkUi.row(this);
+        tab.setGravity(Gravity.CENTER);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        remoteModeIcon = new KkIconView(this, KkIconView.CPU, KkUi.TEXT_SUB);
+        tab.addView(remoteModeIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        LinearLayout texts = KkUi.column(this);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.leftMargin = dp(7);
+        remoteModeTitle = KkUi.text(this, "连接电脑", 13.5f, KkUi.TEXT_SUB, true);
+        texts.addView(remoteModeTitle);
+        remoteModeSub = KkUi.text(this, "局域网 / 组网", 10.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(2);
+        texts.addView(remoteModeSub, slp);
+        tab.addView(texts, tlp);
+        tab.setOnClickListener(v -> switchMode(MODE_REMOTE));
+        return tab;
+    }
+
+    private LinearLayout buildLocalCard() {
+        LinearLayout card = KkUi.card(this);
+
+        LinearLayout head = KkUi.row(this);
+        TextView title = KkUi.text(this, "本机引擎", 17, KkUi.TEXT, true);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        homeStatusPill = KkUi.pill(this, "准备中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        head.addView(homeStatusPill);
+        card.addView(head, KkUi.lpMatchWrap());
+
+        TextView desc = KkUi.text(this, "DeepSeek Harness 直接运行在手机本地，离线也能用，无需电脑或局域网。",
+                12.5f, KkUi.TEXT_DIM, false);
+        desc.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
+        dlp.topMargin = dp(8);
+        card.addView(desc, dlp);
+
+        localProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        localProgress.setIndeterminate(true);
+        localProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
+        localProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
+        localProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE6EEFB));
+        localProgress.setBackground(KkUi.round(this, 0xFFE6EEFB, 99));
+        localProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+        plp.topMargin = dp(15);
+        card.addView(localProgress, plp);
+
+        localStatus = KkUi.text(this, "尚未启动 · 点击下方按钮在本机启动 KK Go", 13.5f, KkUi.TEXT_SUB, false);
+        localStatus.setLineSpacing(dp(3), 1.08f);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(12);
+        card.addView(localStatus, slp);
+
+        localBtn = KkUi.primaryButton(this, "启动本机 KK Go");
+        localBtn.setOnClickListener(v -> startLocalMode(true));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        blp.topMargin = dp(15);
+        card.addView(localBtn, blp);
+
+        LinearLayout tipRow = KkUi.row(this);
+        LinearLayout.LayoutParams trlp = KkUi.lpMatchWrap();
+        trlp.topMargin = dp(12);
+        KkIconView info = new KkIconView(this, KkIconView.INFO, KkUi.TEXT_DIM);
+        tipRow.addView(info, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        TextView tip = KkUi.text(this, "未授权「所有文件访问」时使用应用专属目录，文件管理器可见",
+                11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tipLp.leftMargin = dp(6);
+        tipRow.addView(tip, tipLp);
+        card.addView(tipRow, trlp);
+
+        return card;
+    }
+
+    private EditText buildInput(String hint, int inputType) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setHintTextColor(0xFFA7B0BF);
+        input.setTextColor(KkUi.TEXT);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        input.setSingleLine(true);
+        input.setInputType(inputType);
+        input.setBackground(KkUi.round(this, BG_INPUT, 13, KkUi.STROKE_STRONG, 1));
+        input.setPadding(dp(13), dp(12), dp(13), dp(12));
+        input.setIncludeFontPadding(false);
+        return input;
+    }
+
+    private LinearLayout buildRemoteCard() {
+        LinearLayout card = KkUi.card(this);
+        TextView title = KkUi.text(this, "连接电脑上的 KK Go", 17, KkUi.TEXT, true);
+        card.addView(title);
+        TextView desc = KkUi.text(this, "同一 Wi-Fi 或组网后，填写电脑端显示的访问地址", 12.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
+        dlp.topMargin = dp(6);
+        dlp.bottomMargin = dp(4);
+        card.addView(desc, dlp);
+
+        TextView urlLabel = KkUi.text(this, "电脑端地址", 12.5f, KkUi.TEXT_SUB, true);
+        LinearLayout.LayoutParams ulp = KkUi.lpMatchWrap();
+        ulp.topMargin = dp(14);
+        card.addView(urlLabel, ulp);
+
+        urlInput = buildInput("http://192.168.1.8:18632/?token=...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout.LayoutParams ilp = KkUi.lpMatchWrap();
+        ilp.topMargin = dp(8);
+        card.addView(urlInput, ilp);
+
+        LinearLayout tools = KkUi.row(this);
+        LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+        tlp.topMargin = dp(9);
+        card.addView(tools, tlp);
+
+        LinearLayout pasteBtn = KkUi.iconTextButton(this, KkIconView.COPY, "粘贴地址",
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_TINT, 0, 10, 34);
         pasteBtn.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
@@ -407,31 +684,26 @@ public class MainActivity extends Activity {
         });
         tools.addView(pasteBtn);
 
-        TextView clearBtn = chip("清空");
+        LinearLayout clearBtn = KkUi.iconTextButton(this, KkIconView.CLOSE, "清空",
+                KkUi.TEXT_SUB, KkUi.SURFACE_TINT, 0, 10, 34);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        clp.leftMargin = dp(8);
         clearBtn.setOnClickListener(v -> urlInput.setText(""));
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(8);
-        tools.addView(clearBtn, lp);
+        tools.addView(clearBtn, clp);
 
-        TextView tokenLabel = text("访问令牌（可选，地址里已带 token 时可留空）", 12, TEXT_DIM, true);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
-        card.addView(tokenLabel, lp);
+        TextView tokenLabel = KkUi.text(this, "访问令牌（地址已带 token 时可留空）", 12.5f, KkUi.TEXT_SUB, true);
+        LinearLayout.LayoutParams tokLp = KkUi.lpMatchWrap();
+        tokLp.topMargin = dp(14);
+        card.addView(tokenLabel, tokLp);
 
-        tokenInput = new EditText(this);
-        tokenInput.setHint("仅填 token 值，例如 MrIFZ5-...");
-        tokenInput.setHintTextColor(0xFF6E7AA8);
-        tokenInput.setTextColor(TEXT);
-        tokenInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        tokenInput.setSingleLine(true);
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        tokenInput.setBackground(makeRound(BG_INPUT, 12, STROKE, 1));
-        tokenInput.setPadding(dp(12), dp(11), dp(12), dp(11));
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        card.addView(tokenInput, lp);
+        tokenInput = buildInput("仅填 token 值，例如 MrIFZ5-...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        LinearLayout.LayoutParams tilp = KkUi.lpMatchWrap();
+        tilp.topMargin = dp(8);
+        card.addView(tokenInput, tilp);
 
-        TextView connectBtn = primaryBtn("连接并进入 KK Go");
+        TextView connectBtn = KkUi.primaryButton(this, "连接并进入 KK Go");
         connectBtn.setOnClickListener(v -> {
             String raw = urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
             if (TextUtils.isEmpty(raw)) {
@@ -445,204 +717,200 @@ public class MainActivity extends Activity {
             }
             openWeb(finalUrl);
         });
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        lp.topMargin = dp(16);
-        card.addView(connectBtn, lp);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        cblp.topMargin = dp(16);
+        card.addView(connectBtn, cblp);
 
-        LinearLayout subRow = new LinearLayout(this);
-        subRow.setOrientation(LinearLayout.HORIZONTAL);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
-        card.addView(subRow, lp);
+        LinearLayout subRow = KkUi.row(this);
+        LinearLayout.LayoutParams srlp = KkUi.lpMatchWrap();
+        srlp.topMargin = dp(10);
+        card.addView(subRow, srlp);
 
-        TextView testBtn = secondaryBtn("测试连接");
+        TextView testBtn = KkUi.softButton(this, "测试连接");
         testBtn.setOnClickListener(v -> testConnection());
         subRow.addView(testBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
 
-        TextView helpBtn = secondaryBtn("如何连接电脑？");
+        TextView helpBtn = KkUi.softButton(this, "如何连接电脑");
         helpBtn.setOnClickListener(v -> showHelpDialog());
-        lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        lp.leftMargin = dp(10);
-        subRow.addView(helpBtn, lp);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        hlp.leftMargin = dp(10);
+        subRow.addView(helpBtn, hlp);
 
-        connectStatus = text("", 12, TEXT_DIM, false);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
-        card.addView(connectStatus, lp);
-
-        // Feature list
-        TextView sec = text("双模式 + 手机原生能力", 13, TEXT_DIM, true);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(22);
-        lp.bottomMargin = dp(8);
-        col.addView(sec, lp);
-
-        col.addView(featureRow("📱", "本机运行 · 不依赖电脑", "内置 Ubuntu 24.04 + Node.js 24 + DeepSeek Harness 运行时，在手机本地真实运行；出门、断 Wi-Fi 也能用。"));
-        col.addView(featureRow("🖥", "连接电脑 · 局域网 / 组网", "同一 Wi-Fi 填电脑端地址即可用电脑算力与已装插件；异地可用 Tailscale / ZeroTier。"));
-        col.addView(featureRow("📎", "手机文件直传 / 读写", "顶部「📎」从相册 / 文档选文件真实上传；授权「所有文件访问」后本机引擎可直接读写手机存储。"));
-        col.addView(featureRow("📥", "下载直接存手机", "AI 生成的文件、图片一键保存到手机「下载/KKGo」，支持 blob 与普通链接。"));
-        col.addView(featureRow("📋", "原生分享 / 复制 / 语音", "一键复制、系统分享，麦克风按系统提示授权即可。"));
-        col.addView(featureRow("⚡", "原生 DSH 界面 + 插件", "保留 DSH 完整 Web 界面与插件市场，不套假首页；窄屏自动收起侧栏。"));
-
-        // 版本与更新卡片：检查更新、下载并安装新版（自动 SHA-256 校验 + 调起系统安装器，数据不丢）
-        LinearLayout updateCard = buildUpdateCard();
-        LinearLayout.LayoutParams uclp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        uclp.topMargin = dp(18);
-        col.addView(updateCard, uclp);
-
-        TextView foot = text("KK Go Mobile v" + APP_VERSION + " · 本机引擎 + 连接电脑双模式 · schvinkk", 11, 0xFF6B78A6, false);
-        foot.setGravity(Gravity.CENTER_HORIZONTAL);
-        lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
-        col.addView(foot, lp);
-
-        return sv;
-    }
-
-    private LinearLayout buildUpdateCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRound(BG_CARD, 18, STROKE, 1));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(head, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView title = text("版本与更新", 15, TEXT, true);
-        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView cur = text("v" + APP_VERSION, 11, 0xFFB9C3E8, true);
-        cur.setPadding(dp(8), dp(4), dp(8), dp(4));
-        cur.setBackground(makeRound(0xFF1A2350, 8, STROKE, 1));
-        head.addView(cur);
-
-        updateStatus = text("点击「检查更新」从 GitHub 获取最新手机版安装包；下载完成后自动校验 SHA-256 并调起系统安装（覆盖安装不丢数据）。", 12, TEXT_DIM, false);
-        updateStatus.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(8);
-        card.addView(updateStatus, slp);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(10);
-        card.addView(row, rlp);
-
-        updateCheckBtn = secondaryBtn("检查更新");
-        updateCheckBtn.setOnClickListener(v -> checkForUpdates(true));
-        row.addView(updateCheckBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        updateInstallBtn = primaryBtn("下载并安装");
-        updateInstallBtn.setEnabled(false);
-        updateInstallBtn.setAlpha(0.45f);
-        updateInstallBtn.setOnClickListener(v -> startUpdateFlow());
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        ilp.leftMargin = dp(10);
-        row.addView(updateInstallBtn, ilp);
+        connectStatus = KkUi.text(this, "", 12.5f, KkUi.TEXT_SUB, false);
+        connectStatus.setLineSpacing(dp(2), 1.06f);
+        connectStatus.setPadding(dp(11), dp(9), dp(11), dp(9));
+        connectStatus.setVisibility(View.GONE);
+        LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
+        cslp.topMargin = dp(10);
+        card.addView(connectStatus, cslp);
 
         return card;
     }
 
-    private TextView modeTab(String title, String sub) {
-        TextView tv = text(title + "\n" + sub, 13, TEXT, true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setLineSpacing(dp(3), 1f);
-        tv.setPadding(dp(8), dp(11), dp(8), dp(11));
-        tv.setClickable(true);
-        return tv;
-    }
+    // ---------------------------------------------------------------------
+    // 底部导航与页面切换
+    // ---------------------------------------------------------------------
 
-    private LinearLayout buildLocalCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRound(BG_CARD, 20, 0xFF3D4C9A, 1));
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+    private static final int[] NAV_ICONS = {KkIconView.CHAT, KkIconView.CPU, KkIconView.FOLDER, KkIconView.SETTINGS};
+    private static final String[] NAV_LABELS = {"对话", "引擎", "文件", "设置"};
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(head, new LinearLayout.LayoutParams(
+    private LinearLayout buildBottomNav() {
+        LinearLayout wrapper = KkUi.column(this);
+        wrapper.setBackgroundColor(KkUi.SURFACE);
+        wrapper.setElevation(dp(10));
+
+        View line = new View(this);
+        line.setBackgroundColor(0xFFE9EDF4);
+        wrapper.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+
+        LinearLayout row = KkUi.row(this);
+        row.setPadding(dp(8), dp(7), dp(8), dp(7));
+        wrapper.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView title = text("本机运行 · 内置真实引擎", 16, TEXT, true);
-        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView badge = text("无需电脑", 10, OK, true);
-        badge.setPadding(dp(8), dp(4), dp(8), dp(4));
-        badge.setBackground(makeRound(0xFF123B33, 8, 0xFF1F7A5C, 1));
-        head.addView(badge);
 
-        TextView desc = text("手机内置 Ubuntu 24.04 + Node.js 24 + DeepSeek Harness 完整运行时，装好就在手机上本地跑，不连电脑、不在局域网也能用。首次启动自动解压约 1.5 GB 到应用私有目录（需预留 2 GB 以上空间），之后每次直接启动。", 12, TEXT_DIM, false);
-        desc.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(9);
-        card.addView(desc, dlp);
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            LinearLayout item = KkUi.column(this);
+            item.setGravity(Gravity.CENTER);
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setPadding(0, dp(2), 0, dp(2));
 
-        TextView storageTip = text("文件访问：授权「所有文件访问」后，本机 DSH 可直接读写手机存储；未授权时使用应用专属目录（文件管理器可见）。", 11, 0xFF8FA0D8, false);
-        storageTip.setLineSpacing(dp(2), 1f);
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(7);
-        card.addView(storageTip, dlp);
+            FrameLayout iconBox = new FrameLayout(this);
+            iconBox.setBackground(KkUi.round(this, 0x00000000, 99));
+            KkIconView icon = new KkIconView(this, NAV_ICONS[i], KkUi.TEXT_DIM);
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(21), dp(21));
+            ilp.gravity = Gravity.CENTER;
+            iconBox.addView(icon, ilp);
+            LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(54), dp(28));
+            item.addView(iconBox, iblp);
 
-        localProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        localProgress.setIndeterminate(true);
-        localProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        localProgress.setVisibility(View.GONE);
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
-        dlp.topMargin = dp(12);
-        card.addView(localProgress, dlp);
+            TextView label = KkUi.text(this, NAV_LABELS[i], 11, KkUi.TEXT_DIM, true);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            llp.topMargin = dp(2);
+            item.addView(label, llp);
 
-        localStatus = text("尚未启动 · 点下方按钮在手机上启动 KK Go", 12, 0xFFB9C3E8, false);
-        localStatus.setLineSpacing(dp(2), 1f);
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(10);
-        card.addView(localStatus, dlp);
-
-        localBtn = primaryBtn("启动本机 KK Go");
-        localBtn.setOnClickListener(v -> startLocalMode(true));
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        dlp.topMargin = dp(14);
-        card.addView(localBtn, dlp);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(10);
-        card.addView(row, dlp);
-
-        TextView grantBtn = secondaryBtn("授予文件访问权限");
-        grantBtn.setOnClickListener(v -> requestAllFilesAccess());
-        row.addView(grantBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        TextView logBtn = secondaryBtn("查看引擎日志");
-        logBtn.setOnClickListener(v -> showEngineLogDialog());
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        rlp.leftMargin = dp(10);
-        row.addView(logBtn, rlp);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(10);
-        card.addView(row2, dlp);
-
-        stopLocalBtn = secondaryBtn("停止本机引擎");
-        stopLocalBtn.setOnClickListener(v -> stopLocalEngine());
-        row2.addView(stopLocalBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        TextView batteryBtn = secondaryBtn("后台保活设置");
-        batteryBtn.setOnClickListener(v -> showBatteryKeepAliveDialog());
-        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        r2lp.leftMargin = dp(10);
-        row2.addView(batteryBtn, r2lp);
-
-        return card;
+            item.setOnClickListener(v -> {
+                try {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                } catch (Exception ignored) {
+                }
+                selectTab(idx);
+            });
+            row.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            navItems[i] = item;
+            navIconBoxes[i] = iconBox;
+            navIcons[i] = icon;
+            navLabels[i] = label;
+        }
+        updateNavStyles();
+        return wrapper;
     }
+
+    private void updateNavStyles() {
+        for (int i = 0; i < 4; i++) {
+            if (navItems[i] == null) continue;
+            boolean active = i == currentTab;
+            navIconBoxes[i].setBackground(KkUi.round(this, active ? KkUi.ACCENT_SOFT : 0x00000000, 99));
+            int color = active ? KkUi.ACCENT : KkUi.TEXT_DIM;
+            navIcons[i].setIconColor(color);
+            navLabels[i].setTextColor(active ? KkUi.ACCENT : KkUi.TEXT_DIM);
+            navLabels[i].setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        }
+    }
+
+    private void selectTab(int tab) {
+        if (tab < 0 || tab > TAB_SETTINGS) return;
+        currentTab = tab;
+        applyTabVisibility();
+        if (tab == TAB_ENGINE) {
+            refreshEngineUi();
+            refreshStorageInfoAsync(false);
+        } else if (tab == TAB_FILES) {
+            if (filesStack.isEmpty()) selectFilesRoot(filesRootKind == -1 ? 0 : filesRootKind);
+            else loadFiles();
+        } else if (tab == TAB_SETTINGS) {
+            refreshSettingsUi();
+            refreshStorageInfoAsync(false);
+        } else if (tab == TAB_CHAT) {
+            refreshHomeUi();
+        }
+        if (webView != null) {
+            if (tab == TAB_CHAT && webActive) webView.onResume();
+            else webView.onPause();
+        }
+    }
+
+    private void applyTabVisibility() {
+        if (engineScroll == null) return;
+        if (currentTab == TAB_CHAT) {
+            if (webActive && webContainer != null) {
+                webContainer.setVisibility(View.VISIBLE);
+                setupView.setVisibility(View.GONE);
+            } else {
+                if (webContainer != null) webContainer.setVisibility(View.GONE);
+                setupView.setVisibility(View.VISIBLE);
+            }
+            engineScroll.setVisibility(View.GONE);
+            filesScroll.setVisibility(View.GONE);
+            settingsScroll.setVisibility(View.GONE);
+        } else {
+            setupView.setVisibility(View.GONE);
+            if (webContainer != null) webContainer.setVisibility(View.GONE);
+            engineScroll.setVisibility(currentTab == TAB_ENGINE ? View.VISIBLE : View.GONE);
+            filesScroll.setVisibility(currentTab == TAB_FILES ? View.VISIBLE : View.GONE);
+            settingsScroll.setVisibility(currentTab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        }
+        updateNavStyles();
+    }
+
+    private void installKeyboardWatcher() {
+        try {
+            final int[] baseHeight = {0};
+            root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                try {
+                    if (bottomNav == null) return;
+                    Rect r = new Rect();
+                    root.getGlobalVisibleRect(r);
+                    int h = r.height();
+                    if (baseHeight[0] == 0 && h > 0) baseHeight[0] = h;
+                    // 页面切换时可见高度变化，取当前根视图高度作为基准更稳定
+                    int rootHeight = root.getHeight();
+                    if (rootHeight > baseHeight[0]) baseHeight[0] = rootHeight;
+                    boolean keyboardOpen = baseHeight[0] > 0 && (baseHeight[0] - h) > dp(160);
+                    boolean hide = keyboardOpen && currentTab == TAB_CHAT && webActive;
+                    int want = hide ? View.GONE : View.VISIBLE;
+                    if (bottomNav.getVisibility() != want) bottomNav.setVisibility(want);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startEngineTicker() {
+        if (engineTicker != null) return;
+        engineTicker = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    if (activityResumed && (currentTab == TAB_ENGINE || currentTab == TAB_SETTINGS || currentTab == TAB_CHAT)) {
+                        refreshEngineUi();
+                        if (currentTab == TAB_SETTINGS) refreshSettingsUi();
+                        refreshStorageInfoAsync(false);
+                    }
+                } catch (Exception ignored) {
+                }
+                ui.postDelayed(this, 2000);
+            }
+        };
+        ui.postDelayed(engineTicker, 2000);
+    }
+
+    // ==== HOME_UI_PLACEHOLDER ====
+
 
     /** 停止手机本机引擎（释放内存并结束 guest 内的 node 与 proot）。 */
     private void stopLocalEngine() {
@@ -651,16 +919,29 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         localStarting = false;
+        enginePhaseText = "";
+        engineErrorText = "";
+        engineExitText = "";
         try {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } catch (Exception ignored) {
         }
         if (localProgress != null) localProgress.setVisibility(View.GONE);
-        if (localStatus != null) {
-            localStatus.setText("本机引擎已停止 · 点下方按钮可重新启动");
-            localStatus.setTextColor(0xFFB9C3E8);
+        if (MODE_LOCAL.equals(runMode) && webActive) {
+            // 本机引擎已主动停止：不强制跳 Tab，只让对话页回到启动页，避免继续显示已失效的网页
+            webActive = false;
+            pageFailed = false;
+            if (webContainer != null) webContainer.setVisibility(View.GONE);
+            if (webView != null) {
+                try {
+                    webView.onPause();
+                } catch (Exception ignored) {
+                }
+            }
+            applyTabVisibility();
         }
-        if (localBtn != null) localBtn.setText("启动本机 KK Go");
+        refreshEngineUi();
+        refreshSettingsUi();
         toast("本机引擎已停止");
     }
 
@@ -674,7 +955,7 @@ public class MainActivity extends Activity {
         }
         String msg = "本机引擎在后台执行任务时，部分手机的省电策略可能会限制它的网络或 CPU。\n\n"
                 + "建议把 KK Go 设为「无限制 / 允许后台运行」，并在最近任务里给它加锁。\n\n"
-                + "当前状态：" + (ignoring ? "已允许后台不受限制 ✓" : "仍受系统省电策略限制，建议去设置");
+                + "当前状态：" + (ignoring ? "已允许后台不受限制" : "仍受系统省电策略限制，建议去设置");
         if (!ignoring) {
             KkDialog.show(this, "后台保活设置", msg,
                     "去设置", () -> openBatteryOptimizationSettings(),
@@ -726,64 +1007,78 @@ public class MainActivity extends Activity {
         if (mode == null || mode.equals(runMode)) return;
         runMode = mode;
         prefs.edit().putString(KEY_MODE, mode).apply();
+        engineErrorText = "";
+        engineExitText = "";
         applyModeUi();
-        if (MODE_LOCAL.equals(mode) && localStatus != null) {
-            LocalEngine eng = LocalEngine.get(this);
-            if (!eng.isRunning()) {
-                localStatus.setText("尚未启动 · 点下方按钮在手机上启动 KK Go");
-                localStatus.setTextColor(0xFFB9C3E8);
-            }
-        } else if (MODE_REMOTE.equals(mode)) {
+        refreshEngineUi();
+        refreshSettingsUi();
+        if (MODE_REMOTE.equals(mode)) {
             String saved = prefs.getString(KEY_URL, "");
             if (!TextUtils.isEmpty(saved) && saved.contains("127.0.0.1")) saved = "";
             if (urlInput != null && TextUtils.isEmpty(urlInput.getText().toString())) urlInput.setText(saved);
+        } else {
+            String savedLocal = prefs.getString(KEY_LOCAL_URL, "");
+            if (!TextUtils.isEmpty(savedLocal)) {
+                LocalEngine eng = LocalEngine.get(this);
+                if (eng.isRunning() && !TextUtils.isEmpty(eng.getReadyUrl())) currentUrl = eng.getReadyUrl();
+            }
         }
+    }
+
+    private void styleModeTab(LinearLayout tab, KkIconView icon, TextView title, TextView sub, boolean active) {
+        if (tab == null) return;
+        tab.setBackground(KkUi.round(this, active ? KkUi.SURFACE : 0x00000000, 12,
+                active ? KkUi.STROKE : 0, active ? 1 : 0));
+        tab.setElevation(active ? dp(1) : 0);
+        if (icon != null) icon.setIconColor(active ? KkUi.ACCENT : KkUi.TEXT_DIM);
+        if (title != null) title.setTextColor(active ? KkUi.ACCENT_DEEP : KkUi.TEXT_SUB);
+        if (sub != null) sub.setTextColor(active ? KkUi.TEXT_SUB : KkUi.TEXT_DIM);
     }
 
     private void applyModeUi() {
         boolean local = MODE_LOCAL.equals(runMode);
         if (localCard != null) localCard.setVisibility(local ? View.VISIBLE : View.GONE);
         if (remoteCard != null) remoteCard.setVisibility(local ? View.GONE : View.VISIBLE);
-        if (localModeTab != null) {
-            localModeTab.setBackground(local
-                    ? gradientRound(0xFF5566FF, 0xFF8A5CFF, 14)
-                    : makeRound(0xFF111A3A, 14, 0xFF26335F, 1));
-            localModeTab.setTextColor(local ? Color.WHITE : 0xFFAAB6E4);
-        }
-        if (remoteModeTab != null) {
-            remoteModeTab.setBackground(!local
-                    ? gradientRound(0xFF5566FF, 0xFF8A5CFF, 14)
-                    : makeRound(0xFF111A3A, 14, 0xFF26335F, 1));
-            remoteModeTab.setTextColor(!local ? Color.WHITE : 0xFFAAB6E4);
-        }
-    }
-
-    private GradientDrawable gradientRound(int c1, int c2, int radiusDp) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{c1, c2});
-        g.setCornerRadius(dp(radiusDp));
-        return g;
+        if (homeQuickSection != null) homeQuickSection.setVisibility(local ? View.VISIBLE : View.GONE);
+        styleModeTab(localModeTab, localModeIcon, localModeTitle, localModeSub, local);
+        styleModeTab(remoteModeTab, remoteModeIcon, remoteModeTitle, remoteModeSub, !local);
+        styleSettingsModeTabs();
     }
 
     /** 启动/恢复手机本机 DSH 引擎。manual=true 时失败会弹日志对话框。 */
     private void startLocalMode(boolean manual) {
-        if (localStarting) return;
         final LocalEngine engine = LocalEngine.get(this);
+        if (engine.isStarting() || localStarting) {
+            if (manual) toast("本机引擎正在启动，请稍候…");
+            return;
+        }
         if (engine.isRunning() && !TextUtils.isEmpty(engine.getReadyUrl())) {
-            localStatus.setText("本机引擎已就绪 ✓");
-            localStatus.setTextColor(OK);
-            if (localBtn != null) localBtn.setText("进入本机 KK Go");
+            localStarting = false;
+            engineErrorText = "";
+            engineExitText = "";
+            enginePhaseText = "服务已就绪";
+            engineIndeterminate = false;
+            enginePercent = 100;
+            refreshEngineUi();
             currentUrl = engine.getReadyUrl();
             openWeb(currentUrl);
             return;
         }
         if (!LocalEngine.isSupportedAbi()) {
             String m = "本机引擎目前只内置 arm64-v8a（64 位 ARM）运行时，这台设备的 CPU 架构不受支持；可改用「连接电脑」模式。";
+            engineErrorText = m;
             localStatus.setText(m);
             localStatus.setTextColor(WARN);
+            refreshEngineUi();
             if (manual) KkDialog.alert(this, "无法本机运行", m, "知道了", null);
             return;
         }
         localStarting = true;
+        engineErrorText = "";
+        engineExitText = "";
+        enginePhaseText = "正在检查本机运行环境…";
+        enginePercent = 0;
+        engineIndeterminate = true;
         ensureNotificationPermission();
         try {
             // 首次解压/启动期间保持屏幕常亮，避免熄屏后 CPU 休眠拖慢解压（就绪后释放）
@@ -792,37 +1087,48 @@ public class MainActivity extends Activity {
         }
         // 启动前台保活服务：解压/启动期间持有 WakeLock，之后常驻低优先级通知，切到后台任务也不断
         LocalEngineService.start(this);
-        localProgress.setVisibility(View.VISIBLE);
-        localProgress.setIndeterminate(true);
-        localBtn.setText("正在准备 / 启动…");
-        localStatus.setText("正在检查本机运行环境…");
-        localStatus.setTextColor(0xFFB9C3E8);
+        if (localProgress != null) {
+            localProgress.setVisibility(View.VISIBLE);
+            localProgress.setIndeterminate(true);
+        }
+        refreshEngineUi();
+        refreshSettingsUi();
         engine.start(new LocalEngine.Listener() {
             @Override
             public void onPhase(String text, boolean indeterminate, int percent) {
                 ui.post(() -> {
-                    if (localStatus == null) return;
-                    localStatus.setText(text);
-                    localStatus.setTextColor(0xFFB9C3E8);
+                    if (isFinishing() || isDestroyed()) return;
+                    enginePhaseText = text == null ? "" : text;
+                    engineIndeterminate = indeterminate;
+                    enginePercent = percent;
+                    if (localProgress != null) {
+                        localProgress.setVisibility(View.VISIBLE);
+                        localProgress.setIndeterminate(indeterminate);
+                        if (!indeterminate && percent > 0) localProgress.setProgress(percent);
+                    }
+                    refreshEngineUi();
                 });
             }
 
             @Override
             public void onReady(String url) {
                 ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     localStarting = false;
+                    engineErrorText = "";
+                    engineExitText = "";
+                    enginePhaseText = "服务已就绪";
+                    engineIndeterminate = false;
+                    enginePercent = 100;
                     try {
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     } catch (Exception ignored) {
                     }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
-                    if (localStatus != null) {
-                        localStatus.setText("本机引擎已就绪 ✓ 正在进入界面…");
-                        localStatus.setTextColor(OK);
-                    }
-                    if (localBtn != null) localBtn.setText("进入本机 KK Go");
                     prefs.edit().putString(KEY_MODE, MODE_LOCAL).putString(KEY_LOCAL_URL, url).apply();
                     currentUrl = url;
+                    refreshEngineUi();
+                    refreshSettingsUi();
                     openWeb(url);
                 });
             }
@@ -830,18 +1136,19 @@ public class MainActivity extends Activity {
             @Override
             public void onError(String message) {
                 ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     localStarting = false;
                     try {
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     } catch (Exception ignored) {
                     }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
-                    if (localStatus != null) {
-                        String shortMsg = message.length() > 420 ? message.substring(0, 420) + "…" : message;
-                        localStatus.setText(shortMsg);
-                        localStatus.setTextColor(WARN);
-                    }
-                    if (localBtn != null) localBtn.setText("重试启动");
+                    String shortMsg = message == null ? "启动失败" : message;
+                    if (shortMsg.length() > 420) shortMsg = shortMsg.substring(0, 420) + "…";
+                    engineErrorText = shortMsg;
+                    enginePhaseText = "";
+                    refreshEngineUi();
+                    refreshSettingsUi();
                     if (manual) {
                         String brief = briefTail(engine.tailText());
                         String body = message + (TextUtils.isEmpty(brief) ? "" : "\n\n最近日志：\n" + brief);
@@ -856,19 +1163,25 @@ public class MainActivity extends Activity {
             @Override
             public void onExit(int code, String tail) {
                 ui.post(() -> {
-                    String msg = "本机引擎已退出（code=" + code + "）。\n" + briefTail(tail);
+                    if (isFinishing() || isDestroyed()) return;
+                    boolean wasStarting = localStarting;
                     localStarting = false;
                     try {
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     } catch (Exception ignored) {
                     }
                     if (localProgress != null) localProgress.setVisibility(View.GONE);
-                    if (localStatus != null && setupView != null && setupView.getVisibility() == View.VISIBLE) {
-                        localStatus.setText(msg);
-                        localStatus.setTextColor(WARN);
-                        if (localBtn != null) localBtn.setText("重新启动");
+                    String msg = "引擎已退出（code=" + code + "）" + (TextUtils.isEmpty(briefTail(tail)) ? "" : "\n" + briefTail(tail));
+                    if (wasStarting) {
+                        engineErrorText = msg;
+                        enginePhaseText = "";
+                    } else {
+                        engineExitText = msg;
+                        enginePhaseText = "";
                     }
-                    if (webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
+                    refreshEngineUi();
+                    refreshSettingsUi();
+                    if (webContainer != null && webContainer.getVisibility() == View.VISIBLE && webActive) {
                         pageFailed = true;
                         showLoadError("本机引擎已退出（code=" + code + "）\n" + briefTail(tail));
                     }
@@ -877,12 +1190,48 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void confirmRestartEngine() {
+        final LocalEngine eng = LocalEngine.get(this);
+        if (localStarting || eng.isStarting()) {
+            toast("引擎正在启动中，请稍候再重启");
+            return;
+        }
+        boolean running = eng.isRunning();
+        String msg = running
+                ? "将停止当前引擎并重新启动本机 DSH 服务，工作区与设置数据不会丢失。"
+                : "将重新启动本机引擎；如果运行时尚未安装，首次会自动解压约 1.6 GB 文件。";
+        KkDialog.show(this, "重启本机引擎", msg,
+                "立即重启", () -> {
+                    try {
+                        eng.stop();
+                    } catch (Exception ignored) {
+                    }
+                    localStarting = false;
+                    engineErrorText = "";
+                    engineExitText = "";
+                    enginePhaseText = "正在重新启动引擎…";
+                    engineIndeterminate = true;
+                    enginePercent = 0;
+                    if (localProgress != null) {
+                        localProgress.setVisibility(View.VISIBLE);
+                        localProgress.setIndeterminate(true);
+                    }
+                    refreshEngineUi();
+                    toast("正在重启本机引擎…");
+                    ui.postDelayed(() -> {
+                        if (!isFinishing() && !isDestroyed()) startLocalMode(true);
+                    }, 1100);
+                },
+                "取消", null, null, null);
+    }
+
     private static String briefTail(String s) {
         if (s == null) return "";
         String t = s.trim();
         if (t.length() > 600) t = t.substring(t.length() - 600);
         return t;
     }
+
 
     private void requestAllFilesAccess() {
         if (Build.VERSION.SDK_INT < 30) {
@@ -912,40 +1261,30 @@ public class MainActivity extends Activity {
                 "解包器 / proot / DSH 完整输出 · 可上下滑动 · 点「复制日志」发给开发者", log);
     }
 
-    private View featureRow(String emoji, String title, String desc) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setBackground(makeRound(0xFF101735, 16, 0xFF202B58, 1));
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.bottomMargin = dp(8);
-        row.setLayoutParams(rlp);
-
-        TextView em = text(emoji, 20, TEXT, false);
-        row.addView(em);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(12);
-        row.addView(texts, tlp);
-
-        texts.addView(text(title, 14, TEXT, true));
-        TextView d = text(desc, 12, TEXT_DIM, false);
-        d.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(3);
-        texts.addView(d, dlp);
-        return row;
-    }
-
     private void setStatus(String msg, int color) {
         if (connectStatus == null) return;
         connectStatus.setText(msg);
-        connectStatus.setTextColor(color);
-        connectStatus.setVisibility(TextUtils.isEmpty(msg) ? View.GONE : View.VISIBLE);
+        if (TextUtils.isEmpty(msg)) {
+            connectStatus.setVisibility(View.GONE);
+            return;
+        }
+        int fg, bg;
+        if (color == WARN) {
+            fg = KkUi.WARN;
+            bg = KkUi.WARN_SOFT;
+        } else if (color == OK) {
+            fg = KkUi.OK;
+            bg = KkUi.OK_SOFT;
+        } else if (color == KkUi.AMBER) {
+            fg = KkUi.AMBER;
+            bg = KkUi.AMBER_SOFT;
+        } else {
+            fg = KkUi.TEXT_SUB;
+            bg = KkUi.ACCENT_TINT;
+        }
+        connectStatus.setTextColor(fg);
+        connectStatus.setBackground(KkUi.round(this, bg, 12));
+        connectStatus.setVisibility(View.VISIBLE);
     }
 
     private void testConnection() {
@@ -973,7 +1312,7 @@ public class MainActivity extends Activity {
                     color = OK;
                 } else if (code == 401 || code == 403) {
                     result = "服务器可达，但访问被拒绝（HTTP " + code + "）：请检查 token 是否最新。";
-                    color = 0xFFFFB454;
+                    color = KkUi.AMBER;
                 } else if (code < 500) {
                     result = "服务器可达（HTTP " + code + "），可以尝试进入。";
                     color = OK;
@@ -1009,16 +1348,1498 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------------
+    // 引擎中心页
+    // ---------------------------------------------------------------------
+
+    private ScrollView buildEnginePage() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(BG);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout col = KkUi.column(this);
+        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        sv.addView(col, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        col.addView(KkUi.pageHeader(this, "引擎中心", "本机运行环境、内核状态与运行时工具"), KkUi.lpMatchWrap());
+
+        // 状态总览卡
+        LinearLayout statusCard = KkUi.card(this);
+        LinearLayout.LayoutParams sclp = KkUi.lpWithTop(this, 16);
+
+        LinearLayout head = KkUi.row(this);
+        engStatusPill = KkUi.pill(this, "准备中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        head.addView(engStatusPill);
+        View spacer = new View(this);
+        head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        engPortText = KkUi.text(this, "127.0.0.1:18632", 12, KkUi.TEXT_DIM, false);
+        head.addView(engPortText);
+        statusCard.addView(head, KkUi.lpMatchWrap());
+
+        engHeadline = KkUi.text(this, "本机引擎", 20, KkUi.TEXT, true);
+        LinearLayout.LayoutParams hlp = KkUi.lpMatchWrap();
+        hlp.topMargin = dp(12);
+        statusCard.addView(engHeadline, hlp);
+
+        engSubline = KkUi.text(this, "DSH · Node.js · Python 离线运行时", 12.5f, KkUi.TEXT_DIM, false);
+        engSubline.setLineSpacing(dp(2), 1.05f);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(5);
+        statusCard.addView(engSubline, slp);
+
+        engProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        engProgress.setIndeterminate(true);
+        engProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
+        engProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
+        engProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE6EEFB));
+        engProgress.setBackground(KkUi.round(this, 0xFFE6EEFB, 99));
+        engProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pgLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+        pgLp.topMargin = dp(15);
+        statusCard.addView(engProgress, pgLp);
+
+        engProgressText = KkUi.text(this, "正在读取引擎状态…", 13, KkUi.TEXT_SUB, false);
+        engProgressText.setLineSpacing(dp(3), 1.08f);
+        LinearLayout.LayoutParams ptLp = KkUi.lpMatchWrap();
+        ptLp.topMargin = dp(11);
+        statusCard.addView(engProgressText, ptLp);
+
+        LinearLayout btnRow = KkUi.row(this);
+        LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
+        brlp.topMargin = dp(15);
+        statusCard.addView(btnRow, brlp);
+        engPrimaryBtn = KkUi.primaryButton(this, "启动本机引擎");
+        engPrimaryBtn.setOnClickListener(v -> onEnginePrimaryClicked());
+        btnRow.addView(engPrimaryBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+        engStopBtn = KkUi.softButton(this, "停止引擎");
+        engStopBtn.setOnClickListener(v -> stopLocalEngine());
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(96), dp(46));
+        sblp.leftMargin = dp(10);
+        btnRow.addView(engStopBtn, sblp);
+        col.addView(statusCard, sclp);
+
+        // 内核与运行时
+        addSectionLabel(col, "内核与运行时", 22);
+        LinearLayout runtimeCard = KkUi.card(this);
+        LinearLayout grid1 = KkUi.row(this);
+        engKernelVal = addRuntimeTile(grid1, "DSH 内核", 0, "—");
+        engNodeVal = addRuntimeTile(grid1, "Node.js", 10, "—");
+        runtimeCard.addView(grid1, KkUi.lpMatchWrap());
+        LinearLayout grid2 = KkUi.row(this);
+        LinearLayout.LayoutParams g2lp = KkUi.lpMatchWrap();
+        g2lp.topMargin = dp(10);
+        runtimeCard.addView(grid2, g2lp);
+        engPythonVal = addRuntimeTile(grid2, "Python", 0, "—");
+        engPnpmVal = addRuntimeTile(grid2, "pnpm", 10, "—");
+
+        LinearLayout compatRow = KkUi.infoRow(this, "dsha 兼容模块",
+                engCompatVal = KkUi.valueText(this, "—"));
+        LinearLayout.LayoutParams crlp = KkUi.lpMatchWrap();
+        crlp.topMargin = dp(6);
+        runtimeCard.addView(compatRow, crlp);
+        LinearLayout envRow = KkUi.infoRow(this, "运行环境",
+                engEnvVal = KkUi.valueText(this, "Ubuntu 24.04 · arm64-v8a"));
+        runtimeCard.addView(envRow, KkUi.lpMatchWrap());
+        col.addView(runtimeCard, KkUi.lpMatchWrap());
+
+        // 引擎操作
+        addSectionLabel(col, "引擎操作", 22);
+        LinearLayout opCard = KkUi.plainCard(this);
+        LinearLayout restartRow = KkUi.actionRow(this, KkIconView.REFRESH, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "重启引擎", "重新拉起本机 DSH 服务", "", true, false);
+        restartRow.setOnClickListener(v -> confirmRestartEngine());
+        opCard.addView(restartRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout logRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "查看引擎日志", "解包器 · proot · DSH 完整输出", "", true, false);
+        logRow.setOnClickListener(v -> showEngineLogDialog());
+        opCard.addView(logRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout healthRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.OK_SOFT, KkUi.OK,
+                "运行时自检", "检查组件、兼容模块与目录完整性", "", true, false);
+        healthRow.setOnClickListener(v -> runRuntimeHealthCheck());
+        opCard.addView(healthRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout cleanRow = KkUi.actionRow(this, KkIconView.TRASH, KkUi.WARN_SOFT, KkUi.WARN,
+                "清理临时文件", "清理 /tmp 与解包残留，不删除工作区", "", true, false);
+        cleanRow.setOnClickListener(v -> confirmCleanupTemp());
+        opCard.addView(cleanRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout repairRow = KkUi.actionRow(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "轻量自修复", "重装原生库、证书与辅助脚本，保留数据", "", true, false);
+        repairRow.setOnClickListener(v -> confirmRepairRuntime());
+        opCard.addView(repairRow);
+        col.addView(opCard, KkUi.lpMatchWrap());
+
+        // 存储与设备
+        addSectionLabel(col, "存储与设备", 22);
+        LinearLayout storageCard = KkUi.plainCard(this);
+
+        LinearLayout storageRow = engineInfoRow(KkIconView.STORAGE, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "运行时占用", "本机 Ubuntu + DSH + Python/pnpm",
+                engStorageVal = KkUi.valueText(this, "计算中…"));
+        storageCard.addView(storageRow);
+        KkUi.addDivider(this, storageCard, 64);
+
+        TextView freeValRef = engFreeVal = KkUi.valueText(this, "计算中…");
+        LinearLayout freeRow = engineInfoRow(KkIconView.STORAGE, KkUi.OK_SOFT, KkUi.OK,
+                "可用存储", "首次启动建议预留 2 GB 以上", freeValRef);
+        storageCard.addView(freeRow);
+        KkUi.addDivider(this, storageCard, 64);
+
+        LinearLayout accessRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "文件访问权限", "未授权时使用应用专属目录", "去授权", false, false);
+        // 副标题与右侧状态使用动态引用：重新构建可更新的行
+        storageCard.addView(rebuildStorageAccessRow(accessRow));
+        KkUi.addDivider(this, storageCard, 64);
+
+        LinearLayout batteryRow = KkUi.actionRow(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK,
+                "后台保活", "建议设为无限制以保持后台运行", "去设置", false, false);
+        storageCard.addView(rebuildBatteryRow(batteryRow));
+        col.addView(storageCard, KkUi.lpMatchWrap());
+
+        // 最近日志
+        addSectionLabel(col, "最近日志", 22);
+        LinearLayout logCard = KkUi.card(this);
+        FrameLayout logBox = new FrameLayout(this);
+        logBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 13));
+        int lpad = dp(12);
+        engLogPreview = KkUi.text(this, "暂无日志 · 启动引擎后这里会显示最近输出", 10.5f, 0xFF3A475E, false);
+        engLogPreview.setTypeface(Typeface.MONOSPACE);
+        engLogPreview.setLineSpacing(dp(2), 1.06f);
+        engLogPreview.setPadding(lpad, lpad, lpad, lpad);
+        logBox.addView(engLogPreview, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        logCard.addView(logBox, KkUi.lpMatchWrap());
+
+        TextView allLogBtn = KkUi.tonalButton(this, "查看完整日志");
+        allLogBtn.setOnClickListener(v -> showEngineLogDialog());
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        allLp.topMargin = dp(12);
+        logCard.addView(allLogBtn, allLp);
+        col.addView(logCard, KkUi.lpMatchWrap());
+
+        return sv;
+    }
+
+    private void addSectionLabel(LinearLayout col, String label, int topMarginDp) {
+        TextView tv = KkUi.sectionLabel(this, label);
+        LinearLayout.LayoutParams lp = KkUi.lpMatchWrap();
+        lp.topMargin = dp(topMarginDp);
+        lp.bottomMargin = dp(9);
+        col.addView(tv, lp);
+    }
+
+    private TextView addRuntimeTile(LinearLayout row, String label, int leftMarginDp, String value) {
+        LinearLayout tile = KkUi.column(this);
+        tile.setBackground(KkUi.round(this, KkUi.SURFACE_SOFT, 14, KkUi.STROKE, 1));
+        tile.setPadding(dp(12), dp(11), dp(12), dp(11));
+        TextView l = KkUi.text(this, label, 11.5f, KkUi.TEXT_DIM, true);
+        tile.addView(l);
+        TextView v = KkUi.text(this, value, 15.5f, KkUi.TEXT, true);
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams vlp = KkUi.lpMatchWrap();
+        vlp.topMargin = dp(5);
+        tile.addView(v, vlp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (leftMarginDp > 0) lp.leftMargin = dp(leftMarginDp);
+        row.addView(tile, lp);
+        return v;
+    }
+
+    private LinearLayout engineInfoRow(int iconType, int iconBg, int iconFg,
+                                       String title, String subtitle, TextView trailing) {
+        LinearLayout r = KkUi.row(this);
+        r.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout badge = KkUi.iconBadge(this, iconType, iconBg, iconFg, 36, 12);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        blp.rightMargin = dp(12);
+        r.addView(badge, blp);
+        LinearLayout texts = KkUi.column(this);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(KkUi.text(this, title, 14.5f, KkUi.TEXT, true));
+        TextView sub = KkUi.text(this, subtitle, 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(3);
+        texts.addView(sub, slp);
+        r.addView(texts);
+        if (trailing != null) {
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = dp(8);
+            r.addView(trailing, tlp);
+        }
+        return r;
+    }
+
+    /** 重新创建带动态引用的行：让 engAccessState / engAccessTrail 指到新行里的 TextView。 */
+    private LinearLayout rebuildStorageAccessRow(LinearLayout unused) {
+        LinearLayout r = KkUi.row(this);
+        r.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        r.setClickable(true);
+        r.setFocusable(true);
+        r.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout badge = KkUi.iconBadge(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        blp.rightMargin = dp(12);
+        r.addView(badge, blp);
+        LinearLayout texts = KkUi.column(this);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(KkUi.text(this, "文件访问权限", 14.5f, KkUi.TEXT, true));
+        engAccessState = KkUi.text(this, "未授权时使用应用专属目录", 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(3);
+        texts.addView(engAccessState, slp);
+        r.addView(texts);
+        engAccessTrail = KkUi.text(this, "去授权", 12.5f, KkUi.ACCENT_DEEP, true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.leftMargin = dp(8);
+        r.addView(engAccessTrail, tlp);
+        r.setOnClickListener(v -> requestAllFilesAccess());
+        return r;
+    }
+
+    private LinearLayout rebuildBatteryRow(LinearLayout unused) {
+        LinearLayout r = KkUi.row(this);
+        r.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        r.setClickable(true);
+        r.setFocusable(true);
+        r.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout badge = KkUi.iconBadge(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK, 36, 12);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        blp.rightMargin = dp(12);
+        r.addView(badge, blp);
+        LinearLayout texts = KkUi.column(this);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(KkUi.text(this, "后台保活", 14.5f, KkUi.TEXT, true));
+        engKeepAliveState = KkUi.text(this, "建议设为无限制以保持后台运行", 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(3);
+        texts.addView(engKeepAliveState, slp);
+        r.addView(texts);
+        engKeepAliveTrail = KkUi.text(this, "去设置", 12.5f, KkUi.ACCENT_DEEP, true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.leftMargin = dp(8);
+        r.addView(engKeepAliveTrail, tlp);
+        r.setOnClickListener(v -> showBatteryKeepAliveDialog());
+        return r;
+    }
+
+    private void onEnginePrimaryClicked() {
+        LocalEngine eng = LocalEngine.get(this);
+        if (localStarting || eng.isStarting()) {
+            toast("引擎正在启动，请稍候…");
+            return;
+        }
+        if (eng.isRunning()) {
+            String url = eng.getReadyUrl();
+            if (TextUtils.isEmpty(url)) {
+                toast("引擎已运行，正在等待服务地址…");
+                return;
+            }
+            currentUrl = url;
+            if (webActive && webView != null) {
+                selectTab(TAB_CHAT);
+            } else {
+                openWeb(url);
+            }
+            return;
+        }
+        startLocalMode(true);
+    }
+
+    private void refreshHomeUi() {
+        refreshEngineUi();
+    }
+
+    /** 统一刷新首页、引擎中心、设置页中的引擎状态（轻量，可每秒调用）。 */
+    private void refreshEngineUi() {
+        if (engStatusPill == null) return;
+        LocalEngine eng = LocalEngine.get(this);
+        boolean running = eng.isRunning();
+        boolean starting = localStarting || eng.isStarting();
+        boolean installed = eng.isExtracted();
+
+        String pillText;
+        int pillFg, pillBg, dotColor;
+        if (starting) {
+            pillText = "启动中"; pillFg = KkUi.ACCENT_DEEP; pillBg = KkUi.ACCENT_SOFT; dotColor = KkUi.ACCENT;
+        } else if (running) {
+            pillText = "运行中"; pillFg = KkUi.OK; pillBg = KkUi.OK_SOFT; dotColor = KkUi.OK;
+        } else if (installed) {
+            pillText = "已停止"; pillFg = KkUi.TEXT_SUB; pillBg = 0xFFF0F3F8; dotColor = KkUi.TEXT_DIM;
+        } else {
+            pillText = "未安装"; pillFg = KkUi.AMBER; pillBg = KkUi.AMBER_SOFT; dotColor = KkUi.AMBER;
+        }
+        if (statusDot != null) {
+            boolean localMode = MODE_LOCAL.equals(runMode)
+                    || (currentUrl != null && (currentUrl.contains("127.0.0.1") || currentUrl.contains("localhost")));
+            if (!localMode && webActive && !pageFailed) statusDot.setBackground(KkUi.round(this, KkUi.OK, 99));
+            else statusDot.setBackground(KkUi.round(this, dotColor, 99));
+        }
+
+        engStatusPill.setText(pillText);
+        engStatusPill.setTextColor(pillFg);
+        engStatusPill.setBackground(KkUi.round(this, pillBg, 99));
+        if (homeStatusPill != null) {
+            homeStatusPill.setText(pillText);
+            homeStatusPill.setTextColor(pillFg);
+            homeStatusPill.setBackground(KkUi.round(this, pillBg, 99));
+        }
+
+        int port = eng.getPort();
+        if (running || starting) {
+            engPortText.setText("127.0.0.1:" + port);
+        } else {
+            engPortText.setText("离线本机引擎");
+        }
+
+        String kernel = eng.getDshVersion();
+        if (engKernelVal != null) engKernelVal.setText(kernel);
+        if (engNodeVal != null) engNodeVal.setText(LocalEngine.NODE_VERSION);
+        if (engPythonVal != null) engPythonVal.setText(eng.getPythonVersion());
+        if (engPnpmVal != null) engPnpmVal.setText(eng.getPnpmVersion());
+        if (engCompatVal != null) {
+            engCompatVal.setText(installed ? "已就绪" : "待安装");
+            engCompatVal.setTextColor(installed ? KkUi.OK : KkUi.AMBER);
+        }
+        if (engEnvVal != null) {
+            engEnvVal.setText(LocalEngine.isSupportedAbi() ? "Ubuntu 24.04 · arm64-v8a" : "此设备 CPU 架构不受支持");
+            engEnvVal.setTextColor(LocalEngine.isSupportedAbi() ? KkUi.TEXT : KkUi.WARN);
+        }
+
+        // 状态文字
+        if (starting) {
+            String phase = TextUtils.isEmpty(enginePhaseText) ? "正在启动本机引擎…" : enginePhaseText;
+            engHeadline.setText(installed ? "正在启动本机引擎" : "正在准备本机引擎");
+            engSubline.setText(installed ? "正在加载 DSH 内核与插件，通常需要十几秒" : "首次启动需解压约 1.6 GB 运行时，请保持前台并确保存储充足");
+            engProgressText.setText(phase);
+            engProgressText.setTextColor(KkUi.TEXT_SUB);
+            engProgress.setVisibility(View.VISIBLE);
+            engProgress.setIndeterminate(engineIndeterminate);
+            if (!engineIndeterminate && enginePercent > 0) engProgress.setProgress(enginePercent);
+            engPrimaryBtn.setText("正在启动…");
+            engPrimaryBtn.setEnabled(false);
+            engPrimaryBtn.setAlpha(0.62f);
+            engPrimaryBtn.setBackground(KkUi.round(this, KkUi.ACCENT, 14));
+            engStopBtn.setVisibility(View.GONE);
+
+            if (localProgress != null) {
+                localProgress.setVisibility(View.VISIBLE);
+                localProgress.setIndeterminate(engineIndeterminate);
+                if (!engineIndeterminate && enginePercent > 0) localProgress.setProgress(enginePercent);
+            }
+            if (localStatus != null) {
+                localStatus.setText(phase);
+                localStatus.setTextColor(KkUi.TEXT_SUB);
+            }
+            if (localBtn != null) {
+                localBtn.setText("正在准备 / 启动…");
+                localBtn.setEnabled(false);
+                localBtn.setAlpha(0.62f);
+            }
+        } else if (running) {
+            engHeadline.setText("本机引擎运行中");
+            engSubline.setText("DSH " + kernel + " · Node.js 24 · 本地服务 127.0.0.1:" + port);
+            engProgress.setVisibility(View.GONE);
+            engProgressText.setText("服务已就绪，可随时进入 KK Go 对话");
+            engProgressText.setTextColor(KkUi.OK);
+            engPrimaryBtn.setText("进入 KK Go 对话");
+            engPrimaryBtn.setEnabled(true);
+            engPrimaryBtn.setAlpha(1f);
+            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 14), 0x33FFFFFF));
+            engStopBtn.setVisibility(View.VISIBLE);
+            engStopBtn.setAlpha(1f);
+            engStopBtn.setText("停止引擎");
+            if (localProgress != null) localProgress.setVisibility(View.GONE);
+            if (localStatus != null) {
+                localStatus.setText("本机引擎运行中 · 点击下方按钮进入 KK Go 对话");
+                localStatus.setTextColor(KkUi.TEXT_SUB);
+            }
+            if (localBtn != null) {
+                localBtn.setText("进入本机 KK Go");
+                localBtn.setEnabled(true);
+                localBtn.setAlpha(1f);
+            }
+        } else {
+            boolean hasError = !TextUtils.isEmpty(engineErrorText);
+            boolean hasExit = !TextUtils.isEmpty(engineExitText);
+            if (hasError) {
+                engHeadline.setText("本机引擎启动失败");
+                engSubline.setText("可查看日志排查，或点击下方重试");
+                engProgressText.setText(engineErrorText);
+                engProgressText.setTextColor(KkUi.WARN);
+            } else if (hasExit) {
+                engHeadline.setText("本机引擎已停止");
+                engSubline.setText("引擎进程已退出，可重新启动");
+                engProgressText.setText(engineExitText);
+                engProgressText.setTextColor(KkUi.AMBER);
+            } else if (installed) {
+                engHeadline.setText("本机引擎已停止");
+                engSubline.setText("已安装运行时，点击下方按钮即可重新启动");
+                engProgressText.setText("引擎未运行，工作区与配置已保留");
+                engProgressText.setTextColor(KkUi.TEXT_SUB);
+            } else {
+                engHeadline.setText("尚未安装本机运行时");
+                engSubline.setText("首次启动将自动解压约 1.6 GB 离线环境");
+                engProgressText.setText("点击启动，在手机本地安装并运行 DeepSeek Harness");
+                engProgressText.setTextColor(KkUi.TEXT_DIM);
+            }
+            engProgress.setVisibility(View.GONE);
+            engPrimaryBtn.setText(hasError || hasExit ? "重试启动" : (installed ? "启动本机引擎" : "安装并启动引擎"));
+            engPrimaryBtn.setEnabled(true);
+            engPrimaryBtn.setAlpha(1f);
+            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 14), 0x33FFFFFF));
+            engStopBtn.setVisibility(View.GONE);
+            if (localProgress != null) localProgress.setVisibility(View.GONE);
+            if (localStatus != null) {
+                if (hasError) {
+                    localStatus.setText(engineErrorText);
+                    localStatus.setTextColor(WARN);
+                } else if (hasExit) {
+                    localStatus.setText(engineExitText);
+                    localStatus.setTextColor(KkUi.AMBER);
+                } else if (installed) {
+                    localStatus.setText("本机引擎已停止 · 点击下方按钮重新启动");
+                    localStatus.setTextColor(KkUi.TEXT_SUB);
+                } else {
+                    localStatus.setText("尚未启动 · 点击下方按钮在本机安装并启动 KK Go");
+                    localStatus.setTextColor(KkUi.TEXT_SUB);
+                }
+            }
+            if (localBtn != null) {
+                localBtn.setText(hasError || hasExit ? "重试启动" : "启动本机 KK Go");
+                localBtn.setEnabled(true);
+                localBtn.setAlpha(1f);
+            }
+        }
+
+        // 权限与保活
+        if (engAccessState != null) {
+            boolean full = eng.hasFullStorageAccess();
+            engAccessState.setText(full ? "已获得「所有文件访问」，可直接读写手机共享存储" : "使用应用专属目录挂载为 /sdcard（无需额外权限）");
+            engAccessTrail.setText(full ? "已授权" : "去授权");
+            engAccessTrail.setTextColor(full ? KkUi.OK : KkUi.ACCENT_DEEP);
+        }
+        if (engKeepAliveState != null) {
+            boolean ignoring = false;
+            try {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                ignoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            } catch (Exception ignored) {
+            }
+            engKeepAliveState.setText(ignoring ? "已允许后台不受限制，可稳定执行长任务" : "建议设为无限制，避免锁屏后引擎被系统冻结");
+            engKeepAliveTrail.setText(ignoring ? "已开启" : "去设置");
+            engKeepAliveTrail.setTextColor(ignoring ? KkUi.OK : KkUi.ACCENT_DEEP);
+        }
+
+        // 最近日志预览
+        if (engLogPreview != null) {
+            try {
+                String tail = eng.tailText();
+                if (TextUtils.isEmpty(tail)) {
+                    engLogPreview.setText("暂无日志 · 启动引擎后这里会显示最近输出");
+                } else {
+                    String[] lines = tail.split("\n");
+                    int from = Math.max(0, lines.length - 10);
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = from; i < lines.length; i++) {
+                        if (lines[i].trim().isEmpty()) continue;
+                        if (sb.length() > 0) sb.append("\n");
+                        String line = lines[i];
+                        if (line.length() > 150) line = line.substring(0, 150) + "…";
+                        sb.append(line);
+                    }
+                    engLogPreview.setText(sb.length() == 0 ? "暂无日志" : sb.toString());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void runRuntimeHealthCheck() {
+        final LocalEngine eng = LocalEngine.get(this);
+        toast("正在自检运行时…");
+        new Thread(() -> {
+            final String report = eng.healthCheck();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                KkDialog.show(this, "运行时自检", report,
+                        "知道了", null,
+                        "复制报告", () -> copyPlainText("KK Go 运行时自检", report),
+                        null, null);
+            });
+        }, "kkgo-health-check").start();
+    }
+
+    private void confirmCleanupTemp() {
+        final LocalEngine eng = LocalEngine.get(this);
+        if (localStarting || eng.isStarting() || eng.isRunning()) {
+            KkDialog.alert(this, "请先停止本机引擎",
+                    "引擎运行期间会持续使用 /tmp 下的临时文件（proot 会话、DSH spill 等），此时清理可能影响正在进行的任务。\n\n请先到「引擎操作」停止引擎，再回来清理临时文件；工作区与会话数据不会受影响。",
+                    "知道了", null);
+            return;
+        }
+        KkDialog.show(this, "清理临时文件",
+                "将清理临时目录中残留的 proot 临时目录、DSH 临时文件与解包残留；不会删除工作区、会话数据或已安装的运行时。",
+                "立即清理", () -> {
+                    toast("正在清理临时文件…");
+                    new Thread(() -> {
+                        long freed = 0;
+                        String err = null;
+                        try {
+                            freed = LocalEngine.get(this).cleanupTemp();
+                        } catch (Exception e) {
+                            err = AppUpdateManager.shortErr(e);
+                        }
+                        final long freedBytes = freed;
+                        final String fe = err;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (fe != null) {
+                                toast("清理失败：" + fe);
+                            } else {
+                                toast("已清理临时文件，释放 " + formatBytes(freedBytes));
+                            }
+                            refreshEngineUi();
+                            refreshStorageInfoAsync(true);
+                        });
+                    }, "kkgo-temp-clean").start();
+                },
+                "取消", null, null, null);
+    }
+
+    private void confirmRepairRuntime() {
+        final LocalEngine eng = LocalEngine.get(this);
+        if (localStarting || eng.isStarting()) {
+            toast("引擎正在启动，请等待启动完成后再修复");
+            return;
+        }
+        if (!eng.isExtracted()) {
+            KkDialog.alert(this, "运行时尚未安装",
+                    "本机还没有完整的运行时。请直接点击「安装并启动引擎」，首次启动会自动解压并校验全部组件。",
+                    "知道了", null);
+            return;
+        }
+        if (eng.isRunning()) {
+            toast("请先停止本机引擎，再执行轻量自修复");
+            return;
+        }
+        KkDialog.show(this, "轻量自修复",
+                "将重新写入原生 proot 库、CA 证书、内置插件注册脚本，并补齐目录与权限；不会删除工作区、会话数据或重新解压整个运行时。",
+                "开始修复", () -> {
+                    toast("正在修复运行时…");
+                    new Thread(() -> {
+                        String err = null;
+                        try {
+                            eng.repairLightweight();
+                        } catch (Exception e) {
+                            err = AppUpdateManager.shortErr(e);
+                        }
+                        final String fe = err;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            refreshEngineUi();
+                            if (fe != null) {
+                                KkDialog.alert(this, "运行时修复失败", fe + "\n\n可查看引擎日志了解详细信息。", "知道了", null);
+                            } else {
+                                toast("运行时轻量修复完成，可重新启动引擎");
+                            }
+                        });
+                    }, "kkgo-runtime-repair").start();
+                },
+                "取消", null, null, null);
+    }
+
+    private void refreshStorageInfoAsync(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && cachedRuntimeAt > 0 && (now - cachedRuntimeAt) < 15000) {
+            applyStorageTexts();
+            return;
+        }
+        if (storageBusy) return;
+        storageBusy = true;
+        new Thread(() -> {
+            long runtime = cachedRuntimeBytes;
+            long free = cachedFreeBytes;
+            try {
+                if (runtime < 0 || force) runtime = LocalEngine.get(this).getRuntimeBytes();
+                try {
+                    StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
+                    free = stat.getAvailableBytes();
+                } catch (Exception ignored) {
+                }
+            } catch (Exception ignored) {
+            }
+            final long r = runtime;
+            final long f = free;
+            cachedRuntimeBytes = r;
+            cachedFreeBytes = f;
+            cachedRuntimeAt = System.currentTimeMillis();
+            runOnUiThread(() -> {
+                storageBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                applyStorageTexts();
+            });
+        }, "kkgo-storage-stat").start();
+    }
+
+    private boolean storageBusy = false;
+
+    private void applyStorageTexts() {
+        String used = cachedRuntimeBytes >= 0 ? formatBytes(cachedRuntimeBytes) : "计算中…";
+        String free = cachedFreeBytes >= 0 ? formatBytes(cachedFreeBytes) : "计算中…";
+        if (engStorageVal != null) engStorageVal.setText(used);
+        if (engFreeVal != null) engFreeVal.setText(free);
+        if (settingsStorageSummary != null) {
+            settingsStorageSummary.setText("运行时占用 " + used + " · 当前可用 " + free);
+        }
+    }
+
+    private void copyPlainText(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, text == null ? "" : text));
+                toast("已复制到剪贴板");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 0) return "—";
+        if (bytes < 1024) return bytes + " B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb);
+        double mb = kb / 1024.0;
+        if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb);
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0);
+    }
+
+    // ---------------------------------------------------------------------
+    // 文件页
+    // ---------------------------------------------------------------------
+
+    private static final String[] FILES_ROOT_LABELS = {"工作区", "文档", "手机存储", "下载"};
+
+    private ScrollView buildFilesPage() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(BG);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout col = KkUi.column(this);
+        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        sv.addView(col, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        col.addView(KkUi.pageHeader(this, "文件", "浏览工作区与手机存储，导出或预览 AI 生成的文件"), KkUi.lpMatchWrap());
+
+        LinearLayout rootsRow = KkUi.row(this);
+        LinearLayout.LayoutParams rrlp = KkUi.lpWithTop(this, 16);
+        col.addView(rootsRow, rrlp);
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            LinearLayout tab = KkUi.row(this);
+            tab.setGravity(Gravity.CENTER);
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            TextView label = KkUi.text(this, FILES_ROOT_LABELS[i], 12.5f, KkUi.TEXT_SUB, true);
+            tab.addView(label);
+            tab.setOnClickListener(v -> selectFilesRoot(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+            if (i > 0) lp.leftMargin = dp(6);
+            rootsRow.addView(tab, lp);
+            filesRootTabs[i] = tab;
+            filesRootLabels[i] = label;
+        }
+        styleFilesRootTabs();
+
+        // 路径与返回栏
+        LinearLayout pathRow = KkUi.row(this);
+        LinearLayout.LayoutParams prlp = KkUi.lpWithTop(this, 14);
+        col.addView(pathRow, prlp);
+        filesBackBtn = new FrameLayout(this);
+        filesBackBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 10, KkUi.STROKE, 1), 0x0F000000));
+        filesBackBtn.setClickable(true);
+        filesBackBtn.setFocusable(true);
+        filesBackBtn.setContentDescription("返回上一级");
+        filesBackIcon = new KkIconView(this, KkIconView.CHEVRON_LEFT, KkUi.TEXT_SUB);
+        FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        fblp.gravity = Gravity.CENTER;
+        filesBackBtn.addView(filesBackIcon, fblp);
+        filesBackBtn.setOnClickListener(v -> filesGoUp());
+        pathRow.addView(filesBackBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        filesPathText = KkUi.text(this, "工作区", 13.5f, KkUi.TEXT, true);
+        filesPathText.setSingleLine(true);
+        filesPathText.setEllipsize(TextUtils.TruncateAt.START);
+        LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ptlp.leftMargin = dp(10);
+        ptlp.rightMargin = dp(6);
+        pathRow.addView(filesPathText, ptlp);
+
+        FrameLayout refreshBtn = new FrameLayout(this);
+        refreshBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 10, KkUi.STROKE, 1), 0x0F000000));
+        refreshBtn.setClickable(true);
+        refreshBtn.setFocusable(true);
+        refreshBtn.setContentDescription("刷新文件列表");
+        KkIconView refreshIcon = new KkIconView(this, KkIconView.REFRESH, KkUi.TEXT_SUB);
+        FrameLayout.LayoutParams rflp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        rflp.gravity = Gravity.CENTER;
+        refreshBtn.addView(refreshIcon, rflp);
+        refreshBtn.setOnClickListener(v -> loadFiles());
+        pathRow.addView(refreshBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        // 统计与新建文件夹
+        LinearLayout summaryRow = KkUi.row(this);
+        LinearLayout.LayoutParams srlp = KkUi.lpWithTop(this, 12);
+        col.addView(summaryRow, srlp);
+        filesSummary = KkUi.text(this, "0 项", 12, KkUi.TEXT_DIM, false);
+        summaryRow.addView(filesSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        filesNewBtn = KkUi.iconTextButton(this, KkIconView.FOLDER_PLUS, "新建文件夹",
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_SOFT, 0, 10, 34);
+        filesNewBtn.setOnClickListener(v -> promptNewFolder());
+        summaryRow.addView(filesNewBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+
+        filesList = KkUi.column(this);
+        LinearLayout.LayoutParams fllp = KkUi.lpWithTop(this, 10);
+        col.addView(filesList, fllp);
+
+        return sv;
+    }
+
+    private void styleFilesRootTabs() {
+        for (int i = 0; i < 4; i++) {
+            if (filesRootTabs[i] == null) continue;
+            boolean active = i == filesRootKind;
+            filesRootTabs[i].setBackground(KkUi.round(this, active ? KkUi.ACCENT : KkUi.SURFACE_TINT, 11));
+            filesRootLabels[i].setTextColor(active ? KkUi.WHITE : KkUi.TEXT_SUB);
+        }
+    }
+
+    private File filesRootDir(int kind) {
+        LocalEngine eng = LocalEngine.get(this);
+        if (kind == 0) return eng.getWorkspaceDir();
+        if (kind == 1) return eng.getDocumentsDir();
+        if (kind == 2) {
+            File shared = eng.getSharedStorageDir();
+            if (shared != null) {
+                if (!shared.isDirectory()) {
+                    try {
+                        shared.mkdirs();
+                    } catch (Exception ignored) {
+                    }
+                }
+                return shared;
+            }
+            return getExternalFilesDir(null);
+        }
+        // 下载目录：优先公共 下载/KKGo（已授权或本应用创建时可读），否则应用专属下载目录
+        try {
+            File pub = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "KKGo");
+            if (pub.isDirectory() && pub.canRead()) return pub;
+        } catch (Exception ignored) {
+        }
+        File ext = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (ext != null && !ext.isDirectory()) {
+            try {
+                ext.mkdirs();
+            } catch (Exception ignored) {
+            }
+        }
+        return ext;
+    }
+
+    private void selectFilesRoot(int kind) {
+        filesRootKind = kind;
+        filesStack.clear();
+        File root = filesRootDir(kind);
+        if (root != null && root.isDirectory()) filesStack.add(root);
+        styleFilesRootTabs();
+        loadFiles();
+    }
+
+    private void filesGoUp() {
+        if (filesStack.size() > 1) {
+            filesStack.remove(filesStack.size() - 1);
+            loadFiles();
+        } else {
+            toast("已在根目录");
+        }
+    }
+
+    private String filesDisplayPath() {
+        String base;
+        if (filesRootKind == 0) base = "/root/workspace";
+        else if (filesRootKind == 1) base = "/root/Documents";
+        else if (filesRootKind == 2) base = "手机存储";
+        else base = "下载 / KKGo";
+        if (filesStack.size() <= 1) return base;
+        StringBuilder sb = new StringBuilder(base);
+        for (int i = 1; i < filesStack.size(); i++) {
+            sb.append(" / ").append(filesStack.get(i).getName());
+        }
+        return sb.toString();
+    }
+
+    private void loadFiles() {
+        if (filesList == null) return;
+        filesList.removeAllViews();
+        File dir = filesStack.isEmpty() ? null : filesStack.get(filesStack.size() - 1);
+        boolean installed = LocalEngine.get(this).isExtracted();
+
+        // 路径栏与返回按钮状态
+        filesPathText.setText(filesDisplayPath());
+        boolean canUp = filesStack.size() > 1;
+        filesBackBtn.setAlpha(canUp ? 1f : 0.42f);
+        filesBackIcon.setIconColor(canUp ? KkUi.TEXT_SUB : KkUi.TEXT_DIM);
+
+        boolean canCreate = dir != null && dir.isDirectory()
+                && ((filesRootKind != 0 && filesRootKind != 1) || installed);
+        if (filesNewBtn != null) {
+            filesNewBtn.setAlpha(canCreate ? 1f : 0.42f);
+            filesNewBtn.setEnabled(canCreate);
+        }
+
+        if (dir == null || !dir.isDirectory()) {
+            filesSummary.setText("0 项");
+            LinearLayout card = KkUi.plainCard(this);
+            card.setPadding(dp(20), dp(28), dp(20), dp(28));
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout inner = KkUi.column(this);
+            inner.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 54, 18);
+            inner.addView(badge, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            TextView title = KkUi.text(this,
+                    (filesRootKind == 0 || filesRootKind == 1) && !installed ? "工作区尚未创建" : "目录暂不存在",
+                    15, KkUi.TEXT, true);
+            LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+            tlp.topMargin = dp(14);
+            title.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(title, tlp);
+            TextView sub = KkUi.text(this,
+                    (filesRootKind == 0 || filesRootKind == 1) && !installed
+                            ? "首次启动本机引擎后，会自动创建 /root/workspace 与 /root/Documents 目录" : "请返回上一级或刷新重试",
+                    12.5f, KkUi.TEXT_DIM, false);
+            LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+            slp.topMargin = dp(6);
+            sub.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(sub, slp);
+            card.addView(inner, KkUi.lpMatchWrap());
+            filesList.addView(card);
+            return;
+        }
+
+        File[] raw = dir.listFiles();
+        List<File> entries = new ArrayList<>();
+        if (raw != null) {
+            for (File f : raw) {
+                if (f == null) continue;
+                String n = f.getName();
+                if (n.startsWith(".")) continue;
+                entries.add(f);
+            }
+        }
+        Collections.sort(entries, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                boolean da = a.isDirectory(), db = b.isDirectory();
+                if (da != db) return da ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+
+        long total = 0;
+        for (File f : entries) {
+            if (f.isFile()) {
+                long len = f.length();
+                total += len;
+            }
+        }
+        filesSummary.setText(entries.size() + " 项 · " + formatBytes(total));
+
+        if (entries.isEmpty()) {
+            LinearLayout card = KkUi.plainCard(this);
+            card.setPadding(dp(20), dp(30), dp(20), dp(30));
+            LinearLayout inner = KkUi.column(this);
+            inner.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 54, 18);
+            inner.addView(badge, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            TextView title = KkUi.text(this, "这里还没有文件", 15, KkUi.TEXT, true);
+            LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+            tlp.topMargin = dp(14);
+            title.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(title, tlp);
+            TextView sub = KkUi.text(this, "在对话中让 AI 生成文件，或点上方「新建文件夹」整理工作区", 12.5f, KkUi.TEXT_DIM, false);
+            LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+            slp.topMargin = dp(6);
+            sub.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(sub, slp);
+            card.addView(inner, KkUi.lpMatchWrap());
+            filesList.addView(card);
+            return;
+        }
+
+        LinearLayout card = KkUi.plainCard(this);
+        card.setClipToOutline(true);
+        for (int i = 0; i < entries.size(); i++) {
+            final File f = entries.get(i);
+            LinearLayout row = buildFileRow(f);
+            row.setOnClickListener(v -> {
+                if (f.isDirectory()) {
+                    filesStack.add(f);
+                    loadFiles();
+                } else {
+                    showFileDialog(f);
+                }
+            });
+            card.addView(row);
+            if (i < entries.size() - 1) KkUi.addDivider(this, card, 62);
+        }
+        filesList.addView(card);
+    }
+
+    private LinearLayout buildFileRow(File f) {
+        LinearLayout row = KkUi.row(this);
+        row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        int icon, bg, fg;
+        if (f.isDirectory()) {
+            icon = KkIconView.FOLDER; bg = KkUi.ACCENT_SOFT; fg = KkUi.ACCENT;
+        } else {
+            String ext = fileExt(f.getName());
+            if (isImageExt(ext)) {
+                icon = KkIconView.FILE; bg = KkUi.OK_SOFT; fg = KkUi.OK;
+            } else if (isTextExt(ext)) {
+                icon = KkIconView.FILE_TEXT; bg = 0xFFF0EDFF; fg = 0xFF6D5BD0;
+            } else if (ext.equals("apk")) {
+                icon = KkIconView.DOWNLOAD; bg = KkUi.AMBER_SOFT; fg = KkUi.AMBER;
+            } else if (isArchiveExt(ext)) {
+                icon = KkIconView.FILE; bg = KkUi.AMBER_SOFT; fg = KkUi.AMBER;
+            } else {
+                icon = KkIconView.FILE; bg = KkUi.SURFACE_TINT; fg = KkUi.TEXT_SUB;
+            }
+        }
+        FrameLayout badge = KkUi.iconBadge(this, icon, bg, fg, 36, 11);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        blp.rightMargin = dp(12);
+        row.addView(badge, blp);
+
+        LinearLayout texts = KkUi.column(this);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView name = KkUi.text(this, f.getName(), 14, KkUi.TEXT, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        texts.addView(name);
+        String sub = f.isDirectory()
+                ? "文件夹 · " + formatDateShort(f.lastModified())
+                : formatBytes(f.length()) + " · " + formatDateShort(f.lastModified());
+        TextView subTv = KkUi.text(this, sub, 11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(3);
+        texts.addView(subTv, slp);
+        row.addView(texts);
+
+        if (f.isDirectory()) {
+            KkIconView chev = new KkIconView(this, KkIconView.CHEVRON_RIGHT, 0xFFB2BAC8);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(18), dp(18));
+            clp.leftMargin = dp(4);
+            row.addView(chev, clp);
+        }
+        return row;
+    }
+
+    private static String fileExt(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot >= name.length() - 1) return "";
+        return name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isImageExt(String ext) {
+        return ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg") || ext.equals("webp")
+                || ext.equals("gif") || ext.equals("bmp") || ext.equals("svg") || ext.equals("ico");
+    }
+
+    private static boolean isTextExt(String ext) {
+        switch (ext) {
+            case "txt": case "md": case "markdown": case "json": case "jsonl": case "csv": case "tsv":
+            case "log": case "yml": case "yaml": case "xml": case "html": case "htm": case "css":
+            case "js": case "mjs": case "cjs": case "ts": case "tsx": case "jsx": case "java":
+            case "py": case "sh": case "bat": case "ini": case "conf": case "toml": case "sql":
+            case "c": case "cpp": case "h": case "go": case "rs": case "vue": case "properties":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isArchiveExt(String ext) {
+        return ext.equals("zip") || ext.equals("tar") || ext.equals("gz") || ext.equals("tgz")
+                || ext.equals("bz2") || ext.equals("xz") || ext.equals("7z") || ext.equals("rar");
+    }
+
+    private static String formatDateShort(long ms) {
+        try {
+            return new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(ms));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void promptNewFolder() {
+        File dir = filesStack.isEmpty() ? null : filesStack.get(filesStack.size() - 1);
+        if (dir == null || !dir.isDirectory()) {
+            toast("当前目录不可用，请刷新或先启动一次本机引擎");
+            return;
+        }
+        if ((filesRootKind == 0 || filesRootKind == 1) && !LocalEngine.get(this).isExtracted()) {
+            toast("请先启动一次本机引擎，完成运行时安装后再创建工作区文件夹");
+            return;
+        }
+        KkDialog.prompt(this, "新建文件夹", "将在当前目录创建子文件夹", "", "文件夹名称", "创建", name -> {
+            String n = name == null ? "" : name.trim();
+            if (n.isEmpty()) {
+                toast("文件夹名称不能为空");
+                return;
+            }
+            if (n.contains("/") || n.contains("\\") || n.equals(".") || n.equals("..") || n.startsWith(".")) {
+                toast("名称不能包含 / 或 \\，也不能以 . 开头");
+                return;
+            }
+            File target = new File(dir, n);
+            if (target.exists()) {
+                toast("同名文件或文件夹已存在");
+                return;
+            }
+            try {
+                if (target.mkdirs()) {
+                    toast("已创建文件夹：" + n);
+                    loadFiles();
+                } else {
+                    toast("创建失败，请检查存储空间或权限");
+                }
+            } catch (Exception e) {
+                toast("创建失败：" + shortErr(e));
+            }
+        });
+    }
+
+    private void showFileDialog(final File f) {
+        if (f == null || !f.exists()) return;
+        final boolean text = isTextExt(fileExt(f.getName())) && f.length() <= 256 * 1024;
+        boolean previewable = text && f.length() <= 64 * 1024;
+        String info = "大小：" + formatBytes(f.length()) + "\n修改时间：" + formatDateShort(f.lastModified())
+                + "\n路径：" + f.getAbsolutePath();
+        if (previewable) {
+            KkDialog.show(this, f.getName(), info,
+                    "预览文本", () -> previewTextFile(f),
+                    "导出到下载", () -> exportFileToDownloads(f),
+                    "复制路径", () -> copyPlainText("文件路径", f.getAbsolutePath()));
+        } else {
+            KkDialog.show(this, f.getName(), info,
+                    "导出到下载/KKGo", () -> exportFileToDownloads(f),
+                    "复制路径", () -> copyPlainText("文件路径", f.getAbsolutePath()),
+                    "关闭", null);
+        }
+    }
+
+    private void previewTextFile(File f) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) Math.min(64 * 1024, f.length())];
+            int off = 0, n;
+            while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) off += n;
+            String content = new String(buf, 0, off, java.nio.charset.StandardCharsets.UTF_8);
+            if (TextUtils.isEmpty(content)) content = "（文件内容为空）";
+            KkDialog.showLog(this, f.getName(),
+                    "文本预览 · 显示前 " + formatBytes(off) + " / 共 " + formatBytes(f.length()), content);
+        } catch (Exception e) {
+            toast("无法预览：" + shortErr(e));
+        }
+    }
+
+    private void exportFileToDownloads(final File f) {
+        if (f == null || !f.isFile()) return;
+        final String savedName = sanitizeName(f.getName());
+        toast("正在导出 " + savedName + "…");
+        new Thread(() -> {
+            String err = null;
+            try {
+                ContentResolver cr = getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, savedName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/KKGo");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("无法写入系统下载目录");
+                try (InputStream in = new FileInputStream(f); OutputStream os = cr.openOutputStream(uri)) {
+                    if (os == null) throw new IOException("无法打开输出流");
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                cr.update(uri, values, null, null);
+            } catch (Exception e) {
+                err = AppUpdateManager.shortErr(e);
+            }
+            final String fe = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fe != null) toast("导出失败：" + fe);
+                else toast("已导出到 下载/KKGo/" + savedName);
+            });
+        }, "kkgo-file-export").start();
+    }
+
+    // ---------------------------------------------------------------------
+    // 设置页
+    // ---------------------------------------------------------------------
+
+    private ScrollView buildSettingsPage() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(BG);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout col = KkUi.column(this);
+        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        sv.addView(col, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        col.addView(KkUi.pageHeader(this, "设置", "运行模式、软件更新与界面偏好"), KkUi.lpMatchWrap());
+
+        // 运行模式
+        addSectionLabel(col, "运行模式", 16);
+        LinearLayout modeRow = KkUi.row(this);
+        settingsModeLocal = buildSettingsModeCard(true);
+        modeRow.addView(settingsModeLocal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        settingsModeRemote = buildSettingsModeCard(false);
+        LinearLayout.LayoutParams smlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        smlp.leftMargin = dp(10);
+        modeRow.addView(settingsModeRemote, smlp);
+        col.addView(modeRow, KkUi.lpMatchWrap());
+
+        // 界面
+        addSectionLabel(col, "界面与体验", 22);
+        LinearLayout uiCard = KkUi.plainCard(this);
+        uiCard.setClipToOutline(true);
+
+        LinearLayout themeRow = KkUi.row(this);
+        themeRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
+        themeRow.setClickable(true);
+        themeRow.setFocusable(true);
+        themeRow.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout themeBadge = KkUi.iconBadge(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
+        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        tblp.rightMargin = dp(12);
+        themeRow.addView(themeBadge, tblp);
+        LinearLayout themeTexts = KkUi.column(this);
+        themeTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        themeTexts.addView(KkUi.text(this, "KK Go 浅色主题", 14.5f, KkUi.TEXT, true));
+        TextView themeSub = KkUi.text(this, "为 DSH 网页套用桌面版同款冰川蓝浅色主题", 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams tslp = KkUi.lpMatchWrap();
+        tslp.topMargin = dp(3);
+        themeTexts.addView(themeSub, tslp);
+        themeRow.addView(themeTexts);
+
+        settingsThemeSwitch = new FrameLayout(this);
+        settingsThemeThumb = new View(this);
+        settingsThemeThumb.setBackground(KkUi.round(this, KkUi.WHITE, 99));
+        settingsThemeThumb.setElevation(dp(1.5f));
+        FrameLayout.LayoutParams thlp = new FrameLayout.LayoutParams(dp(20), dp(20));
+        thlp.gravity = Gravity.CENTER_VERTICAL;
+        thlp.leftMargin = dp(3);
+        settingsThemeSwitch.addView(settingsThemeThumb, thlp);
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(dp(44), dp(26));
+        swlp.leftMargin = dp(10);
+        themeRow.addView(settingsThemeSwitch, swlp);
+        themeRow.setOnClickListener(v -> toggleWebTheme());
+        uiCard.addView(themeRow);
+
+        KkUi.addDivider(this, uiCard, 64);
+        LinearLayout refreshUiRow = KkUi.actionRow(this, KkIconView.REFRESH, KkUi.OK_SOFT, KkUi.OK,
+                "刷新网页界面", "重新加载 DSH 页面并重新应用主题", "", true, false);
+        refreshUiRow.setOnClickListener(v -> {
+            if (webView != null && webCreated) {
+                applyPageTheme(webView);
+                webView.reload();
+                selectTab(TAB_CHAT);
+                toast("正在刷新对话界面…");
+            } else {
+                toast("对话界面尚未打开，进入后会自动应用当前主题");
+            }
+        });
+        uiCard.addView(refreshUiRow);
+        col.addView(uiCard, KkUi.lpMatchWrap());
+
+        // 软件更新
+        addSectionLabel(col, "软件更新", 22);
+        LinearLayout updateCard = KkUi.card(this);
+        LinearLayout uhead = KkUi.row(this);
+        uhead.addView(KkUi.text(this, "KK Go 手机版", 15.5f, KkUi.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        settingsVersionPill = KkUi.pill(this, "v" + APP_VERSION, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        uhead.addView(settingsVersionPill);
+        updateCard.addView(uhead, KkUi.lpMatchWrap());
+
+        updateStatus = KkUi.text(this, "点击「检查更新」从 GitHub Release 获取最新手机版安装包；下载完成后自动校验 SHA-256 并调起系统安装器，覆盖安装不丢数据。",
+                12.5f, KkUi.TEXT_DIM, false);
+        updateStatus.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams uslp = KkUi.lpMatchWrap();
+        uslp.topMargin = dp(10);
+        updateCard.addView(updateStatus, uslp);
+
+        LinearLayout urow = KkUi.row(this);
+        LinearLayout.LayoutParams urlp = KkUi.lpMatchWrap();
+        urlp.topMargin = dp(13);
+        updateCard.addView(urow, urlp);
+        updateCheckBtn = KkUi.softButton(this, "检查更新");
+        updateCheckBtn.setOnClickListener(v -> checkForUpdates(true));
+        urow.addView(updateCheckBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        updateInstallBtn = KkUi.primaryButton(this, "下载并安装");
+        updateInstallBtn.setEnabled(false);
+        updateInstallBtn.setAlpha(0.45f);
+        updateInstallBtn.setOnClickListener(v -> startUpdateFlow());
+        LinearLayout.LayoutParams uilp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        uilp.leftMargin = dp(10);
+        urow.addView(updateInstallBtn, uilp);
+
+        TextView updateFoot = KkUi.text(this, "更新通道：GitHub Release · 自动 SHA-256 校验 · 覆盖安装不丢数据", 11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams uflp = KkUi.lpMatchWrap();
+        uflp.topMargin = dp(11);
+        updateCard.addView(updateFoot, uflp);
+        col.addView(updateCard, KkUi.lpMatchWrap());
+
+        // 权限与存储
+        addSectionLabel(col, "权限与存储", 22);
+        LinearLayout permCard = KkUi.plainCard(this);
+        permCard.setClipToOutline(true);
+
+        LinearLayout accessRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT,
+                "所有文件访问", "授权后可直接读写手机共享存储", "去授权", false, false);
+        accessRow.setOnClickListener(v -> requestAllFilesAccess());
+        permCard.addView(accessRow);
+        KkUi.addDivider(this, permCard, 64);
+
+        LinearLayout batteryRow = KkUi.actionRow(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK,
+                "后台保活", "设为无限制，锁屏后引擎不被冻结", "去设置", false, false);
+        batteryRow.setOnClickListener(v -> showBatteryKeepAliveDialog());
+        permCard.addView(batteryRow);
+        KkUi.addDivider(this, permCard, 64);
+
+        LinearLayout storageRow = KkUi.row(this);
+        storageRow.setPadding(dp(16), dp(13), dp(16), dp(13));
+        FrameLayout storageBadge = KkUi.iconBadge(this, KkIconView.STORAGE, KkUi.AMBER_SOFT, KkUi.AMBER, 36, 12);
+        LinearLayout.LayoutParams sbBlp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        sbBlp.rightMargin = dp(12);
+        storageRow.addView(storageBadge, sbBlp);
+        LinearLayout storageTexts = KkUi.column(this);
+        storageTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        storageTexts.addView(KkUi.text(this, "存储占用", 14.5f, KkUi.TEXT, true));
+        settingsStorageSummary = KkUi.text(this, "正在统计运行时占用与可用空间…", 12, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams sslp = KkUi.lpMatchWrap();
+        sslp.topMargin = dp(3);
+        storageTexts.addView(settingsStorageSummary, sslp);
+        storageRow.addView(storageTexts);
+        permCard.addView(storageRow);
+        col.addView(permCard, KkUi.lpMatchWrap());
+
+        // 关于
+        addSectionLabel(col, "关于 KK Go", 22);
+        LinearLayout aboutCard = KkUi.card(this);
+        LinearLayout brandRow = KkUi.row(this);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        logoLp.rightMargin = dp(12);
+        brandRow.addView(logo, logoLp);
+        LinearLayout aboutTexts = KkUi.column(this);
+        aboutTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        aboutTexts.addView(KkUi.text(this, "KK Go 手机版", 16, KkUi.TEXT, true));
+        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build 10 · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams vslp = KkUi.lpMatchWrap();
+        vslp.topMargin = dp(3);
+        aboutTexts.addView(verSub, vslp);
+        brandRow.addView(aboutTexts);
+        aboutCard.addView(brandRow);
+
+        TextView aboutDesc = KkUi.text(this, "把完整的 DeepSeek Harness 放进手机：内置 Ubuntu 24.04、Node.js 24 与 DSH 内核，离线也能直接运行；也可以连接电脑端 KK Go 共享算力与插件。",
+                12.5f, KkUi.TEXT_SUB, false);
+        aboutDesc.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams adlp = KkUi.lpMatchWrap();
+        adlp.topMargin = dp(12);
+        aboutCard.addView(aboutDesc, adlp);
+
+        LinearLayout kv1 = KkUi.infoRow(this, "DSH 内核", KkUi.valueText(this, LocalEngine.get(this).getDshVersion()));
+        LinearLayout.LayoutParams kv1lp = KkUi.lpMatchWrap();
+        kv1lp.topMargin = dp(8);
+        aboutCard.addView(kv1, kv1lp);
+        aboutCard.addView(KkUi.infoRow(this, "Node.js / Python",
+                KkUi.valueText(this, LocalEngine.NODE_VERSION + " / 3.12")));
+        aboutCard.addView(KkUi.infoRow(this, "应用版本", KkUi.valueText(this, "v" + APP_VERSION + " (10)")));
+
+        LinearLayout aboutBtns = KkUi.row(this);
+        LinearLayout.LayoutParams ablp = KkUi.lpMatchWrap();
+        ablp.topMargin = dp(13);
+        aboutCard.addView(aboutBtns, ablp);
+        TextView releaseBtn = KkUi.outlineButton(this, "打开发布页");
+        releaseBtn.setOnClickListener(v -> openReleasePage());
+        aboutBtns.addView(releaseBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        TextView diagBtn = KkUi.tonalButton(this, "复制诊断信息");
+        diagBtn.setOnClickListener(v -> copyDiagnostics());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        dlp.leftMargin = dp(10);
+        aboutBtns.addView(diagBtn, dlp);
+        col.addView(aboutCard, KkUi.lpMatchWrap());
+
+        TextView foot = KkUi.text(this, "KK Go，为你开工 · schvinkk", 11, KkUi.TEXT_DIM, false);
+        foot.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
+        flp.topMargin = dp(20);
+        col.addView(foot, flp);
+
+        applyThemeSwitchUi();
+        return sv;
+    }
+
+    private LinearLayout buildSettingsModeCard(boolean local) {
+        LinearLayout card = KkUi.column(this);
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setMinimumHeight(dp(94));
+        card.setPadding(dp(13), dp(13), dp(13), dp(13));
+        LinearLayout top = KkUi.row(this);
+        KkIconView icon = new KkIconView(this, local ? KkIconView.DEVICE : KkIconView.CPU, KkUi.TEXT_DIM);
+        top.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        card.addView(top);
+        TextView title = KkUi.text(this, local ? "本机运行" : "连接电脑", 14.5f, KkUi.TEXT_SUB, true);
+        LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+        tlp.topMargin = dp(9);
+        card.addView(title, tlp);
+        TextView sub = KkUi.text(this, local ? "手机内置引擎 · 离线可用" : "局域网 / 组网连接电脑", 11, KkUi.TEXT_DIM, false);
+        LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+        slp.topMargin = dp(3);
+        card.addView(sub, slp);
+        card.setOnClickListener(v -> switchMode(local ? MODE_LOCAL : MODE_REMOTE));
+        if (local) {
+            settingsModeLocalIcon = icon;
+            settingsModeLocalTitle = title;
+            settingsModeLocalSub = sub;
+        } else {
+            settingsModeRemoteIcon = icon;
+            settingsModeRemoteTitle = title;
+            settingsModeRemoteSub = sub;
+        }
+        return card;
+    }
+
+    private void styleSettingsModeTabs() {
+        if (settingsModeLocal == null) return;
+        boolean local = MODE_LOCAL.equals(runMode);
+        styleSettingsModeCard(settingsModeLocal, settingsModeLocalIcon, settingsModeLocalTitle, settingsModeLocalSub, local);
+        styleSettingsModeCard(settingsModeRemote, settingsModeRemoteIcon, settingsModeRemoteTitle, settingsModeRemoteSub, !local);
+    }
+
+    private void styleSettingsModeCard(LinearLayout card, KkIconView icon, TextView title, TextView sub, boolean active) {
+        if (card == null) return;
+        card.setBackground(KkUi.round(this, active ? KkUi.SURFACE : KkUi.SURFACE_SOFT, 16,
+                active ? KkUi.ACCENT : KkUi.STROKE, active ? 1.5f : 1));
+        card.setElevation(active ? dp(1) : 0);
+        if (icon != null) icon.setIconColor(active ? KkUi.ACCENT : KkUi.TEXT_DIM);
+        if (title != null) title.setTextColor(active ? KkUi.ACCENT_DEEP : KkUi.TEXT_SUB);
+        if (sub != null) sub.setTextColor(active ? KkUi.TEXT_SUB : KkUi.TEXT_DIM);
+    }
+
+    private void applyThemeSwitchUi() {
+        if (settingsThemeSwitch == null || settingsThemeThumb == null) return;
+        settingsThemeSwitch.setBackground(KkUi.round(this, webThemeEnabled ? KkUi.ACCENT : 0xFFD5DCE7, 99));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) settingsThemeThumb.getLayoutParams();
+        lp.leftMargin = dp(webThemeEnabled ? 21 : 3);
+        settingsThemeThumb.setLayoutParams(lp);
+    }
+
+    private void toggleWebTheme() {
+        webThemeEnabled = !webThemeEnabled;
+        prefs.edit().putBoolean(KEY_WEB_THEME, webThemeEnabled).apply();
+        applyThemeSwitchUi();
+        if (webView != null) applyPageTheme(webView);
+        toast(webThemeEnabled ? "已开启 KK Go 浅色主题" : "已切换回 DSH 原始主题");
+    }
+
+    private void refreshSettingsUi() {
+        if (settingsVersionPill == null) return;
+        applyThemeSwitchUi();
+        settingsVersionPill.setText("v" + APP_VERSION);
+        applyStorageTexts();
+        styleSettingsModeTabs();
+    }
+
+    private void copyDiagnostics() {
+        try {
+            LocalEngine eng = LocalEngine.get(this);
+            StringBuilder sb = new StringBuilder();
+            sb.append("=== KK Go 手机版诊断信息 ===\n");
+            sb.append("应用版本：v").append(APP_VERSION).append(" (Build 10)\n");
+            sb.append("设备：").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                    .append(" · Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+            sb.append("CPU 架构：").append(TextUtils.join(", ", Build.SUPPORTED_ABIS)).append("\n");
+            sb.append("运行模式：").append(MODE_LOCAL.equals(runMode) ? "本机运行" : "连接电脑").append("\n");
+            sb.append("引擎状态：").append(eng.isRunning() ? "运行中" : (eng.isStarting() ? "启动中" : (eng.isExtracted() ? "已停止" : "未安装"))).append("\n");
+            if (eng.isRunning()) sb.append("本机地址：").append(eng.getReadyUrl()).append("\n");
+            sb.append("运行时版本：DSH ").append(eng.getDshVersion())
+                    .append(" · Node ").append(LocalEngine.NODE_VERSION)
+                    .append(" · Python ").append(eng.getPythonVersion())
+                    .append(" · pnpm ").append(eng.getPnpmVersion()).append("\n");
+            sb.append("运行时占用：").append(cachedRuntimeBytes >= 0 ? formatBytes(cachedRuntimeBytes) : "未知")
+                    .append(" · 可用空间：").append(cachedFreeBytes >= 0 ? formatBytes(cachedFreeBytes) : "未知").append("\n");
+            boolean full = eng.hasFullStorageAccess();
+            sb.append("文件访问：" ).append(full ? "所有文件访问" : "应用专属目录").append("\n");
+            String tail = eng.tailText();
+            if (!TextUtils.isEmpty(tail)) {
+                if (tail.length() > 1800) tail = tail.substring(tail.length() - 1800);
+                sb.append("\n--- 最近引擎日志 ---\n").append(tail).append("\n");
+            }
+            copyPlainText("KK Go 诊断信息", sb.toString());
+        } catch (Exception e) {
+            toast("收集诊断信息失败：" + shortErr(e));
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // Web screen
     // ---------------------------------------------------------------------
 
     private void showSetup(boolean focusUrl) {
+        webActive = false;
+        currentTab = TAB_CHAT;
         if (webContainer != null) webContainer.setVisibility(View.GONE);
-        if (setupView != null) {
-            setupView.setVisibility(View.VISIBLE);
-            if (focusUrl && urlInput != null) {
-                urlInput.requestFocus();
+        if (webView != null) {
+            try {
+                webView.onPause();
+            } catch (Exception ignored) {
             }
+        }
+        applyTabVisibility();
+        refreshEngineUi();
+        if (focusUrl && urlInput != null) {
+            urlInput.requestFocus();
         }
     }
 
@@ -1027,8 +2848,9 @@ public class MainActivity extends Activity {
         if (!webCreated) {
             buildWebScreen();
         }
-        if (setupView != null) setupView.setVisibility(View.GONE);
-        webContainer.setVisibility(View.VISIBLE);
+        webActive = true;
+        currentTab = TAB_CHAT;
+        applyTabVisibility();
         pageFailed = false;
         errorOverlay.setVisibility(View.GONE);
         updateHostLabel(url);
@@ -1037,13 +2859,31 @@ public class MainActivity extends Activity {
         } else {
             webView.loadUrl(url);
         }
+        try {
+            webView.onResume();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private FrameLayout barIconButton(int iconType, String desc, Runnable onClick) {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(KkUi.ripple(KkUi.round(this, 0x00000000, 99), 0x183482FF));
+        box.setClickable(true);
+        box.setFocusable(true);
+        box.setContentDescription(desc);
+        KkIconView icon = new KkIconView(this, iconType, KkUi.TEXT_SUB);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(21), dp(21));
+        ilp.gravity = Gravity.CENTER;
+        box.addView(icon, ilp);
+        box.setOnClickListener(v -> onClick.run());
+        return box;
     }
 
     private void buildWebScreen() {
         webCreated = true;
         webContainer = new FrameLayout(this);
         webContainer.setBackgroundColor(BG);
-        root.addView(webContainer, new FrameLayout.LayoutParams(
+        tabHost.addView(webContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout col = new LinearLayout(this);
@@ -1052,30 +2892,29 @@ public class MainActivity extends Activity {
         webContainer.addView(col, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Top bar
+        // 顶部工具条：白底 + 细线 + 清晰的线性图标
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF0D1330);
-        bar.setPadding(dp(10), 0, dp(6), 0);
-        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        bar.setBackgroundColor(KkUi.SURFACE);
+        bar.setPadding(dp(15), 0, dp(6), 0);
+        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
         statusDot = new View(this);
-        statusDot.setBackground(makeRound(OK, 99, 0, 0));
+        statusDot.setBackground(KkUi.round(this, OK, 99));
         bar.addView(statusDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
 
-        hostText = text("KK Go", 12, 0xFFB9C3E8, false);
+        hostText = KkUi.text(this, "KK Go", 13.5f, KkUi.TEXT_SUB, true);
         hostText.setSingleLine(true);
         hostText.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         hlp.leftMargin = dp(8);
-        hlp.rightMargin = dp(4);
+        hlp.rightMargin = dp(6);
         bar.addView(hostText, hlp);
 
-        // 发现新版本时在顶栏显示醒目角标，使用过程中也能一键升级
-        updateBadgeBtn = text("", 11, Color.WHITE, true);
-        updateBadgeBtn.setPadding(dp(9), dp(5), dp(9), dp(5));
-        updateBadgeBtn.setBackground(makeRound(0xFF4F46E5, 10, 0xFF9B8CFF, 1));
+        updateBadgeBtn = KkUi.pill(this, "", KkUi.ACCENT, KkUi.WHITE);
+        updateBadgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        updateBadgeBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
         updateBadgeBtn.setVisibility(View.GONE);
         updateBadgeBtn.setOnClickListener(v -> showUpdateDialog());
         LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
@@ -1083,43 +2922,37 @@ public class MainActivity extends Activity {
         ubLp.rightMargin = dp(4);
         bar.addView(updateBadgeBtn, ubLp);
 
-        TextView reload = barBtn("↻");
-        reload.setContentDescription("刷新");
-        reload.setOnClickListener(v -> {
+        FrameLayout reload = barIconButton(KkIconView.REFRESH, "刷新", () -> {
             pageFailed = false;
             errorOverlay.setVisibility(View.GONE);
             if (webView.getUrl() == null) webView.loadUrl(currentUrl);
             else webView.reload();
         });
-        bar.addView(reload);
+        bar.addView(reload, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        TextView attach = barBtn("📎");
-        attach.setContentDescription("选择手机文件");
-        attach.setOnClickListener(v -> {
-            webView.evaluateJavascript(
-                    "(function(){try{return !!(window.KKGoMobile && window.KKGoMobile.attach());}catch(e){return false;}})()",
-                    value -> {
-                        if (!"true".equals(value)) {
-                            toast("页面上还没找到附件入口，等加载完成后可点输入框左侧回形针");
-                        }
-                    });
-        });
-        bar.addView(attach);
+        FrameLayout attach = barIconButton(KkIconView.PAPERCLIP, "选择手机文件", () ->
+                webView.evaluateJavascript(
+                        "(function(){try{return !!(window.KKGoMobile && window.KKGoMobile.attach());}catch(e){return false;}})()",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                toast("页面上还没找到附件入口，等加载完成后可点输入框左侧回形针");
+                            }
+                        }));
+        bar.addView(attach, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        TextView settings = barBtn("⋮");
-        settings.setContentDescription("设置");
-        settings.setOnClickListener(v -> {
-            if (urlInput != null) urlInput.setText(currentUrl);
-            showSetup(false);
-            if (webView != null) webView.onPause();
-        });
-        bar.addView(settings);
+        FrameLayout settings = barIconButton(KkIconView.MORE, "更多", this::showWebMenu);
+        bar.addView(settings, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        // Thin progress bar
+        View barLine = new View(this);
+        barLine.setBackgroundColor(0xFFEEF1F6);
+        col.addView(barLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+
+        // 细进度条
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
         progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x00000000));
+        progressBar.setVisibility(View.GONE);
         col.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
         // WebView
@@ -1127,28 +2960,34 @@ public class MainActivity extends Activity {
         col.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Error overlay
-        errorOverlay = new LinearLayout(this);
-        ((LinearLayout) errorOverlay).setOrientation(LinearLayout.VERTICAL);
-        ((LinearLayout) errorOverlay).setGravity(Gravity.CENTER);
-        errorOverlay.setBackgroundColor(0xE60A0F24);
-        errorOverlay.setPadding(dp(28), dp(28), dp(28), dp(28));
-        errorOverlay.setVisibility(View.GONE);
-        errorOverlay.setClickable(true);
+        // 错误覆盖层（浅色卡片式）
+        LinearLayout overlay = new LinearLayout(this);
+        errorOverlay = overlay;
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setBackgroundColor(KkUi.BG);
+        overlay.setPadding(dp(30), dp(30), dp(30), dp(30));
+        overlay.setVisibility(View.GONE);
+        overlay.setClickable(true);
 
-        TextView errTitle = text("无法连接到 KK Go", 20, TEXT, true);
+        FrameLayout errBadge = KkUi.iconBadge(this, KkIconView.WARN, KkUi.WARN_SOFT, KkUi.WARN, 58, 18);
+        overlay.addView(errBadge, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+        TextView errTitle = KkUi.text(this, "无法连接到 KK Go", 20, KkUi.TEXT, true);
         errTitle.setGravity(Gravity.CENTER_HORIZONTAL);
-        ((LinearLayout) errorOverlay).addView(errTitle);
+        LinearLayout.LayoutParams etl = KkUi.lpMatchWrap();
+        etl.topMargin = dp(16);
+        overlay.addView(errTitle, etl);
 
-        errorText = text("", 13, TEXT_DIM, false);
+        errorText = KkUi.text(this, "", 13, KkUi.TEXT_SUB, false);
         errorText.setGravity(Gravity.CENTER_HORIZONTAL);
-        errorText.setLineSpacing(dp(2), 1f);
+        errorText.setLineSpacing(dp(3), 1.08f);
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.topMargin = dp(12);
-        ((LinearLayout) errorOverlay).addView(errorText, etLp);
+        etLp.topMargin = dp(10);
+        overlay.addView(errorText, etLp);
 
-        TextView retry = primaryBtn("重新加载");
+        TextView retry = KkUi.primaryButton(this, "重新加载");
         retry.setOnClickListener(v -> {
             pageFailed = false;
             errorOverlay.setVisibility(View.GONE);
@@ -1159,22 +2998,31 @@ public class MainActivity extends Activity {
                 webView.loadUrl(currentUrl);
             }
         });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(180), dp(46));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(184), dp(46));
         rlp.topMargin = dp(20);
-        ((LinearLayout) errorOverlay).addView(retry, rlp);
+        overlay.addView(retry, rlp);
 
-        TextView backSetup = secondaryBtn(MODE_LOCAL.equals(runMode) ? "本机引擎设置" : "修改地址 / 设置");
+        TextView backSetup = KkUi.softButton(this, MODE_LOCAL.equals(runMode) ? "返回本机引擎启动页" : "修改地址 / 设置");
         backSetup.setOnClickListener(v -> {
             if (urlInput != null) urlInput.setText(currentUrl);
             showSetup(false);
+            if (MODE_REMOTE.equals(runMode)) selectTab(TAB_CHAT);
         });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(180), dp(42));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(184), dp(42));
         blp.topMargin = dp(10);
-        ((LinearLayout) errorOverlay).addView(backSetup, blp);
+        overlay.addView(backSetup, blp);
 
-        webContainer.addView(errorOverlay, new FrameLayout.LayoutParams(
+        webContainer.addView(overlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
+
+    private void showWebMenu() {
+        KkDialog.show(this, "更多操作", null,
+                "引擎中心", () -> selectTab(TAB_ENGINE),
+                "文件管理", () -> selectTab(TAB_FILES),
+                "设置", () -> selectTab(TAB_SETTINGS));
+    }
+
 
     private WebView createWebView() {
         WebView wv = new WebView(this);
@@ -1216,15 +3064,22 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                // 页面首个可见帧之前就套用浅色主题，避免先闪一下 DSH 默认配色再变浅
+                applyPageTheme(view);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 if (progressBar != null) {
                     progressBar.setProgress(100);
                     progressBar.setVisibility(View.GONE);
                 }
                 CookieManager.getInstance().flush();
+                applyPageTheme(view);
                 view.evaluateJavascript(INJECT_JS, null);
-                statusDot.setBackground(makeRound(OK, 99, 0, 0));
-                hostText.setTextColor(0xFFB9C3E8);
+                statusDot.setBackground(KkUi.round(MainActivity.this, OK, 99));
+                hostText.setTextColor(KkUi.TEXT_SUB);
             }
 
             @Override
@@ -1344,15 +3199,67 @@ public class MainActivity extends Activity {
         return wv;
     }
 
+    /** 读取打包进 APK 的 KK Go 浅色主题 CSS（与桌面端 kkgo-brand 同一套视觉变量）。 */
+    private String loadThemeCss() {
+        try (InputStream in = getAssets().open("kkgo-mobile-theme.css")) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 应用图标转成 data URL，供网页端 KK Go 品牌（hero 图标 / 侧栏品牌）使用，无需额外网络请求。 */
+    private String loadLogoDataUrl() {
+        try {
+            Bitmap src = BitmapFactory.decodeResource(getResources(), R.mipmap.ic_launcher);
+            if (src == null) return "";
+            Bitmap scaled = Bitmap.createScaledBitmap(src, 144, 144, true);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, bos);
+            return "data:image/png;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 向 DSH 页面注入或移除 KK Go 浅色主题（仅影响网页样式，不改 DSH 数据）。 */
+    private void applyPageTheme(WebView view) {
+        if (view == null) return;
+        if (themeCss == null) themeCss = loadThemeCss();
+        if (TextUtils.isEmpty(themeCss)) return;
+        String js;
+        if (webThemeEnabled) {
+            if (logoDataUrl == null) logoDataUrl = loadLogoDataUrl();
+            String fullCss = TextUtils.isEmpty(logoDataUrl)
+                    ? themeCss
+                    : ":root{--kkgo-logo:url('" + logoDataUrl + "');}\n" + themeCss;
+            js = "(function(){try{var old=document.getElementById('kkgo-hyperos-theme');"
+                    + "var s=old||document.createElement('style');s.id='kkgo-hyperos-theme';s.setAttribute('data-kkgo','mobile');"
+                    + "s.textContent=" + JSONObject.quote(fullCss) + ";"
+                    + "if(!old)(document.head||document.documentElement).appendChild(s);"
+                    + "document.documentElement.style.colorScheme='light';"
+                    + "try{if(document.body)document.body.setAttribute('data-kkgo-mobile','1');}catch(e2){}"
+                    + "}catch(e){}})();";
+        } else {
+            js = "(function(){try{var old=document.getElementById('kkgo-hyperos-theme');if(old) old.remove();"
+                    + "document.documentElement.style.colorScheme='';}catch(e){}})();";
+        }
+        view.evaluateJavascript(js, null);
+    }
+
     private void showLoadError(String reason) {
         if (errorOverlay == null) return;
-        statusDot.setBackground(makeRound(WARN, 99, 0, 0));
-        hostText.setTextColor(WARN);
+        statusDot.setBackground(KkUi.round(this, WARN, 99));
+        hostText.setTextColor(KkUi.WARN);
         boolean local = currentUrl != null && (currentUrl.contains("127.0.0.1") || currentUrl.contains("localhost"));
         if (local) {
-            errorText.setText(reason + "\n\n本机引擎排查：\n· 首次启动需要解压约 1.5 GB 运行时，请保持前台并确认存储充足\n"
-                    + "· 点右上角「⋮」回到设置 → 查看引擎日志，可看到 proot / DSH 的完整输出\n"
-                    + "· 回到设置点「重试启动」可重新拉起本机引擎\n\n当前地址：" + currentUrl);
+            errorText.setText(reason + "\n\n本机引擎排查：\n· 首次启动需要解压约 1.6 GB 运行时，请保持前台并确认存储充足\n"
+                    + "· 切到底部「引擎」→「查看引擎日志」，可看到 proot / DSH 的完整输出\n"
+                    + "· 在引擎页点「启动本机引擎」可重新拉起本机引擎\n\n当前地址：" + currentUrl);
         } else {
             errorText.setText(reason + "\n\n请确认：\n· 电脑端 KK Go 正在运行且已开启手机访问\n· 手机和电脑网络互通\n· 地址与 token 为最新\n\n当前地址：" + currentUrl);
         }
@@ -1542,7 +3449,7 @@ public class MainActivity extends Activity {
         }
         if (info == null) {
             if (updateTopBtn != null && (latestUpdate == null || !AppUpdateManager.isNewer(latestUpdate.mobileVersion, APP_VERSION))) {
-                updateTopBtn.setText("⟳ 检查更新");
+                updateTopBtn.setText("检查更新");
             }
             if (manual) {
                 if (updateStatus != null) {
@@ -1564,15 +3471,15 @@ public class MainActivity extends Activity {
         if (newer) {
             if (updateTopBtn != null) {
                 updateTopBtn.setText("发现新版本 v" + info.mobileVersion);
-                updateTopBtn.setTextColor(Color.WHITE);
-                updateTopBtn.setBackground(makeRound(0xFF3A2F9E, 10, 0xFF8A7BFF, 1));
+                updateTopBtn.setTextColor(KkUi.WHITE);
+                updateTopBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 99), 0x33FFFFFF));
             }
             if (updateBadgeBtn != null) {
                 updateBadgeBtn.setText("新版本 v" + info.mobileVersion);
                 updateBadgeBtn.setVisibility(View.VISIBLE);
             }
             if (updateStatus != null) {
-                updateStatus.setTextColor(0xFFC9D2FF);
+                updateStatus.setTextColor(KkUi.ACCENT_DEEP);
                 updateStatus.setText("发现新版本 v" + info.mobileVersion + "（当前 v" + APP_VERSION + "）· 安装包 "
                         + AppUpdateManager.formatSize(info.apkSize) + " · " + info.source
                         + "\n点右侧「下载并安装」即可升级，自动 SHA-256 校验，覆盖安装不丢数据。");
@@ -1589,9 +3496,9 @@ public class MainActivity extends Activity {
             }
         } else {
             if (updateTopBtn != null) {
-                updateTopBtn.setText("⟳ 检查更新");
-                updateTopBtn.setTextColor(0xFFC7D0F2);
-                updateTopBtn.setBackground(makeRound(0xFF1A2350, 10, STROKE, 1));
+                updateTopBtn.setText("检查更新");
+                updateTopBtn.setTextColor(KkUi.ACCENT_DEEP);
+                updateTopBtn.setBackground(KkUi.round(this, KkUi.ACCENT_SOFT, 99));
             }
             if (updateBadgeBtn != null) updateBadgeBtn.setVisibility(View.GONE);
             if (updateStatus != null) {
@@ -1773,7 +3680,7 @@ public class MainActivity extends Activity {
                 }
                 if (updateCheckBtn != null) updateCheckBtn.setEnabled(false);
                 if (updateStatus != null) {
-                    updateStatus.setTextColor(0xFFC9D2FF);
+                    updateStatus.setTextColor(KkUi.TEXT_SUB);
                     updateStatus.setText((idx == 0 ? "已开始下载 " : "已自动切换备用通道 " + (idx + 1) + "/" + urls.size() + " 继续下载 ")
                             + apkName + "（" + AppUpdateManager.formatSize(size) + "）…\n"
                             + "下载完成后会自动校验 SHA-256 并调起系统安装器，可切到后台等待。");
@@ -1816,7 +3723,7 @@ public class MainActivity extends Activity {
                 }
                 int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
                 if (updateStatus != null) {
-                    updateStatus.setTextColor(0xFFC9D2FF);
+                    updateStatus.setTextColor(KkUi.TEXT_SUB);
                     updateStatus.setText("正在下载 " + prefs.getString(KEY_UPDATE_DL_NAME, "更新包") + "  " + pct + "%  ("
                             + AppUpdateManager.formatSize(done) + " / " + AppUpdateManager.formatSize(total)
                             + ")\n下载完成后会自动校验 SHA-256 并调起系统安装器。");
@@ -1894,7 +3801,7 @@ public class MainActivity extends Activity {
         final String knownSha256 = prefs.getString(KEY_UPDATE_DL_SHA256, "");
         final String ver = prefs.getString(KEY_UPDATE_DL_VERSION, "");
         if (updateStatus != null) {
-            updateStatus.setTextColor(0xFFC9D2FF);
+            updateStatus.setTextColor(KkUi.TEXT_SUB);
             updateStatus.setText("下载完成，正在进行 SHA-256 完整性校验…");
         }
         if (updateInstallBtn != null) updateInstallBtn.setText("正在校验安装包…");
@@ -1952,7 +3859,7 @@ public class MainActivity extends Activity {
                 if (updateStatus != null) {
                     updateStatus.setTextColor(OK);
                     updateStatus.setText(hashVerified
-                            ? "安装包 SHA-256 校验通过 ✓ 正在打开系统安装器，按提示完成覆盖安装即可（数据不丢失）。\nSHA-256: " + verifiedSha
+                            ? "安装包 SHA-256 校验通过，正在打开系统安装器，按提示完成覆盖安装即可（数据不丢失）。\nSHA-256: " + verifiedSha
                             : "安装包已下载完成（未获取到校验文件，已跳过哈希校验），正在打开系统安装器…");
                 }
                 if (updateInstallBtn != null) updateInstallBtn.setText("打开系统安装器…");
@@ -2109,8 +4016,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        activityResumed = false;
         if (webView != null) {
-            webView.onPause();
+            try {
+                webView.onPause();
+            } catch (Exception ignored) {
+            }
             CookieManager.getInstance().flush();
         }
     }
@@ -2118,8 +4029,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null && webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
-            webView.onResume();
+        activityResumed = true;
+        if (webView != null && currentTab == TAB_CHAT && webActive
+                && webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
+            try {
+                webView.onResume();
+            } catch (Exception ignored) {
+            }
         }
         // 从「安装未知应用」系统设置页返回：已授权则自动开始下载更新包
         if (pendingInstallPermission) {
@@ -2133,39 +4049,56 @@ public class MainActivity extends Activity {
             }
         }
         resumeUpdateDownloadState();
-        // 从系统设置返回后刷新本机引擎状态（例如刚授权完文件访问）
-        if (setupView != null && setupView.getVisibility() == View.VISIBLE && MODE_LOCAL.equals(runMode)) {
+        // 从后台/系统设置返回后刷新本机引擎状态（例如刚授权完文件访问或引擎已在后台启动完成）
+        try {
             LocalEngine eng = LocalEngine.get(this);
-            if (eng.isRunning() && !TextUtils.isEmpty(eng.getReadyUrl())) {
-                localStarting = false;
-                if (localProgress != null) localProgress.setVisibility(View.GONE);
-                if (localStatus != null) {
-                    localStatus.setText("本机引擎已就绪 ✓");
-                    localStatus.setTextColor(OK);
-                }
-                if (localBtn != null) localBtn.setText("进入本机 KK Go");
+            if (MODE_LOCAL.equals(runMode) && webActive && webView != null && !eng.isRunning()) {
+                // 引擎在后台被停止：回到启动页并展示原因
+                if (currentTab == TAB_CHAT) showSetup(false);
             }
+            if (MODE_LOCAL.equals(runMode) && eng.isRunning() && !webActive && currentTab == TAB_CHAT) {
+                String ready = eng.getReadyUrl();
+                if (!TextUtils.isEmpty(ready)) {
+                    localStarting = false;
+                    engineErrorText = "";
+                    engineExitText = "";
+                    openWeb(ready);
+                }
+            }
+        } catch (Exception ignored) {
         }
+        refreshEngineUi();
+        refreshSettingsUi();
+        refreshStorageInfoAsync(false);
+        if (currentTab == TAB_FILES && filesList != null) loadFiles();
     }
 
     @Override
     public void onBackPressed() {
-        if (webContainer != null && webContainer.getVisibility() == View.VISIBLE) {
-            if (webView != null && webView.canGoBack()) {
+        if (currentTab != TAB_CHAT) {
+            selectTab(TAB_CHAT);
+            return;
+        }
+        if (webActive && webView != null) {
+            if (webView.canGoBack()) {
                 webView.goBack();
                 return;
             }
-            if (setupView != null) {
-                if (urlInput != null) urlInput.setText(currentUrl);
-                showSetup(false);
-                return;
-            }
+            showSetup(false);
+            return;
         }
         super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
+        activityResumed = false;
+        if (engineTicker != null) {
+            try {
+                ui.removeCallbacks(engineTicker);
+            } catch (Exception ignored) {
+            }
+        }
         cleanupUpdatePoll();
         unregisterUpdateDownloadReceiver();
         if (filePathCallback != null) {
@@ -2391,67 +4324,49 @@ public class MainActivity extends Activity {
         ui.post(() -> Toast.makeText(this, safe(msg), Toast.LENGTH_SHORT).show());
     }
 
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
-        TextView tv = new TextView(this);
-        tv.setText(s);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        tv.setTextColor(color);
-        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setIncludeFontPadding(false);
-        return tv;
+        return KkUi.text(this, s, sp, color, bold);
     }
 
     private GradientDrawable makeRound(int fill, int radiusDp, int strokeColor, int strokeDp) {
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.RECTANGLE);
-        g.setColor(fill);
-        g.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor);
-        return g;
+        return KkUi.round(this, fill, radiusDp, strokeColor, strokeDp);
     }
 
     private GradientDrawable makeGradient(int[] colors, int angle, int radiusDp) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
-        g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
-        g.setCornerRadius(dp(radiusDp));
-        return g;
+        if (colors == null || colors.length == 0) return KkUi.round(this, KkUi.ACCENT, radiusDp);
+        return KkUi.gradient(this, colors[0], colors.length > 1 ? colors[colors.length - 1] : colors[0], radiusDp);
     }
 
     private TextView chip(String label) {
-        TextView tv = text(label, 12, 0xFFC7D0F2, false);
+        TextView tv = KkUi.pill(this, label, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setPadding(dp(11), dp(7), dp(11), dp(7));
-        tv.setBackground(makeRound(0xFF1A2350, 10, STROKE, 1));
         tv.setClickable(true);
         return tv;
     }
 
     private TextView primaryBtn(String label) {
-        TextView tv = text(label, 15, Color.WHITE, true);
-        tv.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF5566FF, 0xFF8A5CFF});
-        g.setCornerRadius(dp(14));
-        tv.setBackground(g);
-        tv.setClickable(true);
-        tv.setElevation(dp(2));
+        TextView tv = KkUi.primaryButton(this, label);
+        tv.setElevation(dp(1));
         return tv;
     }
 
     private TextView secondaryBtn(String label) {
-        TextView tv = text(label, 13, 0xFFD5DCFF, true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setBackground(makeRound(0xFF18214A, 12, 0xFF33407A, 1));
-        tv.setClickable(true);
-        return tv;
+        return KkUi.outlineButton(this, label);
     }
 
     private TextView barBtn(String label) {
-        TextView tv = text(label, 18, 0xFFE4E9FF, false);
+        TextView tv = text(label, 18, KkUi.TEXT_SUB, false);
         tv.setGravity(Gravity.CENTER);
+        tv.setBackground(KkUi.ripple(KkUi.round(this, 0x00000000, 99), 0x183482FF));
         tv.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         tv.setClickable(true);
         return tv;

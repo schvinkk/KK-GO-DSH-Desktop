@@ -1,32 +1,32 @@
 {
-  "schema": 1,
-  "updated_at": "2026-12-31T06:06:44Z",
-  "repo": "schvinkk/KK-GO-DSH-Desktop",
-  "desktop": {
-    "version": "3.14.0",
-    "tag": "v3.14.0",
-    "name": "KK Go v3.14.0 · 重启服务不再卡死 + 全弹窗重做 + 手机端离线引擎解压修复",
-    "published_at": "2026-12-30T16:00:15Z",
-    "exe": "KKGo-Setup-3.14.0.exe",
-    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe",
-    "sha256": "635771bbe35c9f047a9ee7006b4a0b724a812e2adea70cc722f988340b356589",
-    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe.sha256",
-    "size": 806487496,
-    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-    "notes": "1. 修复电脑版「重启服务」卡死/误报失败：重启期间显示 Aurora 进度过渡卡片（旋转进度环、阶段提示、已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；重启期间不再导航旧地址。\n2. 电脑版全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、渐变主按钮、日志等宽详情、Enter/Esc 快捷键），覆盖重启确认、防火墙、启动失败、软件更新、内核升级、Node 运行时管理、精选插件、健康中心一键修复等全部场景。\n3. 手机版 2.3.1 真机离线引擎解压组件重写（参考 dsh-Go）：Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、全零页空洞、延迟目录 chmod、staging 原子切换与失败自动清理，修复首次启动「解压条目失败」问题；全部弹窗升级为 KkDialog。\n4. 两端「检查更新」全链路保持可用：GitHub Release + 国内 CDN update.json + Atom 回退，下载后强制 SHA-256 校验。"
-  },
-  "mobile": {
-    "version": "2.3.2",
-    "version_code": 9,
-    "tag": "v3.14.0",
-    "name": "KK Go 手机版 v2.3.2 · 修复本机离线引擎启动失败（缺 /tmp + 缺 dsha-destructive-policy）",
-    "published_at": "2026-12-31T06:06:44Z",
-    "apk": "KKGo-Mobile-2.3.2.apk",
-    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.2.apk",
-    "sha256": "13e39582505e65431f357412f3ca63521ebd6e11f1b781c5603722910e9b2662",
-    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.3.2.apk.sha256",
-    "size": 447076583,
-    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-    "notes": "1. 修复真机本机引擎启动失败（日志：dsh-tools / tools / mcp-resources / session-checkpoint-policy 导入失败）：运行时缺少 dsha-destructive-policy 模块，现已随安装补入兼容模块，DSH 核心插件可正常加载。\n2. 修复 spill-local 启动报 ENOENT /tmp/dsh-spill-XXXXXX：启动前自动补齐 /tmp、/var/tmp、/run 并开放权限。\n3. 修复内置插件注册：仅注册官方核心 bundle（dsh-base / dsh-web-app），自动创建/校准 web profile，不再因缺失的额外插件实体报错。\n4. 引擎标记升级为 v4，旧版安装升级后会一次性自动重新安装运行时，彻底清理旧状态。\n5. 检查更新保持可用：三通道检查 + SHA-256 校验 + 系统安装器覆盖安装。"
-  }
+    "schema":  1,
+    "updated_at":  "2026-12-31T11:08:57Z",
+    "repo":  "schvinkk/KK-GO-DSH-Desktop",
+    "desktop":  {
+                    "version":  "3.14.0",
+                    "tag":  "v3.14.0",
+                    "name":  "KK Go v3.14.0 · 重启服务不再卡死 + 全弹窗重做 + 手机端离线引擎解压修复",
+                    "published_at":  "2026-12-30T16:00:15Z",
+                    "exe":  "KKGo-Setup-3.14.0.exe",
+                    "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe",
+                    "sha256":  "635771bbe35c9f047a9ee7006b4a0b724a812e2adea70cc722f988340b356589",
+                    "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Setup-3.14.0.exe.sha256",
+                    "size":  806487496,
+                    "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
+                    "notes":  "1. 修复电脑版「重启服务」卡死/误报失败：重启期间显示 Aurora 进度过渡卡片（旋转进度环、阶段提示、已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；重启期间不再导航旧地址。\n2. 电脑版全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、渐变主按钮、日志等宽详情、Enter/Esc 快捷键），覆盖重启确认、防火墙、启动失败、软件更新、内核升级、Node 运行时管理、精选插件、健康中心一键修复等全部场景。\n3. 手机版 2.3.1 真机离线引擎解压组件重写（参考 dsh-Go）：Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、全零页空洞、延迟目录 chmod、staging 原子切换与失败自动清理，修复首次启动「解压条目失败」问题；全部弹窗升级为 KkDialog。\n4. 两端「检查更新」全链路保持可用：GitHub Release + 国内 CDN update.json + Atom 回退，下载后强制 SHA-256 校验。"
+                },
+    "mobile":  {
+                   "version":  "2.4.0",
+                   "version_code":  10,
+                   "tag":  "v3.14.0",
+                   "name":  "KK Go 手机版 v2.4.0 · 浅色原生界面重做 + 引擎中心 / 文件管理 / 设置中心",
+                   "published_at":  "2026-12-31T11:08:57Z",
+                   "apk":  "KKGo-Mobile-2.4.0.apk",
+                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.4.0.apk",
+                   "sha256":  "7c60c7e903b9c0563741229e13472099ca464e37bddf0803308e354ab610822c",
+                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.4.0.apk.sha256",
+                   "size":  447125809,
+                   "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
+                   "notes":  "1. 原生界面整体重做：对齐电脑版 3.14 的浅色 HyperOS 风格（#F4F6FA 浅灰底 + 白色圆角卡片 + #3482FF 冰川蓝），全部换用 Canvas 线性图标，彻底移除深色霓虹、emoji 与营销式长文案。\n2. 新的四 Tab 底部导航（对话 / 引擎 / 文件 / 设置）：首页为本机启动卡 + 2x2 快捷入口；对话输入时自动收起底栏。\n3. 新增引擎中心：状态总览、内核/Node/Python/pnpm 版本、DSH 兼容与运行环境、重启引擎、查看日志、运行时自检、清理临时文件、轻量自修复、存储与权限/保活入口、最近日志预览。\n4. 新增原生文件管理：工作区 / 文档 / 手机存储 / 下载四个根目录，路径导航、目录优先排序、新建文件夹、文件详情、文本预览、复制路径、导出到系统下载目录。\n5. 新增设置中心：本机/连接电脑模式卡片、KK Go 浅色主题开关与刷新网页界面、软件更新（检查/下载/SHA-256 校验/系统安装器）、权限与存储、关于与诊断信息。\n6. DSH 网页注入桌面端同款浅色主题 + 手机窄屏适配 + KK Go 品牌（首页图标/标题/侧栏 KK Go PRO，图标用应用图标 data URL，不联网、不改 DSH 逻辑），设置中可关闭主题。\n7. 修复：停止引擎后对话页回到启动页、清理临时文件前要求先停引擎、设置模式卡片高度自适应、更新提示去除符号残留。\n8. 版本 2.4.0 / versionCode 10；本机离线运行时与 2.3.2 保持一致（DSH 0.2.2-rc.1 / Node 24.19.0 / Python 3.12），可直接覆盖安装。"
+               }
 }
