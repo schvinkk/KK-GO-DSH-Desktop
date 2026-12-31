@@ -169,10 +169,10 @@ final class AppUpdateManager {
             for (JSONObject a : list) {
                 String n = a.optString("name", "");
                 Matcher m = APK_NAME.matcher(n);
-                if (m.matches()) {
+                // 同一个 Release 里可能同时存在多个手机版 APK（例如后续补传修复版），必须取版本号最大的那个
+                if (m.matches() && (ver == null || isNewer(m.group(1), ver))) {
                     apk = a;
                     ver = m.group(1);
-                    break;
                 }
             }
             if (apk == null || ver == null) continue;
@@ -232,24 +232,44 @@ final class AppUpdateManager {
         }
         if (html != null) {
             Matcher am = APK_HREF.matcher(html);
-            if (am.find()) {
-                apkRel = am.group(1);
-                ver = am.group(2);
+            while (am.find()) {
+                String cand = am.group(2);
+                if (ver == null || isNewer(cand, ver)) {
+                    apkRel = am.group(1);
+                    ver = cand;
+                }
             }
-            Matcher sm = SHA_HREF.matcher(html);
-            if (sm.find()) shaRel = sm.group(1);
+            if (ver != null) {
+                Matcher sm = SHA_HREF.matcher(html);
+                while (sm.find()) {
+                    if (sm.group(1).contains("KKGo-Mobile-" + ver + ".apk.sha256")) {
+                        shaRel = sm.group(1);
+                        break;
+                    }
+                }
+            }
         }
         if (apkRel == null) {
             // 再试一次 Release 详情页 HTML
             try {
                 String page = httpGet(TAG_PAGE_URL + tag, "text/html", 10000, 15000);
                 Matcher am = APK_HREF.matcher(page);
-                if (am.find()) {
-                    apkRel = am.group(1);
-                    ver = am.group(2);
+                while (am.find()) {
+                    String cand = am.group(2);
+                    if (ver == null || isNewer(cand, ver)) {
+                        apkRel = am.group(1);
+                        ver = cand;
+                    }
                 }
-                Matcher sm = SHA_HREF.matcher(page);
-                if (sm.find()) shaRel = sm.group(1);
+                if (ver != null) {
+                    Matcher sm = SHA_HREF.matcher(page);
+                    while (sm.find()) {
+                        if (sm.group(1).contains("KKGo-Mobile-" + ver + ".apk.sha256")) {
+                            shaRel = sm.group(1);
+                            break;
+                        }
+                    }
+                }
             } catch (Exception ignored) {
             }
         }

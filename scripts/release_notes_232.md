@@ -19,11 +19,12 @@
 3. **内置插件注册修正**：`builtin-plugins.json` 只保留官方核心 bundle（`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`）；`register-builtin-plugins.py` 在无额外插件时也会自动创建/校准 `web profile`，返回 0（已在假 root 环境实测生成正确的 profile manifest）。
 4. **引擎标记升级为 `.kkgo-engine-v4`**：覆盖安装 2.3.1 后首次启动会一次性重新解压安装运行时，并写入兼容模块，避免旧 rootfs 残留导致修复不生效。
 5. 保留：staging 原子安装、KkDialog 弹窗、检查更新三通道 + SHA-256 校验 + 覆盖安装。
+6. 修复「检查更新」同一 Release 存在多个手机版 APK 时误选旧版本的问题：GitHub API 与发布页回退通道均改为选择版本号最高的 APK 及其对应的 `.sha256`。
 
 ## 校验值
 
 - 安装包：`KKGo-Mobile-2.3.2.apk`
 - 大小：447,076,583 字节
-- SHA-256：`662a27ec9b2822ab84da3e7bb43299568091cb13c022e3658b0532c5451c99b2`
+- SHA-256：`13e39582505e65431f357412f3ca63521ebd6e11f1b781c5603722910e9b2662`
 
 > 说明：APK 已完成编译、v3 签名、aapt2/zip 内容校验（含 2.3.2 版本号、`dsha-destructive-policy` 与 `.kkgo-engine-v4` 字符串、内置插件清单）；当前环境 adb 无法连接真机，首次真机启动流程仍需安装后确认。
