@@ -342,6 +342,7 @@ final class LocalEngine {
         if (s == null) return "";
         String out = s.replaceAll("(?i)token=[A-Za-z0-9._~%\\-]+", "token=***");
         out = out.replaceAll("sk-[A-Za-z0-9_\\-]{8,}", "sk-***");
+        out = out.replaceAll("(?i)(bearer\\s+)[A-Za-z0-9._~+\\-/=]{8,}", "$1***");
         return out;
     }
 
@@ -1583,10 +1584,12 @@ final class LocalEngine {
 
     private void log(String line) {
         try {
+            // 全链路脱敏：DSH 启动日志会带 ?token=... 访问凭据，内存日志/界面展示/复制/落盘都不能出现明文
+            String safe = redactSecrets(line);
             String stamp = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date());
             synchronized (tail) {
                 // 本机引擎的阶段日志 / 解压错误也进入 tail：界面「查看引擎日志」与错误弹窗都能看到真正原因
-                tail.append(stamp).append(' ').append(line).append('\n');
+                tail.append(stamp).append(' ').append(safe).append('\n');
                 if (tail.length() > LOG_LIMIT) {
                     tail.delete(0, tail.length() - LOG_LIMIT);
                 }
@@ -1604,7 +1607,7 @@ final class LocalEngine {
                 } catch (Exception ignored) {
                 }
                 try (FileOutputStream fos = new FileOutputStream(logFile, true)) {
-                    fos.write((stamp + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                    fos.write((stamp + " " + safe + "\n").getBytes(StandardCharsets.UTF_8));
                 }
             }
         } catch (Exception ignored) {

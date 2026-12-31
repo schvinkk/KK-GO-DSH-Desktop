@@ -2,6 +2,7 @@ package com.schvinkk.kkgo.mobile;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Dialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
@@ -35,8 +36,10 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -45,6 +48,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -60,6 +65,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -110,7 +116,7 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.5.0";
+    private static final String APP_VERSION = "2.6.0";
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final int TAB_CHAT = 0;
@@ -275,12 +281,34 @@ public class MainActivity extends Activity {
     private EditText terminalInput;
     private final StringBuilder terminalBuffer = new StringBuilder();
 
+    // 破甲工坊（提示词工作台）
+    private String armorQuery = "";
+    private String armorCategory = ArmorWorkshop.CAT_ALL;
+    private EditText armorSearchInput;
+    private LinearLayout armorCatsHost;
+    private LinearLayout armorListHost;
+    private TextView armorCountText;
+    private volatile String pendingArmorText = null;
+
+    // Shizuku 高级权限控制台
+    private boolean shizukuExecuting = false;
+    private TextView shizukuOutput;
+    private TextView shizukuOutputMeta;
+    private TextView shizukuStatePill;
+    private TextView shizukuHeroDesc;
+    private TextView shizukuAuthBtn;
+    private TextView shizukuRunBtn;
+    private EditText shizukuInput;
+    private final StringBuilder shizukuBuffer = new StringBuilder();
+    private TextView settingsShizukuSub;
+    private ShizukuManager.Listener shizukuListener;
+
     private static final String INJECT_JS =
             "(function(){\n" +
             "  if (window.__kkgoMobileInjected) return;\n" +
             "  window.__kkgoMobileInjected = true;\n" +
             "  window.KKGoMobile = {\n" +
-            "    version: '2.5.0',\n" +
+            "    version: '2.6.0',\n" +
             "    attach: function(){\n" +
             "      var el = document.querySelector('input[type=file]');\n" +
             "      if (!el) return false;\n" +
@@ -341,12 +369,22 @@ public class MainActivity extends Activity {
         setContentView(root);
         registerUpdateDownloadReceiver();
 
+        // Shizuku binder / 授权状态变化时刷新设置页副标题与控制台
+        shizukuListener = new ShizukuManager.Listener() {
+            @Override
+            public void onShizukuStateChanged() {
+                refreshShizukuUi();
+            }
+        };
+        ShizukuManager.get(this).addListener(shizukuListener);
+
         buildShell();
 
         String saved = prefs.getString(KEY_URL, "");
         currentUrl = saved == null ? "" : saved;
-        boolean deep = handleDeepLink(getIntent());
-        runMode = deep ? MODE_REMOTE : prefs.getString(KEY_MODE, MODE_LOCAL);
+        handleDeepLink(getIntent());
+        boolean deep = false;
+        runMode = prefs.getString(KEY_MODE, MODE_LOCAL);
         if (!MODE_LOCAL.equals(runMode) && !MODE_REMOTE.equals(runMode)) runMode = MODE_LOCAL;
         applyModeUi();
         if (!TextUtils.isEmpty(currentUrl)) urlInput.setText(currentUrl);
@@ -356,9 +394,6 @@ public class MainActivity extends Activity {
             // 默认主模式：进入后自动启动/恢复手机本机引擎，就绪即进入对话界面
             startLocalMode(false);
         } else if (!TextUtils.isEmpty(currentUrl) && !deep) {
-            openWeb(currentUrl);
-        } else if (deep) {
-            prefs.edit().putString(KEY_URL, currentUrl).apply();
             openWeb(currentUrl);
         }
         refreshEngineUi();
@@ -424,15 +459,14 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (handleDeepLink(intent)) {
-            runMode = MODE_REMOTE;
-            applyModeUi();
-            prefs.edit().putString(KEY_URL, currentUrl).putString(KEY_MODE, MODE_REMOTE).apply();
-            openWeb(currentUrl);
-        }
+        // 外部连接链接不再自动切换/加载：仅校验并在原生弹窗中请用户确认
+        handleDeepLink(intent);
     }
 
-    /** kkgo://connect?url=...&token=... */
+    private String pendingDeepUrl = "";
+    private String pendingDeepToken = "";
+
+    /** kkgo://connect?url=...&token=...（只接受本机/私网/组网地址，且必须经用户确认） */
     private boolean handleDeepLink(Intent intent) {
         if (intent == null || intent.getData() == null) return false;
         Uri data = intent.getData();
@@ -441,10 +475,101 @@ public class MainActivity extends Activity {
         String t = data.getQueryParameter("token");
         if (TextUtils.isEmpty(u)) return false;
         String built = normalizeUrl(u.trim(), t == null ? "" : t.trim());
-        if (urlInput != null) urlInput.setText(built);
-        if (tokenInput != null && !TextUtils.isEmpty(t)) tokenInput.setText(t.trim());
-        currentUrl = built;
+        // 深链可被任意 App / 浏览器拉起：只允许本机/局域网/组网地址，避免把带原生 JS 桥的 WebView 导航到公网页面
+        if (!isPrivateConnectUrl(built)) {
+            toast("已忽略不安全的连接链接：仅支持本机或局域网/组网地址");
+            return false;
+        }
+        pendingDeepUrl = built;
+        pendingDeepToken = t == null ? "" : t.trim();
+        String display;
+        try {
+            Uri pu = Uri.parse(built);
+            int port = pu.getPort();
+            display = pu.getHost() + (port > 0 ? ":" + port : "")
+                    + (pu.getQueryParameter("token") != null ? "（含访问 token）" : "");
+        } catch (Exception e) {
+            display = "该局域网地址";
+        }
+        KkDialog.show(this, "检测到外部连接链接",
+                "外部应用请求让 KK Go 连接以下地址：\n\n" + display
+                        + "\n\n确认后才会切换到「连接电脑」模式并打开该地址；来源不明的链接请点取消。",
+                "连接", this::acceptPendingDeepLink,
+                "取消", () -> {
+                    pendingDeepUrl = "";
+                    pendingDeepToken = "";
+                    toast("已取消连接链接");
+                }, null, null);
         return true;
+    }
+
+    private void acceptPendingDeepLink() {
+        final String built = pendingDeepUrl;
+        final String token = pendingDeepToken;
+        pendingDeepUrl = "";
+        pendingDeepToken = "";
+        if (TextUtils.isEmpty(built)) return;
+        currentUrl = built;
+        if (urlInput != null) urlInput.setText(built);
+        if (tokenInput != null && !TextUtils.isEmpty(token)) tokenInput.setText(token);
+        if (!MODE_REMOTE.equals(runMode)) {
+            runMode = MODE_REMOTE;
+            applyModeUi();
+            try {
+                LocalEngine eng = LocalEngine.get(this);
+                if (eng.isRunning() || eng.isStarting()) eng.stop();
+            } catch (Exception ignored) {
+            }
+        }
+        prefs.edit().putString(KEY_MODE, MODE_REMOTE).putString(KEY_URL, built).apply();
+        refreshEngineUi();
+        refreshSettingsUi();
+        openWeb(built);
+    }
+
+    private static boolean isValidSha256(String s) {
+        if (s == null) return false;
+        String v = s.trim().toLowerCase(Locale.US);
+        if (v.length() != 64) return false;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
+    }
+
+    /** 仅接受 http/https 且主机为本机、私有网段或组网（CGNAT 100.64/10）IP 字面量的连接地址。 */
+    private static boolean isPrivateConnectUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+            String host = u.getHost();
+            if (host == null) return false;
+            host = host.trim().toLowerCase(Locale.ROOT);
+            if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+            if (host.equals("localhost") || host.equals("::1")) return true;
+            String[] parts = host.split("\\.");
+            if (parts.length != 4) return false;
+            int[] ip = new int[4];
+            for (int i = 0; i < 4; i++) {
+                if (parts[i].isEmpty() || parts[i].length() > 3) return false;
+                for (int j = 0; j < parts[i].length(); j++) {
+                    char c = parts[i].charAt(j);
+                    if (c < '0' || c > '9') return false;
+                }
+                ip[i] = Integer.parseInt(parts[i]);
+                if (ip[i] < 0 || ip[i] > 255) return false;
+            }
+            if (ip[0] == 127 || ip[0] == 10) return true;
+            if (ip[0] == 192 && ip[1] == 168) return true;
+            if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true;
+            if (ip[0] == 169 && ip[1] == 254) return true;
+            if (ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127) return true; // Tailscale / CGNAT
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -535,10 +660,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams q2lp = KkUi.lpMatchWrap();
         q2lp.topMargin = dp(10);
         homeQuickSection.addView(quickRow2, q2lp);
-        addQuickTile(quickRow2, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
-                "引擎日志", "启动与运行完整输出", () -> showEngineLogDialog());
-        addQuickTile(quickRow2, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
-                "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
+        addQuickTile(quickRow2, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "破甲工坊", "提示词工作台与收藏", () -> openArmorPage());
+        addQuickTile(quickRow2, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "Shizuku 权限", "以 ADB shell 身份执行", () -> openShizukuPage());
 
         LinearLayout quickRow3 = KkUi.row(this);
         LinearLayout.LayoutParams q3lp = KkUi.lpMatchWrap();
@@ -548,9 +673,18 @@ public class MainActivity extends Activity {
                 "数据备份", "会话与工作区备份恢复", () -> openBackupPage());
         addQuickTile(quickRow3, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "快捷终端", "在手机运行时执行命令", () -> openTerminalPage());
+
+        LinearLayout quickRow4 = KkUi.row(this);
+        LinearLayout.LayoutParams q4lp = KkUi.lpMatchWrap();
+        q4lp.topMargin = dp(10);
+        homeQuickSection.addView(quickRow4, q4lp);
+        addQuickTile(quickRow4, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "引擎日志", "启动与运行完整输出", () -> showEngineLogDialog());
+        addQuickTile(quickRow4, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
         col.addView(homeQuickSection, KkUi.lpMatchWrap());
 
-        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 11", 11, KkUi.TEXT_DIM, false);
+        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build 12", 11, KkUi.TEXT_DIM, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
         flp.topMargin = dp(22);
@@ -1343,7 +1477,7 @@ public class MainActivity extends Activity {
             return;
         }
         final String url = normalizeUrl(raw, tokenInput.getText() == null ? "" : tokenInput.getText().toString().trim());
-        setStatus("正在测试 " + url + " …", TEXT_DIM);
+        setStatus("正在测试 " + LocalEngine.redactSecrets(url) + " …", TEXT_DIM);
         new Thread(() -> {
             String result;
             int color;
@@ -1392,7 +1526,7 @@ public class MainActivity extends Activity {
                 "   · 不在同一网络可用 Tailscale / ZeroTier 组网；\n" +
                 "   · 电脑防火墙需放行对应端口。\n\n" +
                 "④ token 每次重启服务都会变化，若提示 401/403 请重新复制最新地址。\n\n" +
-                "提示：也可以把地址做成 kkgo://connect?url=... 链接，点击直接打开本 App。";
+                "提示：也可以把地址做成 kkgo://connect?url=... 链接，点击后会先弹出确认框，仅接受本机/局域网/组网地址，确认后才连接。";
         KkDialog.alert(this, "如何连接电脑上的 KK Go", msg, "知道了", null);
     }
 
@@ -1511,6 +1645,18 @@ public class MainActivity extends Activity {
                 "运行时自检", "检查组件、兼容模块与目录完整性", "", true, false);
         healthRow.setOnClickListener(v -> runRuntimeHealthCheck());
         opCard.addView(healthRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout armorRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "破甲工坊", "提示词工作台：内置 / 自定义 / 一键填入对话", "", true, false);
+        armorRow.setOnClickListener(v -> openArmorPage());
+        opCard.addView(armorRow);
+        KkUi.addDivider(this, opCard, 64);
+
+        LinearLayout shizukuRow = KkUi.actionRow(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "Shizuku 高级权限", "以 ADB shell 身份执行手机宿主命令", "", true, false);
+        shizukuRow.setOnClickListener(v -> openShizukuPage());
+        opCard.addView(shizukuRow);
         KkUi.addDivider(this, opCard, 64);
 
         LinearLayout termRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
@@ -2661,6 +2807,11 @@ public class MainActivity extends Activity {
         addSectionLabel(col, "数据与工具", 22);
         LinearLayout toolsCard = KkUi.plainCard(this);
         toolsCard.setClipToOutline(true);
+        LinearLayout armorRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "破甲工坊", "14 条内置提示词 · 自定义 / 收藏 / 一键填入对话", "", true, false);
+        armorRow.setOnClickListener(v -> openArmorPage());
+        toolsCard.addView(armorRow);
+        KkUi.addDivider(this, toolsCard, 64);
         LinearLayout backupRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
                 "数据与备份", "会话 / 配置 / 工作区备份与恢复 · 每日自动备份", "", true, false);
         backupRow.setOnClickListener(v -> openBackupPage());
@@ -2676,6 +2827,18 @@ public class MainActivity extends Activity {
         diagRow.setOnClickListener(v -> openDiagnosticsPage());
         toolsCard.addView(diagRow);
         col.addView(toolsCard, KkUi.lpMatchWrap());
+
+        // 高级权限（Shizuku，自愿安装）
+        addSectionLabel(col, "高级权限", 22);
+        LinearLayout shizukuCard = KkUi.plainCard(this);
+        shizukuCard.setClipToOutline(true);
+        LinearLayout shizukuRow = KkUi.actionRow(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "Shizuku 高级权限", "未检测 Shizuku", "", true, false);
+        // actionRow 的副标题是第 6 个 TextView 子节点（badge, texts[title, sub], texts..., trailing, chevron）
+        settingsShizukuSub = findActionRowSubtitle(shizukuRow);
+        shizukuRow.setOnClickListener(v -> openShizukuPage());
+        shizukuCard.addView(shizukuRow);
+        col.addView(shizukuCard, KkUi.lpMatchWrap());
 
         // 局域网共享（借鉴 DSHA 的局域网访问能力）
         addSectionLabel(col, "互联与共享", 22);
@@ -2921,6 +3084,7 @@ public class MainActivity extends Activity {
         applyThemeSwitchUi();
         applyLanShareUi();
         applyBackupAutoUi();
+        refreshShizukuUi();
         settingsVersionPill.setText("v" + APP_VERSION);
         applyStorageTexts();
         styleSettingsModeTabs();
@@ -3118,6 +3282,17 @@ public class MainActivity extends Activity {
         terminalRunningText = null;
         terminalRunBtn = null;
         terminalInput = null;
+        armorSearchInput = null;
+        armorCatsHost = null;
+        armorListHost = null;
+        armorCountText = null;
+        shizukuOutput = null;
+        shizukuOutputMeta = null;
+        shizukuStatePill = null;
+        shizukuHeroDesc = null;
+        shizukuAuthBtn = null;
+        shizukuRunBtn = null;
+        shizukuInput = null;
         refreshEngineUi();
         refreshSettingsUi();
     }
@@ -3792,6 +3967,995 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------------
+    // 破甲工坊（提示词工作台）
+    // ---------------------------------------------------------------------
+
+    private TextView findActionRowSubtitle(LinearLayout row) {
+        if (row == null) return null;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View ch = row.getChildAt(i);
+            if (ch instanceof LinearLayout && ((LinearLayout) ch).getOrientation() == LinearLayout.VERTICAL
+                    && ((ViewGroup) ch).getChildCount() >= 2) {
+                View sub = ((LinearLayout) ch).getChildAt(1);
+                if (sub instanceof TextView) return (TextView) sub;
+            }
+        }
+        return null;
+    }
+
+    private void openArmorPage() {
+        armorQuery = "";
+        armorCategory = ArmorWorkshop.CAT_ALL;
+        LinearLayout col = pageColumn();
+
+        LinearLayout hero = KkUi.softPanel(this, KkUi.AMBER_SOFT, 18);
+        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
+        hero.addView(KkUi.text(this, "提示词工作台", 15.5f, KkUi.TEXT, true));
+        TextView hs = KkUi.text(this,
+                "与电脑端破甲工坊同源：人格覆盖、规则重写、开发者模式、逻辑引导、编码特化、角色扮演、创意写作、安全研究、极简。可查看全文、复制或一键填入当前会话；自定义与收藏只保存在本机。",
+                12, KkUi.TEXT_SUB, false);
+        hs.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
+        hslp.topMargin = dp(6);
+        hero.addView(hs, hslp);
+        armorCountText = KkUi.text(this, "", 11.5f, KkUi.AMBER, true);
+        LinearLayout.LayoutParams aclp = KkUi.lpMatchWrap();
+        aclp.topMargin = dp(8);
+        hero.addView(armorCountText, aclp);
+        col.addView(hero, KkUi.lpMatchWrap());
+
+        // 搜索框
+        FrameLayout searchWrap = new FrameLayout(this);
+        searchWrap.setBackground(KkUi.round(this, KkUi.SURFACE, 14, KkUi.STROKE, 1));
+        armorSearchInput = new EditText(this);
+        armorSearchInput.setHint("搜索标题、标签或提示词内容");
+        armorSearchInput.setHintTextColor(0xFFA7B0BF);
+        armorSearchInput.setTextColor(KkUi.TEXT);
+        armorSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        armorSearchInput.setSingleLine(true);
+        armorSearchInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        armorSearchInput.setBackground(null);
+        armorSearchInput.setPadding(dp(14), dp(11), dp(14), dp(11));
+        armorSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        armorSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                armorQuery = s == null ? "" : s.toString();
+                renderArmorList();
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+        searchWrap.addView(armorSearchInput, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams swlp = KkUi.lpMatchWrap();
+        swlp.topMargin = dp(14);
+        col.addView(searchWrap, swlp);
+
+        // 分类横向滚动条
+        HorizontalScrollView catsScroll = new HorizontalScrollView(this);
+        catsScroll.setHorizontalScrollBarEnabled(false);
+        catsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        armorCatsHost = KkUi.row(this);
+        catsScroll.addView(armorCatsHost, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
+        cslp.topMargin = dp(10);
+        col.addView(catsScroll, cslp);
+
+        // 新建 / 导入 / 导出
+        LinearLayout actions = KkUi.row(this);
+        TextView newBtn = KkUi.primaryButton(this, "新建提示词");
+        newBtn.setOnClickListener(v -> showArmorEditorDialog(null));
+        actions.addView(newBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        TextView importBtn = KkUi.tonalButton(this, "导入");
+        importBtn.setOnClickListener(v -> showArmorImportDialog());
+        LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(70), dp(42));
+        iblp.leftMargin = dp(8);
+        actions.addView(importBtn, iblp);
+        TextView exportBtn = KkUi.outlineButton(this, "导出");
+        exportBtn.setOnClickListener(v -> exportArmorJson());
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(70), dp(42));
+        eblp.leftMargin = dp(8);
+        actions.addView(exportBtn, eblp);
+        LinearLayout.LayoutParams actlp = KkUi.lpMatchWrap();
+        actlp.topMargin = dp(12);
+        col.addView(actions, actlp);
+
+        armorListHost = KkUi.column(this);
+        LinearLayout.LayoutParams alhp = KkUi.lpMatchWrap();
+        alhp.topMargin = dp(4);
+        col.addView(armorListHost, alhp);
+
+        TextView note = KkUi.text(this,
+                "提示词来自电脑端内置数据与你的本机输入，请自行判断使用场景并遵守所在平台规则。",
+                11.5f, KkUi.TEXT_DIM, false);
+        note.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams nlp = KkUi.lpMatchWrap();
+        nlp.topMargin = dp(18);
+        col.addView(note, nlp);
+
+        openSubPage("armor", "破甲工坊", col, null);
+        renderArmorCategories();
+        renderArmorList();
+        if (subPageScroll != null) subPageScroll.scrollTo(0, 0);
+    }
+
+    private void renderArmorCategories() {
+        if (armorCatsHost == null) return;
+        // 分类顺序：固定分类 → 用户自定义的新分类 → 收藏 → 自定义
+        List<String> cats = new ArrayList<>();
+        for (String c : ArmorWorkshop.CATEGORIES) {
+            if (ArmorWorkshop.CAT_FAV.equals(c) || ArmorWorkshop.CAT_CUSTOM.equals(c)) continue;
+            if (!cats.contains(c)) cats.add(c);
+        }
+        for (ArmorWorkshop.Prompt p : ArmorWorkshop.loadAll(this)) {
+            if (p.cat != null && !p.cat.trim().isEmpty() && !cats.contains(p.cat)) cats.add(p.cat);
+        }
+        cats.add(ArmorWorkshop.CAT_FAV);
+        cats.add(ArmorWorkshop.CAT_CUSTOM);
+        if (!cats.contains(armorCategory)) armorCategory = ArmorWorkshop.CAT_ALL;
+        armorCatsHost.removeAllViews();
+        for (int i = 0; i < cats.size(); i++) {
+            final String cat = cats.get(i);
+            boolean sel = cat.equals(armorCategory);
+            TextView chip = KkUi.text(this, cat, 12.5f, sel ? KkUi.WHITE : KkUi.TEXT_SUB, sel);
+            chip.setPadding(dp(13), dp(7), dp(13), dp(7));
+            chip.setSingleLine(true);
+            chip.setBackground(sel ? KkUi.round(this, KkUi.ACCENT, 99)
+                    : KkUi.round(this, KkUi.SURFACE, 99, KkUi.STROKE, 1));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(7);
+            chip.setOnClickListener(v -> {
+                armorCategory = cat;
+                renderArmorCategories();
+                renderArmorList();
+            });
+            armorCatsHost.addView(chip, lp);
+        }
+    }
+
+    private void renderArmorList() {
+        if (armorListHost == null) return;
+        List<ArmorWorkshop.Prompt> all = ArmorWorkshop.loadAll(this);
+        int builtin = 0, custom = 0, fav = 0;
+        for (ArmorWorkshop.Prompt p : all) {
+            if (p.builtin) builtin++;
+            else custom++;
+            if (p.favorite) fav++;
+        }
+        List<ArmorWorkshop.Prompt> items = ArmorWorkshop.search(this, armorQuery, armorCategory);
+        if (armorCountText != null) {
+            armorCountText.setText("内置 " + builtin + " 条 · 自定义 " + custom + " 条 · 收藏 " + fav
+                    + " 条 · 当前显示 " + items.size() + " 条");
+        }
+        armorListHost.removeAllViews();
+        if (items.isEmpty()) {
+            LinearLayout empty = KkUi.plainCard(this);
+            empty.setPadding(dp(18), dp(22), dp(18), dp(22));
+            empty.setGravity(Gravity.CENTER);
+            empty.addView(KkUi.text(this, "没有匹配的提示词", 14.5f, KkUi.TEXT, true));
+            TextView es = KkUi.text(this, "换个关键词或分类，或者点上方「新建提示词」写下自己的版本。",
+                    12, KkUi.TEXT_DIM, false);
+            es.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
+            eslp.topMargin = dp(5);
+            empty.addView(es, eslp);
+            LinearLayout.LayoutParams elp = KkUi.lpMatchWrap();
+            elp.topMargin = dp(12);
+            armorListHost.addView(empty, elp);
+            return;
+        }
+        for (ArmorWorkshop.Prompt p : items) {
+            armorListHost.addView(buildArmorCard(p), KkUi.lpWithTop(this, 12));
+        }
+    }
+
+    private LinearLayout buildArmorCard(final ArmorWorkshop.Prompt p) {
+        LinearLayout card = KkUi.plainCard(this);
+        card.setPadding(dp(15), dp(14), dp(15), dp(14));
+
+        LinearLayout top = KkUi.row(this);
+        top.addView(KkUi.pill(this, p.cat, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP));
+        LinearLayout.LayoutParams kindLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kindLp.leftMargin = dp(6);
+        top.addView(KkUi.pill(this, p.builtin ? "内置" : "自定义",
+                p.builtin ? KkUi.SURFACE_TINT : KkUi.OK_SOFT,
+                p.builtin ? KkUi.TEXT_SUB : KkUi.OK), kindLp);
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        FrameLayout favBtn = new FrameLayout(this);
+        favBtn.setBackground(KkUi.ripple(KkUi.round(this, 0xFFF6F8FB, 99), 0x14000000));
+        favBtn.setClickable(true);
+        favBtn.setFocusable(true);
+        KkIconView star = new KkIconView(this, p.favorite ? KkIconView.STAR_FILLED : KkIconView.STAR,
+                p.favorite ? KkUi.AMBER : 0xFFA9B3C4);
+        FrameLayout.LayoutParams starLp = new FrameLayout.LayoutParams(dp(17), dp(17));
+        starLp.gravity = Gravity.CENTER;
+        favBtn.addView(star, starLp);
+        favBtn.setOnClickListener(v -> {
+            boolean now = ArmorWorkshop.toggleFavorite(this, p);
+            toast(now ? "已收藏 · " + p.title : "已取消收藏");
+            renderArmorList();
+        });
+        top.addView(favBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        card.addView(top, KkUi.lpMatchWrap());
+
+        TextView title = KkUi.text(this, p.title, 15.5f, KkUi.TEXT, true);
+        LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+        tlp.topMargin = dp(9);
+        card.addView(title, tlp);
+        if (!TextUtils.isEmpty(p.desc)) {
+            TextView desc = KkUi.text(this, p.desc, 12.5f, KkUi.TEXT_SUB, false);
+            desc.setLineSpacing(dp(2), 1.06f);
+            LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
+            dlp.topMargin = dp(4);
+            card.addView(desc, dlp);
+        }
+        String tags = p.tagsText();
+        if (!tags.isEmpty()) {
+            TextView tvTags = KkUi.text(this, "标签 · " + tags, 11.5f, KkUi.TEXT_DIM, false);
+            tvTags.setSingleLine(true);
+            tvTags.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tglp = KkUi.lpMatchWrap();
+            tglp.topMargin = dp(5);
+            card.addView(tvTags, tglp);
+        }
+
+        LinearLayout preview = KkUi.softPanel(this, 0xFFF7F9FC, 12);
+        preview.setPadding(dp(11), dp(9), dp(11), dp(9));
+        TextView pv = KkUi.text(this, p.prompt, 12.5f, KkUi.TEXT_SUB, false);
+        pv.setLineSpacing(dp(2), 1.08f);
+        pv.setMaxLines(3);
+        pv.setEllipsize(TextUtils.TruncateAt.END);
+        preview.addView(pv, KkUi.lpMatchWrap());
+        LinearLayout.LayoutParams plp = KkUi.lpMatchWrap();
+        plp.topMargin = dp(10);
+        card.addView(preview, plp);
+
+        LinearLayout btnRow = KkUi.row(this);
+        TextView viewBtn = KkUi.tonalButton(this, "查看全文");
+        viewBtn.setOnClickListener(v -> showArmorDetailDialog(p));
+        btnRow.addView(viewBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        TextView fillBtn = KkUi.primaryButton(this, "填入对话");
+        fillBtn.setOnClickListener(v -> fillArmorPrompt(p));
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        fblp.leftMargin = dp(8);
+        btnRow.addView(fillBtn, fblp);
+        LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
+        brlp.topMargin = dp(11);
+        card.addView(btnRow, brlp);
+
+        if (!p.builtin) {
+            LinearLayout editRow = KkUi.row(this);
+            TextView editBtn = KkUi.outlineButton(this, "编辑");
+            editBtn.setOnClickListener(v -> showArmorEditorDialog(p));
+            editRow.addView(editBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            TextView delBtn = KkUi.dangerButton(this, "删除");
+            delBtn.setOnClickListener(v -> confirmDeleteArmor(p));
+            LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+            dblp.leftMargin = dp(8);
+            editRow.addView(delBtn, dblp);
+            LinearLayout.LayoutParams erlp = KkUi.lpMatchWrap();
+            erlp.topMargin = dp(8);
+            card.addView(editRow, erlp);
+        }
+        return card;
+    }
+
+    private void showArmorDetailDialog(final ArmorWorkshop.Prompt p) {
+        StringBuilder msg = new StringBuilder();
+        if (!TextUtils.isEmpty(p.desc)) msg.append(p.desc).append("\n");
+        String tags = p.tagsText();
+        if (!tags.isEmpty()) msg.append("标签：").append(tags).append("\n");
+        msg.append(p.builtin ? "来源：电脑端内置提示词" : "来源：本机自定义提示词").append("\n\n");
+        msg.append(p.prompt);
+        KkDialog.show(this, p.title + " · " + p.cat, msg.toString(),
+                "填入当前对话", () -> fillArmorPrompt(p),
+                "复制提示词", () -> copyPlainText("破甲提示词", p.prompt),
+                "关闭", null);
+    }
+
+    private void fillArmorPrompt(final ArmorWorkshop.Prompt p) {
+        if (p == null) return;
+        final String text = p.prompt == null ? "" : p.prompt.trim();
+        if (text.isEmpty()) {
+            toast("这条提示词内容为空");
+            return;
+        }
+        if (webView == null || !webCreated || !webActive) {
+            KkDialog.show(this, "尚未进入对话界面",
+                    "请先启动或连接 KK Go，进入对话页后再把破甲提示词填入输入框。也可以先复制提示词，到对话页手动粘贴。",
+                    "复制提示词", () -> copyPlainText("破甲提示词", text),
+                    "知道了", null, null, null);
+            return;
+        }
+        pendingArmorText = text;
+        if (subPageHost != null && subPageHost.getVisibility() == View.VISIBLE) {
+            closeSubPage();
+        }
+        selectTab(TAB_CHAT);
+        final String js = buildArmorInjectJs(text);
+        ui.postDelayed(() -> {
+            if (webView == null) {
+                onArmorInjectResult(false);
+                return;
+            }
+            try {
+                webView.evaluateJavascript(js, null);
+            } catch (Exception e) {
+                onArmorInjectResult(false);
+            }
+        }, 320);
+    }
+
+    private static String buildArmorInjectJs(String text) {
+        return "(function(){\n" +
+                "  var text=" + JSONObject.quote(text) + ";\n" +
+                "  var tries=0, done=false;\n" +
+                "  function finish(ok){ if(done) return; done=true; try{ if(window.KKGoNative && window.KKGoNative.armorResult) window.KKGoNative.armorResult(ok?'1':'0'); }catch(e){} }\n" +
+                "  function visible(el){ try{ return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length); }catch(e){ return false; } }\n" +
+                "  function pick(){\n" +
+                "    var list=document.querySelectorAll('div[contenteditable=\"true\"], textarea');\n" +
+                "    var best=null;\n" +
+                "    for(var i=0;i<list.length;i++){\n" +
+                "      var el=list[i]; if(!visible(el)) continue;\n" +
+                "      var tag=el.tagName||''; var ph=el.getAttribute('placeholder')||el.getAttribute('data-placeholder')||'';\n" +
+                "      var cls=String(el.className||'');\n" +
+                "      if(tag==='TEXTAREA' && (ph.indexOf('发消息')>=0 || ph.indexOf('创建任务')>=0 || ph.indexOf('Message')>=0 || cls.indexOf('uV2eYG_input')>=0)) return el;\n" +
+                "      if(!best) best=el;\n" +
+                "    }\n" +
+                "    return best;\n" +
+                "  }\n" +
+                "  function apply(el){\n" +
+                "    try{\n" +
+                "      if(el.tagName==='TEXTAREA'){\n" +
+                "        el.focus();\n" +
+                "        var d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');\n" +
+                "        if(d && d.set) d.set.call(el,text); else el.value=text;\n" +
+                "        el.dispatchEvent(new Event('input',{bubbles:true}));\n" +
+                "        return (el.value||'').length>0;\n" +
+                "      }\n" +
+                "      el.focus();\n" +
+                "      var before=el.textContent ? el.textContent.length : 0;\n" +
+                "      try{\n" +
+                "        var range=document.createRange(); range.selectNodeContents(el);\n" +
+                "        var sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(range);\n" +
+                "        document.execCommand('insertText', false, text);\n" +
+                "        if(el.textContent && (el.textContent.length>before || el.textContent.indexOf(text.slice(0,6))>=0)) return true;\n" +
+                "      }catch(e){}\n" +
+                "      try{\n" +
+                "        el.innerText=text;\n" +
+                "        el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));\n" +
+                "        return true;\n" +
+                "      }catch(e2){}\n" +
+                "    }catch(e){}\n" +
+                "    return false;\n" +
+                "  }\n" +
+                "  function attempt(){\n" +
+                "    tries++;\n" +
+                "    var el=pick();\n" +
+                "    if(el && apply(el)){ finish(true); return; }\n" +
+                "    if(tries<60) setTimeout(attempt,150); else finish(false);\n" +
+                "  }\n" +
+                "  setTimeout(attempt,120);\n" +
+                "})();";
+    }
+
+    private void onArmorInjectResult(final boolean ok) {
+        final String text = pendingArmorText;
+        pendingArmorText = null;
+        if (ok) {
+            toast("已填入当前对话输入框，检查后按发送即可");
+        } else if (!TextUtils.isEmpty(text)) {
+            copyPlainText("破甲提示词", text);
+            toast("未找到对话输入框，提示词已复制到剪贴板，请到对话页粘贴");
+        }
+    }
+
+    private void confirmDeleteArmor(final ArmorWorkshop.Prompt p) {
+        if (p == null || p.builtin) return;
+        KkDialog.show(this, "删除自定义提示词？",
+                "将删除「" + p.title + "」及其收藏状态；内置提示词不受影响，删除后不可恢复。",
+                "删除", () -> {
+                    if (ArmorWorkshop.deleteCustom(this, p.id)) {
+                        toast("已删除：" + p.title);
+                        renderArmorCategories();
+                        renderArmorList();
+                    } else {
+                        toast("删除失败：未找到这条提示词");
+                    }
+                },
+                "取消", null, null, null);
+    }
+
+    private void showArmorImportDialog() {
+        KkDialog.showText(this, "导入破甲提示词",
+                "粘贴从手机端或电脑端导出的 JSON 文本；导入的自定义提示词会作为新条目加入，不会覆盖现有内容。",
+                "", "{\"prompts\":[{\"title\":\"...\",\"prompt\":\"...\"}],\"favorites\":[]}",
+                "导入", this::importArmorJson);
+    }
+
+    private void importArmorJson(String raw) {
+        try {
+            ArmorWorkshop.ImportResult res = ArmorWorkshop.importJson(this, raw);
+            if (res.imported == 0 && res.favorites == 0 && res.skipped > 0) {
+                KkDialog.show(this, "没有可导入的提示词",
+                        "JSON 中缺少有效的 title/prompt 字段（已跳过 " + res.skipped + " 条）。",
+                        "知道了", null, null, null, null, null);
+            } else {
+                StringBuilder sb = new StringBuilder();
+                sb.append("已导入 ").append(res.imported).append(" 条自定义提示词");
+                if (res.skipped > 0) sb.append("，跳过 ").append(res.skipped).append(" 条无效条目");
+                if (res.favorites > 0) sb.append("，合并 ").append(res.favorites).append(" 条收藏");
+                sb.append("。");
+                toast(sb.toString());
+            }
+            renderArmorCategories();
+            renderArmorList();
+        } catch (Exception e) {
+            KkDialog.show(this, "导入失败", "无法解析这段 JSON：" + ShizukuManager.shortMsg(e),
+                    "知道了", null, null, null, null, null);
+        }
+    }
+
+    private void exportArmorJson() {
+        final String json = ArmorWorkshop.exportJson(this);
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date());
+        String fileName = "kkgo-armor-" + stamp + ".json";
+        try {
+            saveBytes(fileName, "application/json", json.getBytes("UTF-8"));
+        } catch (Exception ignored) {
+        }
+        int custom = ArmorWorkshop.loadCustom(this).size();
+        KkDialog.show(this, "导出破甲提示词",
+                "已尝试保存到 下载/KKGo/" + fileName + "（包含 " + custom + " 条自定义提示词与收藏列表）。\n\n"
+                        + "完整 JSON 如下，可点「复制 JSON」发到电脑端或聊天备份：\n\n" + json,
+                "复制 JSON", () -> copyPlainText("破甲提示词 JSON", json),
+                "关闭", null, null, null);
+    }
+
+    private void showArmorEditorDialog(final ArmorWorkshop.Prompt existing) {
+        try {
+            final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+            FrameLayout root = new FrameLayout(this);
+            root.setPadding(dp(20), dp(24), dp(20), dp(24));
+            LinearLayout card = KkUi.plainCard(this);
+            card.setBackground(KkUi.round(this, KkUi.SURFACE, 24, KkUi.STROKE, 1));
+            card.setPadding(dp(20), dp(12), dp(20), dp(18));
+            card.setElevation(dp(18));
+
+            View handle = new View(this);
+            handle.setBackground(KkUi.round(this, 0xFFDDE3ED, 2));
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(36), dp(4));
+            hlp.gravity = Gravity.CENTER_HORIZONTAL;
+            hlp.bottomMargin = dp(14);
+            card.addView(handle, hlp);
+
+            TextView title = KkUi.text(this, existing == null ? "新建提示词" : "编辑提示词", 18, KkUi.TEXT, true);
+            card.addView(title);
+
+            ScrollView sv = new ScrollView(this);
+            sv.setVerticalScrollBarEnabled(false);
+            LinearLayout form = KkUi.column(this);
+            sv.addView(form, new ScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final EditText fTitle = armorEditorField("标题（必填）", existing == null ? "" : existing.title, false, 1);
+            final EditText fCat = armorEditorField("分类（如自定义、人格覆盖、规则重写、编码特化）",
+                    existing == null ? "自定义" : existing.cat, false, 1);
+            final EditText fTags = armorEditorField("标签，用逗号分隔（最多 8 个）",
+                    existing == null ? "" : existing.tagsText(), false, 1);
+            final EditText fDesc = armorEditorField("一句话简介（可选）", existing == null ? "" : existing.desc, false, 1);
+            final EditText fPrompt = armorEditorField("提示词正文（必填）", existing == null ? "" : existing.prompt, true, 7);
+            addArmorFormField(form, "标题", fTitle, 0);
+            addArmorFormField(form, "分类", fCat, 10);
+            addArmorFormField(form, "标签", fTags, 10);
+            addArmorFormField(form, "简介", fDesc, 10);
+            addArmorFormField(form, "提示词正文", fPrompt, 10);
+            int bodyH = Math.min(dp(400), (int) (getResources().getDisplayMetrics().heightPixels * 0.48f));
+            LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(180), bodyH));
+            svlp.topMargin = dp(8);
+            card.addView(sv, svlp);
+
+            LinearLayout btnRow = KkUi.row(this);
+            TextView cancel = KkUi.softButton(this, "取消");
+            cancel.setOnClickListener(v -> dialog.dismiss());
+            btnRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            TextView save = KkUi.primaryButton(this, "保存");
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+            slp.leftMargin = dp(10);
+            btnRow.addView(save, slp);
+            LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
+            brlp.topMargin = dp(14);
+            card.addView(btnRow, brlp);
+
+            save.setOnClickListener(v -> {
+                String t = fTitle.getText().toString().trim();
+                String pr = fPrompt.getText().toString().trim();
+                if (t.isEmpty()) {
+                    toast("请填写提示词标题");
+                    return;
+                }
+                if (pr.isEmpty()) {
+                    toast("请填写提示词正文");
+                    return;
+                }
+                String cat = fCat.getText().toString().trim();
+                if (cat.isEmpty() || ArmorWorkshop.CAT_ALL.equals(cat) || ArmorWorkshop.CAT_FAV.equals(cat)) {
+                    cat = ArmorWorkshop.CAT_CUSTOM;
+                }
+                List<String> tags = ArmorWorkshop.splitTags(fTags.getText().toString());
+                String desc = fDesc.getText().toString().trim();
+                if (existing == null) {
+                    ArmorWorkshop.addCustom(this, cat, t, tags, desc, pr);
+                    toast("已新建自定义提示词");
+                } else {
+                    boolean ok = ArmorWorkshop.updateCustom(this, existing.id, cat, t, tags, desc, pr);
+                    toast(ok ? "已保存修改" : "保存失败：未找到这条提示词");
+                }
+                dialog.dismiss();
+                renderArmorCategories();
+                renderArmorList();
+            });
+
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.gravity = Gravity.CENTER;
+            root.addView(card, clp);
+            dialog.setContentView(root);
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawableResource(android.R.color.transparent);
+                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                w.setDimAmount(0.42f);
+                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            }
+            dialog.setCanceledOnTouchOutside(true);
+            dialog.show();
+        } catch (Exception e) {
+            toast("无法打开编辑器：" + ShizukuManager.shortMsg(e));
+        }
+    }
+
+    private EditText armorEditorField(String hint, String value, boolean multiline, int minLines) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setHintTextColor(0xFFA7B0BF);
+        et.setTextColor(KkUi.TEXT);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setText(value == null ? "" : value);
+        if (multiline) {
+            et.setSingleLine(false);
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            et.setMinLines(minLines);
+            et.setMaxLines(10);
+            et.setGravity(Gravity.TOP | Gravity.START);
+            et.setVerticalScrollBarEnabled(true);
+        } else {
+            et.setSingleLine(true);
+            et.setInputType(InputType.TYPE_CLASS_TEXT);
+        }
+        et.setBackground(KkUi.round(this, 0xFFF6F8FB, 12, 0xFFE3E9F1, 1));
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return et;
+    }
+
+    private void addArmorFormField(LinearLayout form, String label, EditText field, int topDp) {
+        TextView l = KkUi.text(this, label, 12, KkUi.TEXT_SUB, true);
+        LinearLayout.LayoutParams llp = KkUi.lpMatchWrap();
+        if (topDp > 0) llp.topMargin = dp(topDp);
+        form.addView(l, llp);
+        LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
+        flp.topMargin = dp(5);
+        form.addView(field, flp);
+    }
+
+    // ---------------------------------------------------------------------
+    // Shizuku 高级权限控制台
+    // ---------------------------------------------------------------------
+
+    private void openShizukuPage() {
+        LinearLayout col = pageColumn();
+
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
+        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
+        LinearLayout hrow = KkUi.row(this);
+        FrameLayout hb = KkUi.iconBadge(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP, 38, 12);
+        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        hblp.rightMargin = dp(11);
+        hrow.addView(hb, hblp);
+        hrow.addView(KkUi.text(this, "Shizuku 高级权限", 15.5f, KkUi.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        shizukuStatePill = KkUi.pill(this, "检测中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        hrow.addView(shizukuStatePill);
+        hero.addView(hrow, KkUi.lpMatchWrap());
+        shizukuHeroDesc = KkUi.text(this, "", 12, KkUi.TEXT_SUB, false);
+        shizukuHeroDesc.setLineSpacing(dp(2), 1.08f);
+        LinearLayout.LayoutParams hdlp = KkUi.lpMatchWrap();
+        hdlp.topMargin = dp(9);
+        hero.addView(shizukuHeroDesc, hdlp);
+
+        LinearLayout authRow = KkUi.row(this);
+        shizukuAuthBtn = KkUi.primaryButton(this, "检测中…");
+        shizukuAuthBtn.setOnClickListener(v -> handleShizukuPrimaryAction());
+        authRow.addView(shizukuAuthBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        TextView refreshBtn = KkUi.tonalButton(this, "刷新");
+        refreshBtn.setOnClickListener(v -> refreshShizukuUi());
+        LinearLayout.LayoutParams rflp = new LinearLayout.LayoutParams(dp(70), dp(44));
+        rflp.leftMargin = dp(8);
+        authRow.addView(refreshBtn, rflp);
+        LinearLayout.LayoutParams arlp = KkUi.lpMatchWrap();
+        arlp.topMargin = dp(12);
+        hero.addView(authRow, arlp);
+        col.addView(hero, KkUi.lpMatchWrap());
+
+        // 能力边界说明
+        LinearLayout scope = KkUi.card(this);
+        scope.addView(KkUi.text(this, "使用前请了解", 14.5f, KkUi.TEXT, true));
+        addShizukuScopeRow(scope, KkIconView.CHECK, KkUi.OK_SOFT, KkUi.OK,
+                "可以做什么", "在手机宿主以 ADB shell（uid 2000）身份查看系统、电池、网络、应用、存储等信息，执行你主动输入的命令。");
+        addShizukuScopeRow(scope, KkIconView.WARN, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "权限边界", "Shizuku 提供的是 shell 权限而不是 root 权限，不能绕过 Android 权限模型；高风险命令会二次确认。");
+        addShizukuScopeRow(scope, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "隐私与安全", "命令只在本机通过 Shizuku 执行，不经过 KK Go 云端，也不会在后台自动运行；单条最长 30 秒。");
+        LinearLayout.LayoutParams sclp = KkUi.lpMatchWrap();
+        sclp.topMargin = dp(14);
+        col.addView(scope, sclp);
+
+        // 快捷命令 2 列 × 4 行
+        addSectionLabel(col, "快捷命令", 18);
+        final String[][] quick = new String[][]{
+                {"系统信息", "getprop ro.product.manufacturer; getprop ro.product.model; echo \"Android $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk))\"; uname -a; id", String.valueOf(KkIconView.INFO)},
+                {"电池与内存", "dumpsys battery | grep -E 'level:|status:|temperature:|health:'; echo; (free -m 2>/dev/null || head -n 5 /proc/meminfo)", String.valueOf(KkIconView.BATTERY)},
+                {"网络地址", "ip -br addr 2>/dev/null || ifconfig 2>/dev/null; echo; (ip route 2>/dev/null | head -n 6)", String.valueOf(KkIconView.LAN)},
+                {"前台界面", "(dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity' | head -n 3); (dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -n 3)", String.valueOf(KkIconView.DEVICE)},
+                {"存储占用", "df -h /data /storage/emulated/0 2>/dev/null", String.valueOf(KkIconView.STORAGE)},
+                {"已装应用", "echo \"全部应用: $(pm list packages 2>/dev/null | wc -l)\"; echo \"第三方应用: $(pm list packages -3 2>/dev/null | wc -l)\"; pm list packages -3 2>/dev/null | head -n 12", String.valueOf(KkIconView.PAPERCLIP)},
+                {"温度与进程", "for z in /sys/class/thermal/thermal_zone*/temp; do echo \"$z $(cat \"$z\" 2>/dev/null)\"; done | head -n 8; echo; ps -A 2>/dev/null | grep -i shizuku | head -n 4", String.valueOf(KkIconView.CPU)},
+                {"下载与相册", "ls -lah /sdcard/Download 2>/dev/null | head -n 12; echo; ls -lah /sdcard/DCIM/Camera 2>/dev/null | head -n 7", String.valueOf(KkIconView.FOLDER)}
+        };
+        for (int r = 0; r < 4; r++) {
+            LinearLayout qrow = KkUi.row(this);
+            for (int c = 0; c < 2; c++) {
+                final String[] item = quick[r * 2 + c];
+                LinearLayout btn = KkUi.iconTextButton(this, Integer.parseInt(item[2]), item[0],
+                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 13, 42);
+                btn.setOnClickListener(v -> {
+                    if (shizukuInput != null) shizukuInput.setText(item[1]);
+                    runShizukuCommand(item[1]);
+                });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                if (c == 1) blp.leftMargin = dp(8);
+                qrow.addView(btn, blp);
+            }
+            LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
+            if (r > 0) qlp.topMargin = dp(8);
+            col.addView(qrow, qlp);
+        }
+
+        // 输出
+        LinearLayout outHead = KkUi.row(this);
+        LinearLayout.LayoutParams ohlp = KkUi.lpMatchWrap();
+        ohlp.topMargin = dp(20);
+        ohlp.bottomMargin = dp(8);
+        TextView outLabel = KkUi.sectionLabel(this, "命令输出");
+        outLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        outHead.addView(outLabel);
+        shizukuOutputMeta = KkUi.text(this, "尚未执行", 11.5f, KkUi.TEXT_DIM, false);
+        outHead.addView(shizukuOutputMeta);
+        col.addView(outHead, ohlp);
+
+        LinearLayout outBox = KkUi.softPanel(this, 0xFFF6F8FB, 16);
+        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 16, KkUi.STROKE, 1));
+        shizukuOutput = KkUi.text(this,
+                shizukuBuffer.length() == 0 ? "尚未执行命令。选择上方快捷命令，或在底部输入命令后点「运行」。" : shizukuBuffer.toString(),
+                11.5f, 0xFF2B3648, false);
+        shizukuOutput.setTypeface(Typeface.MONOSPACE);
+        shizukuOutput.setLineSpacing(dp(2), 1.06f);
+        shizukuOutput.setTextIsSelectable(true);
+        shizukuOutput.setPadding(dp(13), dp(13), dp(13), dp(13));
+        shizukuOutput.setMinHeight(dp(130));
+        outBox.addView(shizukuOutput, KkUi.lpMatchWrap());
+        col.addView(outBox, KkUi.lpMatchWrap());
+
+        LinearLayout outBtns = KkUi.row(this);
+        TextView copyOut = KkUi.tonalButton(this, "复制输出");
+        copyOut.setOnClickListener(v -> copyPlainText("Shizuku 命令输出", shizukuBuffer.toString()));
+        outBtns.addView(copyOut, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        TextView clearOut = KkUi.softButton(this, "清空输出");
+        clearOut.setOnClickListener(v -> {
+            shizukuBuffer.setLength(0);
+            if (shizukuOutput != null) shizukuOutput.setText("（输出已清空）");
+            if (shizukuOutputMeta != null) {
+                shizukuOutputMeta.setText("尚未执行");
+                shizukuOutputMeta.setTextColor(KkUi.TEXT_DIM);
+            }
+        });
+        LinearLayout.LayoutParams colp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        colp.leftMargin = dp(8);
+        outBtns.addView(clearOut, colp);
+        LinearLayout.LayoutParams oblp = KkUi.lpMatchWrap();
+        oblp.topMargin = dp(10);
+        col.addView(outBtns, oblp);
+
+        // 底部固定输入栏
+        LinearLayout bottom = KkUi.column(this);
+        View bline = new View(this);
+        bline.setBackgroundColor(0xFFEEF1F6);
+        bottom.addView(bline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+        LinearLayout inputRow = KkUi.row(this);
+        inputRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        shizukuInput = new EditText(this);
+        shizukuInput.setHint("输入命令（ADB shell 身份）");
+        shizukuInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        shizukuInput.setTextColor(KkUi.TEXT);
+        shizukuInput.setHintTextColor(KkUi.TEXT_DIM);
+        shizukuInput.setSingleLine(true);
+        shizukuInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 13, KkUi.STROKE, 1));
+        shizukuInput.setPadding(dp(13), dp(10), dp(13), dp(10));
+        shizukuInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        shizukuInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == android.view.KeyEvent.ACTION_DOWN)) {
+                if (shizukuInput != null) runShizukuCommand(shizukuInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        inputRow.addView(shizukuInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        shizukuRunBtn = KkUi.primaryButton(this, "运行");
+        shizukuRunBtn.setOnClickListener(v -> {
+            if (shizukuInput != null) runShizukuCommand(shizukuInput.getText().toString());
+        });
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(74), dp(44));
+        rblp.leftMargin = dp(8);
+        inputRow.addView(shizukuRunBtn, rblp);
+        bottom.addView(inputRow, KkUi.lpMatchWrap());
+
+        openSubPage("shizuku", "Shizuku 高级权限", col, bottom);
+        refreshShizukuUi();
+        updateShizukuRunUi();
+        if (subPageScroll != null) subPageScroll.scrollTo(0, 0);
+    }
+
+    private void addShizukuScopeRow(LinearLayout parent, int icon, int iconBg, int iconFg, String title, String desc) {
+        LinearLayout row = KkUi.row(this);
+        LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
+        rlp.topMargin = dp(10);
+        FrameLayout badge = KkUi.iconBadge(this, icon, iconBg, iconFg, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        blp.rightMargin = dp(10);
+        blp.topMargin = dp(1);
+        row.addView(badge, blp);
+        LinearLayout texts = KkUi.column(this);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.addView(KkUi.text(this, title, 13f, KkUi.TEXT, true));
+        TextView d = KkUi.text(this, desc, 12f, KkUi.TEXT_SUB, false);
+        d.setLineSpacing(dp(2), 1.06f);
+        LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
+        dlp.topMargin = dp(2);
+        texts.addView(d, dlp);
+        row.addView(texts);
+        parent.addView(row, rlp);
+    }
+
+    private void handleShizukuPrimaryAction() {
+        ShizukuManager mgr = ShizukuManager.get(this);
+        ShizukuManager.State st = mgr.getState();
+        if (st == ShizukuManager.State.READY) {
+            toast("Shizuku 已就绪，可直接在下方运行命令");
+            return;
+        }
+        if (st == ShizukuManager.State.PERMISSION_DENIED) {
+            toast("请在 Shizuku 授权弹窗中允许 KK Go");
+            mgr.requestPermission();
+            return;
+        }
+        mgr.openShizukuOrDownload(this);
+    }
+
+    private void refreshShizukuUi() {
+        final ShizukuManager.State st = ShizukuManager.get(this).getState();
+        if (settingsShizukuSub != null) {
+            settingsShizukuSub.setText("Shizuku " + ShizukuManager.stateLabel(st) + " · 点击进入控制台与授权引导");
+            settingsShizukuSub.setTextColor(st == ShizukuManager.State.READY ? KkUi.OK
+                    : (st == ShizukuManager.State.PERMISSION_DENIED ? KkUi.AMBER : KkUi.TEXT_DIM));
+        }
+        if (shizukuStatePill == null) return;
+        String label = ShizukuManager.stateLabel(st);
+        int fill, fg;
+        if (st == ShizukuManager.State.READY) {
+            fill = KkUi.OK_SOFT;
+            fg = KkUi.OK;
+        } else if (st == ShizukuManager.State.PERMISSION_DENIED) {
+            fill = KkUi.AMBER_SOFT;
+            fg = KkUi.AMBER;
+        } else if (st == ShizukuManager.State.NOT_RUNNING) {
+            fill = KkUi.ACCENT_SOFT;
+            fg = KkUi.ACCENT_DEEP;
+        } else {
+            fill = KkUi.WARN_SOFT;
+            fg = KkUi.WARN;
+        }
+        shizukuStatePill.setText(label);
+        shizukuStatePill.setTextColor(fg);
+        shizukuStatePill.setBackground(KkUi.round(this, fill, 99));
+        if (shizukuHeroDesc != null) shizukuHeroDesc.setText(ShizukuManager.stateDescription(st));
+        if (shizukuAuthBtn != null) {
+            if (st == ShizukuManager.State.READY) {
+                shizukuAuthBtn.setText("Shizuku 已就绪");
+                shizukuAuthBtn.setTextColor(KkUi.OK);
+                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.OK_SOFT, 15), 0x14000000));
+            } else {
+                if (st == ShizukuManager.State.PERMISSION_DENIED) {
+                    shizukuAuthBtn.setText("允许 KK Go 使用 Shizuku");
+                } else if (st == ShizukuManager.State.NOT_RUNNING) {
+                    shizukuAuthBtn.setText("打开 Shizuku 启动服务");
+                } else {
+                    shizukuAuthBtn.setText("安装 Shizuku");
+                }
+                shizukuAuthBtn.setTextColor(KkUi.WHITE);
+                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 15), 0x33FFFFFF));
+            }
+        }
+        updateShizukuRunUi();
+    }
+
+    private void updateShizukuRunUi() {
+        if (shizukuRunBtn != null) {
+            shizukuRunBtn.setText(shizukuExecuting ? "运行中" : "运行");
+            shizukuRunBtn.setEnabled(!shizukuExecuting);
+            shizukuRunBtn.setAlpha(shizukuExecuting ? 0.55f : 1f);
+        }
+        if (shizukuInput != null) shizukuInput.setEnabled(!shizukuExecuting);
+    }
+
+    private static boolean isDangerousShellCommand(String cmd) {
+        String c = cmd == null ? "" : cmd.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        if (c.matches(".*(^|[;&|\\n`]|\\$\\()\\s*(\\.{0,2}/)?(system/bin/)?rm(\\s|$).*")) return true;
+        if (c.matches(".*\\brm\\s+(-[a-z]*[rf][a-z]*|/).*")) return true;
+        String[] pats = new String[]{
+                "rm -rf", "rm -fr", "rm -r", "rm -f", "rm /", "pm uninstall", "pm disable", "pm clear",
+                "pm force-stop", "reboot", "shutdown", "wipe", "factory", "format", "mkfs",
+                "dd if=", "chmod -r", "chown -r", "killall", "kill -9", "kill -", "svc ", "settings put",
+                "setprop ", "am force-stop", "input keyevent 26", "mount -o", "mv /", "cp /", " > ", ">>", " | ", "$(", "`", "\n", ";"
+        };
+        for (String p : pats) {
+            if (c.contains(p)) return true;
+        }
+        return false;
+    }
+
+    /** 仅对无管道/重定向/子命令的明确只读查询免二次确认；其余所有命令一律先确认。 */
+    private static boolean isReadOnlyShellCommand(String cmd) {
+        if (cmd == null) return false;
+        String raw = cmd.trim();
+        if (raw.isEmpty()) return false;
+        if (raw.matches(".*[;&|`$<>\\n\\r\\\\].*")) return false;
+        String c = raw.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        String[] allow = new String[]{
+                "getprop", "dumpsys", "df", "free", "uptime", "date", "id", "whoami", "uname",
+                "pm list", "pm path", "cmd package list", "ip addr", "ip route", "ifconfig",
+                "ls", "ps", "top -b -n 1", "wm size", "wm density", "du", "stat", "which",
+                "cat /proc/", "cat /sys/", "cat /system/build.prop", "echo ", "pm list packages"
+        };
+        for (String a : allow) {
+            if (a.endsWith("/") || a.endsWith(" ")) {
+                if (c.startsWith(a) && c.length() > a.length()) return true;
+            } else if (c.equals(a) || c.startsWith(a + " ")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void runShizukuCommand(String raw) {
+        final String cmd = raw == null ? "" : raw.trim();
+        if (cmd.isEmpty()) {
+            toast("请输入要执行的命令");
+            return;
+        }
+        if (shizukuExecuting) {
+            toast("上一条命令还在运行，请稍候…");
+            return;
+        }
+        final ShizukuManager mgr = ShizukuManager.get(this);
+        final ShizukuManager.State st = mgr.getState();
+        if (st != ShizukuManager.State.READY) {
+            refreshShizukuUi();
+            KkDialog.show(this, "Shizuku 尚未就绪", ShizukuManager.stateDescription(st),
+                    st == ShizukuManager.State.PERMISSION_DENIED ? "申请授权" : "去处理",
+                    this::handleShizukuPrimaryAction,
+                    "取消", null, null, null);
+            return;
+        }
+        if (!isReadOnlyShellCommand(cmd)) {
+            final boolean dangerous = isDangerousShellCommand(cmd);
+            KkDialog.show(this, dangerous ? "确认执行高风险命令？" : "确认以 ADB shell 执行？",
+                    (dangerous
+                            ? "该命令可能修改、删除系统或应用数据，且会以 ADB shell 身份在手机宿主运行：\n\n"
+                            : "该命令不属于只读查询，会以 ADB shell 身份在手机宿主运行（可能修改系统或应用数据）：\n\n")
+                            + cmd + "\n\n确认你了解后果并自行承担风险。",
+                    "继续执行", () -> startShizukuCommand(mgr, cmd),
+                    "取消", null, null, null);
+            return;
+        }
+        startShizukuCommand(mgr, cmd);
+    }
+
+    private void startShizukuCommand(final ShizukuManager mgr, final String cmd) {
+        if (shizukuExecuting) return;
+        shizukuExecuting = true;
+        updateShizukuRunUi();
+        appendShizuku("\n$ " + cmd + "\n");
+        new Thread(() -> {
+            ShizukuManager.Result res = null;
+            String err = null;
+            try {
+                res = mgr.runCommand(cmd, 30000);
+            } catch (Throwable t) {
+                err = ShizukuManager.shortMsg(t);
+            }
+            final ShizukuManager.Result fres = res;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                shizukuExecuting = false;
+                updateShizukuRunUi();
+                if (!isSubPageOpen("shizuku")) return;
+                if (fres == null) {
+                    appendShizuku("[执行失败] " + ferr + "\n");
+                    if (shizukuOutputMeta != null) {
+                        shizukuOutputMeta.setText("执行失败");
+                        shizukuOutputMeta.setTextColor(KkUi.WARN);
+                    }
+                    return;
+                }
+                appendShizuku(fres.output);
+                if (!fres.output.endsWith("\n")) appendShizuku("\n");
+                String status = fres.timedOut ? "超时已终止（30 秒）" : ("退出码 " + fres.exitCode);
+                appendShizuku("[" + status + " · " + fres.elapsedMs + " ms]\n");
+                if (shizukuOutputMeta != null) {
+                    shizukuOutputMeta.setText(status + " · " + String.format(Locale.US, "%.2f s", fres.elapsedMs / 1000f));
+                    shizukuOutputMeta.setTextColor(fres.isSuccess() ? KkUi.OK : (fres.timedOut ? KkUi.AMBER : KkUi.WARN));
+                }
+                refreshShizukuUi();
+            });
+        }, "kkgo-shizuku-cmd").start();
+    }
+
+    private void appendShizuku(String s) {
+        if (s == null) return;
+        shizukuBuffer.append(s);
+        if (shizukuBuffer.length() > 96 * 1024) {
+            shizukuBuffer.delete(0, shizukuBuffer.length() - 96 * 1024);
+        }
+        if (shizukuOutput != null) shizukuOutput.setText(shizukuBuffer.toString());
+        if (subPageScroll != null) {
+            subPageScroll.post(() -> {
+                try {
+                    if (isSubPageOpen("shizuku")) subPageScroll.fullScroll(View.FOCUS_DOWN);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // 启动诊断记录
     // ---------------------------------------------------------------------
 
@@ -4289,7 +5453,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
+        s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -4299,16 +5463,16 @@ public class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         String ua = s.getUserAgentString();
         if (ua != null && !ua.contains("KKGoMobile")) {
-            s.setUserAgentString(ua + " KKGoMobile/2.0");
+            s.setUserAgentString(ua + " KKGoMobile/2.6");
         }
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(wv, true);
+        cm.setAcceptThirdPartyCookies(wv, false);
 
         wv.addJavascriptInterface(new Bridge(), "KKGoNative");
 
@@ -5074,12 +6238,17 @@ public class MainActivity extends Activity {
                 if (dir == null) dir = getFilesDir();
                 apk = new File(dir, apkName);
                 if (!apk.exists() || apk.length() < 1024 * 1024) throw new IOException("安装包文件不完整");
-                expectSha = !TextUtils.isEmpty(knownSha256) ? knownSha256 : AppUpdateManager.fetchExpectedSha(shaUrl);
-                if (!TextUtils.isEmpty(expectSha)) {
-                    actualSha = AppUpdateManager.sha256(apk);
-                    if (!expectSha.equalsIgnoreCase(actualSha)) {
-                        throw new IOException("SHA-256 校验失败（安装包可能损坏）");
-                    }
+                expectSha = !TextUtils.isEmpty(knownSha256) ? knownSha256.trim() : AppUpdateManager.fetchExpectedSha(shaUrl);
+                // fail-closed：自更新必须拿到 64 位 SHA-256 并校验通过，缺少/格式错误一律中止，绝不跳过校验安装
+                if (TextUtils.isEmpty(expectSha)) {
+                    throw new IOException("未获取到安装包 SHA-256 校验值，为安全起见已中止更新");
+                }
+                if (!isValidSha256(expectSha)) {
+                    throw new IOException("安装包 SHA-256 校验值格式无效");
+                }
+                actualSha = AppUpdateManager.sha256(apk);
+                if (!expectSha.equalsIgnoreCase(actualSha)) {
+                    throw new IOException("SHA-256 校验失败（安装包可能损坏）");
                 }
             } catch (Exception e) {
                 fail = AppUpdateManager.shortErr(e);
@@ -5116,9 +6285,7 @@ public class MainActivity extends Activity {
                 }
                 if (updateStatus != null) {
                     updateStatus.setTextColor(OK);
-                    updateStatus.setText(hashVerified
-                            ? "安装包 SHA-256 校验通过，正在打开系统安装器，按提示完成覆盖安装即可（数据不丢失）。\nSHA-256: " + verifiedSha
-                            : "安装包已下载完成（未获取到校验文件，已跳过哈希校验），正在打开系统安装器…");
+                    updateStatus.setText("安装包 SHA-256 校验通过，正在打开系统安装器，按提示完成覆盖安装即可（数据不丢失）。\nSHA-256: " + verifiedSha);
                 }
                 if (updateInstallBtn != null) updateInstallBtn.setText("打开系统安装器…");
                 launchApkInstaller(id, apkName, ver);
@@ -5355,6 +6522,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         activityResumed = false;
+        if (shizukuListener != null) {
+            try {
+                ShizukuManager.get(this).removeListener(shizukuListener);
+            } catch (Exception ignored) {
+            }
+            shizukuListener = null;
+        }
         if (engineTicker != null) {
             try {
                 ui.removeCallbacks(engineTicker);
@@ -5468,6 +6642,12 @@ public class MainActivity extends Activity {
         public void openExternal(String url) {
             ui.post(() -> MainActivity.this.openExternal(url));
         }
+
+        @JavascriptInterface
+        public void armorResult(String ok) {
+            final boolean success = "1".equals(ok) || "true".equalsIgnoreCase(String.valueOf(ok));
+            ui.post(() -> MainActivity.this.onArmorInjectResult(success));
+        }
     }
 
     private void saveBytes(String name, String mime, byte[] bytes) {
@@ -5504,6 +6684,16 @@ public class MainActivity extends Activity {
 
     private void openExternal(String url) {
         if (TextUtils.isEmpty(url)) return;
+        String scheme = "";
+        try {
+            Uri uri = Uri.parse(url);
+            scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+        }
+        if (!("http".equals(scheme) || "https".equals(scheme) || "mailto".equals(scheme) || "tel".equals(scheme))) {
+            toast("已拦截不安全的外部链接协议");
+            return;
+        }
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

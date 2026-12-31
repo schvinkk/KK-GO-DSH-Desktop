@@ -1512,31 +1512,56 @@ body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0
 
       function exportCustom() {
         try {
-          const blob = new Blob([JSON.stringify(custom || [], null, 2)], { type: 'application/json' });
+          // 统一跨端 schema：对象格式（与手机端 ArmorWorkshop.exportJson 完全一致），同时带自定义提示词与收藏。
+          const payload = { app: 'KKGo', kind: 'kkgo-armor', version: 1, exported_at: new Date().toISOString(), prompts: custom || [], favorites: favs || [] };
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
           a.download = 'kkgo-armor-custom-prompts.json';
           document.body.appendChild(a); a.click();
           setTimeout(function () { URL.revokeObjectURL(a.href); if (a.parentNode) a.parentNode.removeChild(a); }, 400);
-          armorToast('已导出 ' + (custom || []).length + ' 条自定义提示词');
+          armorToast('已导出 ' + (custom || []).length + ' 条自定义提示词、' + (favs || []).length + ' 条收藏');
         } catch (e) { armorToast('导出失败：' + e.message); }
       }
 
       function importCustom(ev) {
         const f = ev.target.files && ev.target.files[0];
         if (!f) return;
+        if (f.size > 2 * 1024 * 1024) { armorToast('导入失败：文件过大（上限 2 MB）'); ev.target.value = ''; return; }
         const reader = new FileReader();
         reader.onload = function () {
           try {
-            const arr = JSON.parse(String(reader.result || '[]'));
-            if (!Array.isArray(arr)) throw new Error('文件格式应为 JSON 数组');
-            const cleaned = arr.filter(function (x) { return x && typeof x.prompt === 'string' && x.prompt.trim(); }).map(function (x) {
-              return { id: 'custom-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e5).toString(36), cat: String(x.cat || '自定义'), title: String(x.title || '未命名提示词'), desc: String(x.desc || ''), tags: Array.isArray(x.tags) ? x.tags.map(String).slice(0, 6) : ['自定义'], prompt: String(x.prompt) };
+            const parsed = JSON.parse(String(reader.result || '[]'));
+            let arr, favList = [];
+            if (Array.isArray(parsed)) {
+              arr = parsed; // 兼容旧版电脑导出的裸数组
+            } else if (parsed && typeof parsed === 'object') {
+              arr = Array.isArray(parsed.prompts) ? parsed.prompts : (Array.isArray(parsed.custom) ? parsed.custom : []);
+              favList = Array.isArray(parsed.favorites) ? parsed.favorites.map(String) : [];
+            } else {
+              throw new Error('文件格式应为提示词数组或包含 prompts 的导出对象');
+            }
+            if (arr.length > 500) throw new Error('单次最多导入 500 条提示词');
+            if (favList.length > 2000) throw new Error('收藏条目过多（上限 2000）');
+            const base = Date.now().toString(36);
+            const newIds = [];
+            const newFavIds = [];
+            const cleaned = arr.filter(function (x) { return x && typeof x.prompt === 'string' && x.prompt.trim(); }).map(function (x, i) {
+              const id = 'custom-' + base + '-' + i + '-' + Math.floor(Math.random() * 1e5).toString(36);
+              newIds.push(id);
+              if (x.favorite === true) newFavIds.push(id);
+              return { id: id, cat: String(x.cat || '自定义').slice(0, 30), title: String(x.title || '未命名提示词').slice(0, 120), desc: String(x.desc || '').slice(0, 500), tags: Array.isArray(x.tags) ? x.tags.map(String).slice(0, 8) : ['自定义'], prompt: String(x.prompt).slice(0, 20000) };
             });
-            if (!cleaned.length) throw new Error('没有可导入的有效提示词');
-            const next = cleaned.concat(custom || []);
-            setCustom(next); armorSave(ARMOR_CUSTOM_KEY, next);
-            armorToast('成功导入 ' + cleaned.length + ' 条提示词');
+            const mergedFavs = (favs || []).concat(favList).concat(newFavIds).filter(function (x, i, a) { return typeof x === 'string' && x && a.indexOf(x) === i; });
+            if (cleaned.length) {
+              const next = cleaned.concat(custom || []);
+              setCustom(next); armorSave(ARMOR_CUSTOM_KEY, next);
+            }
+            if (mergedFavs.length !== (favs || []).length) {
+              setFavs(mergedFavs); armorSave(ARMOR_FAV_KEY, mergedFavs);
+            }
+            if (!cleaned.length && !favList.length) throw new Error('没有可导入的有效提示词或收藏');
+            armorToast('成功导入 ' + cleaned.length + ' 条提示词' + (favList.length ? '、' + favList.length + ' 条收藏' : ''));
           } catch (e) { armorToast('导入失败：' + e.message); }
           ev.target.value = '';
         };

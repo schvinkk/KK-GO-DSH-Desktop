@@ -1,6 +1,6 @@
 {
     "schema":  1,
-    "updated_at":  "2026-12-31T12:02:33Z",
+    "updated_at":  "2026-12-31T13:02:25Z",
     "repo":  "schvinkk/KK-GO-DSH-Desktop",
     "desktop":  {
                     "version":  "3.14.0",
@@ -16,17 +16,17 @@
                     "notes":  "1. 修复电脑版「重启服务」卡死/误报失败：重启期间显示 Aurora 进度过渡卡片（旋转进度环、阶段提示、已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；重启期间不再导航旧地址。\n2. 电脑版全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、渐变主按钮、日志等宽详情、Enter/Esc 快捷键），覆盖重启确认、防火墙、启动失败、软件更新、内核升级、Node 运行时管理、精选插件、健康中心一键修复等全部场景。\n3. 手机版 2.3.1 真机离线引擎解压组件重写（参考 dsh-Go）：Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、全零页空洞、延迟目录 chmod、staging 原子切换与失败自动清理，修复首次启动「解压条目失败」问题；全部弹窗升级为 KkDialog。\n4. 两端「检查更新」全链路保持可用：GitHub Release + 国内 CDN update.json + Atom 回退，下载后强制 SHA-256 校验。"
                 },
     "mobile":  {
-                   "version":  "2.5.0",
-                   "version_code":  11,
+                   "version":  "2.6.0",
+                   "version_code":  12,
                    "tag":  "v3.14.0",
-                   "name":  "KK Go 手机版 v2.5.0 · 数据备份 / 局域网共享 / 快捷终端 / 启动诊断 / 界面分享",
-                   "published_at":  "2026-12-31T12:02:33Z",
-                   "apk":  "KKGo-Mobile-2.5.0.apk",
-                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.5.0.apk",
-                   "sha256":  "76913c416bb8973132373f76f411534b5318305b78306dc0fb7e796c81c7fbe8",
-                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.5.0.apk.sha256",
-                   "size":  447158577,
+                   "name":  "KK Go 手机版 v2.6.0 · 破甲工坊 + Shizuku 高级权限控制台 + 跨端提示词互通 + 安全加固",
+                   "published_at":  "2026-12-31T13:02:25Z",
+                   "apk":  "KKGo-Mobile-2.6.0.apk",
+                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.6.0.apk",
+                   "sha256":  "990eff17177ae3e26b259f0bd972836b638322acd150d981d631a14de4734206",
+                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.14.0/KKGo-Mobile-2.6.0.apk.sha256",
+                   "size":  447224184,
                    "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0",
-                   "notes":  "1. 新增数据与备份中心：完整备份 / 仅会话与配置 / 仅工作区与文档；自动排除 API Key、登录凭据、.env、日志、缓存、node_modules 与符号链接；恢复前自动留安全备份并做路径穿越校验；支持导出到下载/KKGo、删除；每日自动备份会话与配置（默认开启、保留最近 3 份、引擎停止后的空闲时间执行）。\n2. 新增局域网共享：设置页一键开启后重启引擎，DSH 绑定手机 Wi-Fi/热点/以太网的具体 IPv4（遵守 DSH 禁止 0.0.0.0 的安全策略），同局域网电脑/平板浏览器可直接打开手机上的 KK Go；可在设置页查看/复制带 token 地址，未检测到局域网地址时自动回退 127.0.0.1。\n3. 新增快捷终端：在手机内置 Ubuntu 运行时中以 root 执行非交互命令（工作目录 /root/workspace），6 个快捷命令（系统信息 / 版本组件 / 磁盘占用 / 工作区文件 / 内存与进程 / 已装插件），等宽输出、复制/清空、30 秒超时与 128KB 截断。\n4. 新增启动诊断记录：启动失败、超时或意外退出自动保存脱敏诊断（token、sk- 密钥打码；含版本/原因/退出码/端口/存储与运行时状态 + 最近日志），保留最近 5 份，支持查看、复制全部与清空。\n5. 对话页更多菜单新增「分享当前界面」：截取当前界面保存到 下载/KKGo 并调起系统分享面板；另含刷新网页、浏览器打开。\n6. 首页快捷入口扩展为 2x3（新增数据备份、快捷终端）；引擎页与设置页新增对应入口；token 地址识别兼容局域网主机地址。\n7. 版本 2.5.0 / versionCode 11，可直接覆盖安装（同一签名，数据不丢）；本机离线运行时与 2.4.0 保持一致（DSH 0.2.2-rc.1 / Node 24.19.0 / Python 3.12）。"
+                   "notes":  "1. 新增「破甲工坊」：与电脑端同步的 14 条内置提示词，支持分类浏览、搜索、收藏、新建/编辑/删除自定义提示词、JSON 导入导出，以及一键填入当前对话输入框（支持 textarea 与 contenteditable，两种路径均有自动化测试）。\n2. 新增「Shizuku 高级权限控制台」：检测 Shizuku 安装/运行/授权状态，一键引导安装或申请授权；8 个只读快捷查询（系统信息、电池与内存、网络地址、前台界面、存储占用、已装应用、温度与进程、下载与相册）以及自由 ADB shell 命令输入；所有非只读命令默认二次确认，高风险命令（rm -rf / 卸载 / 清数据 / 重启等）额外警示；输出等宽可选中，支持复制与清空；超时 30 秒自动终止。\n3. 破甲工坊跨端数据互通：手机与电脑统一对象格式（prompts + favorites），兼容旧版裸数组导出；电脑端导入旧版数组/新版对象均可；字段长度与单次导入数量（500 条 / 2MB）有安全上限。\n4. 手机首页快捷入口扩展为 2×4（引擎中心 / 文件管理 / 破甲工坊 / Shizuku 权限 / 数据备份 / 快捷终端 / 引擎日志 / 后台保活），引擎页、设置页同步加入破甲工坊与 Shizuku 入口。\n5. 安全加固：系统更新强制 fail-closed（拿不到合法 64 位 SHA-256 一律中止并删包，不再跳过校验）；外部连接链接 kkgo:// 仅允许本机/局域网/组网地址并弹原生确认框，拒绝来源不明链接；外部打开链接仅允许 http/https/mailto/tel；WebView 关闭 file 访问、混合内容与第三方 Cookie；引擎日志全链路脱敏 token / sk- / Bearer；备份中的文本配置对 API Key、token、password、secret 等内容做<redacted>替换。\n6. 稳定性与安全细节：解压器限制单文件 1GB / 总量 8GB / 30 万文件防压缩炸弹，拒绝绝对路径与越界符号链接/硬链接；Shizuku 快捷命令危险检测支持压缩空白、换行、命令分隔符、rm 变体；修复启动/重试时暂存目录与旧运行时的清理；连接测试状态不再回显 token。\n7. 桌面端 3.14.0 源码同步修复自动更新 fail-closed 校验与破甲提示词导入导出互通；手机端 2.6.0 / versionCode 12，与 2.5.0 同一签名可直接覆盖安装，数据不丢。"
                }
 }

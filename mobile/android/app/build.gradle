@@ -16,8 +16,8 @@ android {
         applicationId 'com.schvinkk.kkgo.mobile'
         minSdk 29
         targetSdk 34
-        versionCode 11
-        versionName '2.5.0'
+        versionCode 12
+        versionName '2.6.0'
     }
 
     signingConfigs {
@@ -53,6 +53,10 @@ android {
             excludes += ['META-INF/*.kotlin_module']
         }
     }
+}
+
+dependencies {
+    implementation fileTree(dir: '../libs', include: ['*.jar'])
 }
 
 

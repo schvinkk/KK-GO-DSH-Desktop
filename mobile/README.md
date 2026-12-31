@@ -1,6 +1,15 @@
-# KK Go 手机版（原生 Android APK v2.5.0）
+# KK Go 手机版（原生 Android APK v2.6.0）
 
 > 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。APK 直接内置 Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
+
+## v2.6.0：破甲工坊 + Shizuku 高级权限控制台 + 安全加固
+
+- **破甲工坊**：与电脑端同步的 14 条内置提示词；分类浏览、实时搜索、星标收藏、新建/编辑/删除自定义提示词；支持 JSON 导入导出；「一键填入当前对话」兼容 textarea 与 contenteditable 输入框（未进入对话时提供复制提示词）。提示词库来源与电脑端 `ARMOR_PROMPTS` 一致。
+- **Shizuku 高级权限控制台**：检测 Shizuku 安装/运行/授权状态，支持跳转安装、申请授权与刷新；内置 8 个只读快捷查询（系统信息、电池与内存、网络地址、前台界面、存储占用、已装应用、温度与进程、下载与相册）；支持自由 ADB shell 命令输入、等宽可选中输出、复制/清空与 30 秒超时终止；**所有非只读命令默认弹窗二次确认**，删除、卸载、清数据、重启等高风险命令额外警示；命令执行日志保留最近输出，重开页面仍可查看。
+- **跨端提示词互通**：手机与电脑导出统一使用 `{app, kind, version, exported_at, prompts, favorites}` 对象格式，电脑旧版裸数组与手机旧版导出均可互相导入；导入限制单次 500 条 / 2MB，字段自动截断防止异常数据。
+- **入口扩展**：首页快捷入口更新为 2×4（引擎中心 / 文件管理 / 破甲工坊 / Shizuku 权限 / 数据备份 / 快捷终端 / 引擎日志 / 后台保活）；引擎页与设置页新增破甲工坊、Shizuku 高级权限入口。
+- **安全加固**：更新强制 fail-closed（未拿到合法 64 位 SHA-256 一律中止并删包）；`kkgo://connect` 外部链接仅允许本机/局域网/组网地址并弹原生确认框，取消不会修改模式或地址；外部打开链接仅允许 `http/https/mailto/tel`；WebView 关闭 file 访问、混合内容与第三方 Cookie；引擎日志全链路脱敏 `token=` / `sk-` / `Bearer`；备份中的文本配置对 API Key / token / secret / password 做 `<redacted>` 替换；解压器限制单文件 1GB / 总量 8GB / 30 万文件，拒绝绝对路径与越界符号链接/硬链接。
+- **版本**：versionName `2.6.0` / versionCode `12`（同一签名覆盖安装，数据不丢）。
 
 ## v2.5.0：借鉴 dsh-Go / DSHA 的特色功能（辅助能力补齐）
 
@@ -28,7 +37,7 @@
 
 ### 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.5.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
+1. 安装 `dist/KKGo-Mobile-2.6.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
 2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
 4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
@@ -56,8 +65,10 @@
 
 - `android/app/src/main/java/com/schvinkk/kkgo/mobile/MainActivity.java`：原生壳（四 Tab、首页/引擎中心/文件管理/设置、更新中心、WebView 桥接与主题注入）
 - `KkUi.java`：浅色设计系统与通用控件（卡片、按钮、分段、信息行、图标按钮等）
-- `KkDialog.java`：统一自绘对话框（提示、确认、输入、日志查看、动作面板）
-- `KkIconView.java`：36 种 Canvas 线性图标，不依赖第三方图标库与 emoji
+- `KkDialog.java`：统一自绘对话框（提示、确认、输入、多行 JSON 粘贴、日志查看、动作面板）
+- `KkIconView.java`：42 种 Canvas 线性图标，不依赖第三方图标库与 emoji
+- `ArmorWorkshop.java`：破甲工坊数据层（内置提示词读取、分类/搜索/收藏/自定义、跨端 JSON 导入导出）
+- `ShizukuManager.java`：Shizuku 状态监听、授权引导与 ADB shell 命令执行（30 秒超时、256KB 输出截断）
 - `LocalEngine.java`：本机引擎管理（存储预检、首次解压、proot 启动、网络切换 DNS 刷新、AGENTS.md/npm 镜像初始化、token URL 捕获、超时/重启/诊断记录、局域网具体网卡绑定与地址归一化、proot 快捷终端命令、运行时自检、临时文件清理、轻量修复）
 - `BackupManager.java`：数据与备份中心（范围备份/恢复、每日自动备份与保留 3 份、导出、清理残留）
 - `TarGzWriter.java`：纯 Java 流式 tar.gz 写入器（PAX 中文/超长路径支持、进度回调）
@@ -66,17 +77,21 @@
 - `ApkProvider.java`：更新 APK 专用只读 ContentProvider（供系统安装器安全读取已校验安装包）
 - `TarGzExtractor.java`：纯 Java 流式 tar.gz 解包器
 - `android/app/src/main/assets/kkgo-mobile-theme.css`：DSH 网页主题（桌面端同款浅色主题 + 手机窄屏适配 + KK Go 品牌样式）
-- `android/app/src/main/assets/` 其余文件：`offline-rootfs.bin`、`dsh-runtime.bin`、`glibc-python.tar.gz`、`python-support.bin`、`pnpm-runtime.bin`、`ca-certificates.crt`、`register-builtin-plugins.py`、`builtin-plugins.json`
+- `android/app/src/main/assets/` 其余文件：`offline-rootfs.bin`、`dsh-runtime.bin`、`glibc-python.tar.gz`、`python-support.bin`、`pnpm-runtime.bin`、`ca-certificates.crt`、`register-builtin-plugins.py`、`builtin-plugins.json`、`armor-prompts.json`（14 条破甲提示词）
 - `android/app/src/main/jniLibs/arm64-v8a/`：`libproot.so`、`libprootloader.so`、`libprootloader32.so`、`libtalloc.so`、`libandroidshmem.so`
 - `build-apk.ps1`：aapt2 + javac + d8 + zipalign + apksigner 打包脚本（保持 UTF-8 BOM）
 
 ## 构建
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.5.0 -VersionCode 11
+pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.6.0 -VersionCode 12
 ```
 
-产物输出到 `dist/KKGo-Mobile-2.5.0.apk` 与 `.sha256`。
+产物输出到 `dist/KKGo-Mobile-2.6.0.apk` 与 `.sha256`。
+
+## Shizuku 使用前提
+
+Shizuku 控制台需要手机已安装并启动 [Shizuku](https://shizuku.rikka.app/)（Android 11+ 可通过无线调试启动；部分厂商系统需在开发者选项中开启「USB 调试（安全设置）」）。首次进入「Shizuku 权限」页按提示申请授权即可；不想使用 Shizuku 时其余功能完全不受影响。不熟悉命令的用户建议只使用内置快捷查询；任何非只读命令都会先弹窗确认。
 
 ## 运行时素材来源与许可
 

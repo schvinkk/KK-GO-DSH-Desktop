@@ -4,8 +4,8 @@
 #         从 APK 资产名解析手机版版本，显示更新说明，DownloadManager 下载 + SHA-256 校验 + 调起系统安装器，
 #         支持后台下载恢复/断点续传式进度、安装权限引导；v2.2.0: 参考 dsh-Go 强化安卓本机运行时。
 param(
-    [string]$Version = '2.5.0',
-    [int]$VersionCode = 11
+    [string]$Version = '2.6.0',
+    [int]$VersionCode = 12
 )
 $ErrorActionPreference = 'Stop'
 $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -59,13 +59,22 @@ if (Test-Path $assetsDir) {
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed' }
 
 $javaFiles = @(Get-ChildItem $javaDir -Filter *.java | ForEach-Object { $_.FullName })
+# 本地依赖 jar（Shizuku 官方 api/provider/aidl/shared）：同时参与 javac 与 d8。
+$libJars = @()
+$libsDir = Join-Path $proj 'libs'
+if (Test-Path $libsDir) {
+    $libJars = @(Get-ChildItem $libsDir -Filter *.jar | Sort-Object Name | ForEach-Object { $_.FullName })
+}
+$javacCp = (@($androidJar) + $libJars) -join ';'
+Write-Host ("Bundling local jars: " + ($libJars.Count))
 & (Join-Path $jdk 'bin\javac.exe') -encoding UTF-8 -source 8 -target 8 -Xlint:-options `
-    -classpath $androidJar -d "$out\classes" `
+    -classpath $javacCp -d "$out\classes" `
     "$out\gen\com\schvinkk\kkgo\mobile\R.java" @javaFiles
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 
-$classFiles = Get-ChildItem "$out\classes\com\schvinkk\kkgo\mobile" -Filter *.class | ForEach-Object { $_.FullName }
-& (Join-Path $bt 'd8.bat') --lib $androidJar --min-api 29 --output "$out\dex" @classFiles
+$classFiles = @(Get-ChildItem "$out\classes\com\schvinkk\kkgo\mobile" -Filter *.class | ForEach-Object { $_.FullName })
+$dexInputs = $classFiles + $libJars
+& (Join-Path $bt 'd8.bat') --lib $androidJar --min-api 29 --output "$out\dex" @dexInputs
 if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
 
 Add-Type -AssemblyName System.IO.Compression

@@ -318,6 +318,125 @@ final class KkDialog {
         }
     }
 
+    /** 多行文本弹窗（导入/导出 JSON、长提示词粘贴）。 */
+    static void showText(final Activity a, String title, String message, String initial, String hint,
+                         final String positive, final OnText onPositive) {
+        if (a == null || a.isFinishing()) return;
+        try {
+            final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
+            FrameLayout root = new FrameLayout(a);
+            root.setPadding(dp(a, 20), dp(a, 24), dp(a, 20), dp(a, 24));
+            LinearLayout card = new LinearLayout(a);
+            card.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(SURFACE);
+            bg.setCornerRadius(dp(a, 24));
+            bg.setStroke(dp(a, 1), STROKE);
+            card.setBackground(bg);
+            card.setPadding(dp(a, 20), dp(a, 12), dp(a, 20), dp(a, 18));
+            card.setElevation(dp(a, 18));
+
+            View handle = new View(a);
+            GradientDrawable hb = new GradientDrawable();
+            hb.setColor(0xFFDDE3ED);
+            hb.setCornerRadius(dp(a, 2));
+            handle.setBackground(hb);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(a, 36), dp(a, 4));
+            hlp.gravity = Gravity.CENTER_HORIZONTAL;
+            hlp.bottomMargin = dp(a, 14);
+            card.addView(handle, hlp);
+
+            TextView tvTitle = new TextView(a);
+            tvTitle.setText(title);
+            tvTitle.setTextColor(TEXT);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            card.addView(tvTitle);
+
+            if (!TextUtils.isEmpty(message)) {
+                TextView tvMsg = new TextView(a);
+                tvMsg.setText(message);
+                tvMsg.setTextColor(TEXT_SUB);
+                tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tvMsg.setLineSpacing(dp(a, 2), 1.1f);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlp.topMargin = dp(a, 7);
+                card.addView(tvMsg, mlp);
+            }
+
+            final EditText input = new EditText(a);
+            input.setText(initial == null ? "" : initial);
+            input.setHint(hint == null ? "" : hint);
+            input.setHintTextColor(0xFFA7B0BF);
+            input.setTextColor(TEXT);
+            input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setMinLines(6);
+            input.setMaxLines(10);
+            input.setGravity(Gravity.TOP | Gravity.START);
+            input.setBackground(round(a, 0xFFF6F8FB, 13, 0xFFE3E9F1, 1));
+            input.setPadding(dp(a, 14), dp(a, 12), dp(a, 14), dp(a, 12));
+            input.setVerticalScrollBarEnabled(true);
+            if (initial != null && !initial.isEmpty()) input.setSelection(input.getText().length());
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ilp.topMargin = dp(a, 16);
+            card.addView(input, ilp);
+
+            TextView btn = new TextView(a);
+            btn.setText(positive == null ? "确定" : positive);
+            btn.setTextColor(Color.WHITE);
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            btn.setGravity(Gravity.CENTER);
+            btn.setClickable(true);
+            btn.setBackground(ripple(round(a, ACCENT, 15), 0x33FFFFFF));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 48));
+            lp.topMargin = dp(a, 18);
+            card.addView(btn, lp);
+
+            TextView cancel = pillButton(a, "取消", 0xFF3D4A5F, 0xFFF2F4F8);
+            LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 44));
+            clp2.topMargin = dp(a, 10);
+            card.addView(cancel, clp2);
+
+            btn.setOnClickListener(v -> {
+                String val = input.getText() == null ? "" : input.getText().toString().trim();
+                dismissQuietly(dialog);
+                if (onPositive != null) onPositive.onText(val);
+            });
+            cancel.setOnClickListener(v -> dismissQuietly(dialog));
+
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.gravity = Gravity.CENTER;
+            root.addView(card, clp);
+            dialog.setContentView(root);
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawableResource(android.R.color.transparent);
+                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+                w.setDimAmount(0.42f);
+                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                try {
+                    w.setWindowAnimations(android.R.style.Animation_Dialog);
+                } catch (Exception ignored) {
+                }
+            }
+            dialog.setCanceledOnTouchOutside(true);
+            dialog.show();
+        } catch (Exception e) {
+            try {
+                Toast.makeText(a, "无法打开输入框：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** 引擎日志弹窗：等宽字体 + 可选中复制 + 「复制日志」按钮。 */
     static void showLog(final Activity a, String title, String subtitle, final String logText) {
         if (a == null || a.isFinishing()) return;

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
+import java.util.regex.Pattern;
 
 /**
  * 数据与备份中心（借鉴 DSHA「数据与备份」思路，按 KK Go 的实际目录结构实现）：
@@ -71,6 +73,57 @@ final class BackupManager {
                 ".l2s", ".git-tmp", "corrupt-backup");
         Collections.addAll(EXCLUDE_FILES, ".credentials.yaml", "credentials.yaml", ".credentials",
                 "kkgo-register.log", "auth.json", ".DS_Store");
+    }
+
+    private static final Pattern[] SECRET_PATTERNS = new Pattern[]{
+            Pattern.compile("(?i)(\"?(?:api[_-]?key|apikey|token|access[_-]?token|refresh[_-]?token|secret|password|authorization)\"?\\s*[:=]\\s*\")([^\"]{4,})(\")"),
+            Pattern.compile("(?i)(\"?(?:api[_-]?key|apikey|token|access[_-]?token|refresh[_-]?token|secret|password)\"?\\s*[:=]\\s*)([A-Za-z0-9._~+/=-]{8,})(?=\\s|$|[,}\\]])"),
+            Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}"),
+            Pattern.compile("sk-[A-Za-z0-9_\\-]{8,}"),
+            Pattern.compile("(?i)token=[A-Za-z0-9._~%\\-]+")
+    };
+
+    /** 对即将写入备份的文本配置做内容级脱敏，避免模型 API Key 随配置落进 .tar.gz。 */
+    private static String redactBackupText(String s) {
+        String out = s;
+        out = SECRET_PATTERNS[0].matcher(out).replaceAll("$1<redacted>$3");
+        out = SECRET_PATTERNS[1].matcher(out).replaceAll("$1<redacted>");
+        out = SECRET_PATTERNS[2].matcher(out).replaceAll("$1<redacted>");
+        out = SECRET_PATTERNS[3].matcher(out).replaceAll("sk-<redacted>");
+        out = SECRET_PATTERNS[4].matcher(out).replaceAll("token=<redacted>");
+        return out;
+    }
+
+    private static boolean isTextConfigName(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".json") || n.endsWith(".yaml") || n.endsWith(".yml") || n.endsWith(".toml")
+                || n.endsWith(".ini") || n.endsWith(".conf") || n.endsWith(".properties")
+                || n.endsWith(".txt") || n.endsWith(".md") || n.startsWith(".env");
+    }
+
+    private static void addFileFiltered(TarGzWriter w, String rel, File f) throws IOException {
+        if (f.length() <= 2L * 1024 * 1024 && isTextConfigName(f.getName())) {
+            byte[] data;
+            try (InputStream in = new FileInputStream(f)) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    bo.write(buf, 0, n);
+                    if (bo.size() > 2 * 1024 * 1024) break;
+                }
+                data = bo.toByteArray();
+            }
+            if (data.length <= 2 * 1024 * 1024) {
+                String text = new String(data, StandardCharsets.UTF_8);
+                String safe = redactBackupText(text);
+                if (!safe.equals(text)) {
+                    w.addMeta(rel, safe.getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
+            }
+        }
+        w.addFile(rel, f);
     }
 
     private BackupManager() {
@@ -249,7 +302,7 @@ final class BackupManager {
         File f = new File(rootfs, rel);
         if (!f.isFile()) return;
         if (excludedFile(f.getName(), strict)) { skipped[0]++; return; }
-        w.addFile(prefix(rel), f);
+        addFileFiltered(w, prefix(rel), f);
     }
 
     private static String prefix(String rel) {
@@ -290,7 +343,7 @@ final class BackupManager {
                     while (sub.startsWith("/")) sub = sub.substring(1);
                     if (!sub.isEmpty()) rel = archivePrefix + "/" + sub + "/" + name;
                 }
-                w.addFile(rel, kid);
+                addFileFiltered(w, rel, kid);
             }
         }
     }

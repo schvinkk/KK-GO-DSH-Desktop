@@ -9,7 +9,7 @@
 [![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
 [![version](https://img.shields.io/badge/version-v3.14.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)
 
-**下载最新安装包**：[Releases · v3.14.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)（桌面版 `KKGo-Setup-3.14.0.exe`，约 769 MB；手机版 `KKGo-Mobile-2.3.1.apk` 约 426 MB，内置本机运行引擎，附 SHA-256 校验）
+**下载最新安装包**：[Releases · v3.14.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)（桌面版 `KKGo-Setup-3.14.0.exe`，手机版 `KKGo-Mobile-2.6.0.apk` 约 447 MB，内置本机运行引擎；均附 SHA-256）
 
 ## 界面实拍（Windows 安装版 v3.9.0）
 
@@ -21,13 +21,13 @@
 
 <sub>以上均为 Windows 安装版 v3.9.0 真实运行截图（1725×1040 窗口原图裁切）；右侧滚动条为 12px 命中热区、6px 视觉圆条，插件面板与侧栏都支持滚轮和拖拽。</sub>
 
-## 手机版（原生 Android APK v2.3.1 · 本机运行 + 连接电脑双模式）
+## 手机版（原生 Android APK v2.6.0 · 本机运行 + 连接电脑双模式）
 
-> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.3.1.apk`（Android 10+，arm64-v8a，已签名，约 426 MB）内置 **Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时**，安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。
+> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.6.0.apk`（Android 10+，arm64-v8a，已签名，约 447 MB）内置 **Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时**，安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。v2.6.0 新增 **破甲工坊**（14 条内置提示词、收藏/自定义/导入导出、一键填入对话）与 **Shizuku 高级权限控制台**（状态引导、8 个快捷查询、ADB shell 命令执行与二次确认），并统一电脑/手机破甲提示词导入导出格式、全链路加固更新校验与深链安全。
 
 **模式一：📱 本机运行（默认，无需电脑）**
 
-1. 下载 `KKGo-Mobile-2.3.1.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
+1. 下载 `KKGo-Mobile-2.6.0.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
 2. 打开 App 默认进入「本机运行」，点「启动本机 KK Go」——首次会自动解压内置运行时（约 1.5–2 GB，需几分钟，保持前台），之后每次直接启动；
 3. 引擎就绪后自动进入 DSH 原生界面，在界面里登录模型 / 填 API Key 即可对话；
 4. 想读写手机存储：点「授予文件访问权限」开启「所有文件访问」，重启本机引擎后生效（未授权时挂载应用专属外置目录，文件管理器可见）。
@@ -38,7 +38,7 @@
 2. 电脑端托盘右键 →「**手机访问（连接 KK Go 手机版）…**」→ 复制连接地址（`http://<电脑局域网IP>:18633/?token=…`）；
 3. 手机 App 顶部切到「连接电脑」→ 粘贴地址 → 点「连接并进入 KK Go」。
 
-手机上真实可用的能力：本机引擎日志/重试、文件选择器上传（SAF 多选）、下载与导出保存到手机「下载/KKGo」、一键复制与系统分享、录音授权、失败重试、记住地址自动恢复、`kkgo://connect` 深链；DSH 原生界面在窄屏自动收起侧栏，左上角可随时展开。手机本机引擎的 Ubuntu/DSH 运行时素材来自 MIT 许可的开源项目 DSHA（离线构建资产），proot 来自 Termux（MIT）。
+手机上真实可用的能力：本机引擎日志/重试、文件选择器上传（SAF 多选）、下载与导出保存到手机「下载/KKGo」、一键复制与系统分享、录音授权、失败重试、记住地址自动恢复、`kkgo://connect` 深链（仅本机/局域网/组网地址并需确认）；数据与备份中心（完整/会话/工作区、自动备份与脱敏）、局域网共享、快捷终端、启动诊断、界面分享、破甲工坊、Shizuku 高级权限控制台；DSH 原生界面在窄屏自动收起侧栏，左上角可随时展开。手机本机引擎的 Ubuntu/DSH 运行时素材来自 MIT 许可的开源项目 DSHA（离线构建资产），proot 来自 Termux（MIT）。
 
 ## 为什么是 KK Go
 
@@ -190,10 +190,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版最新版本 **3.14.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.14.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.14.0)。
-  - **v3.14.0**：修复桌面端「重启服务」卡死/误报失败——重启期间显示 Aurora 进度过渡卡片（阶段提示 + 已等待秒数），看护线程全程跟踪服务状态（最长等待 420 秒），就绪后自动进入新界面；全部系统弹窗重做为 KK Go 统一自绘对话框（圆角卡片、图标徽章、滚动正文、日志等宽详情、Enter/Esc 快捷键）；手机版 **2.3.1** 重写离线引擎 tar.gz 解包器（Android Os 系统调用 + 真实 errno、PAX/GNU 长路径、硬链接/符号链接、全零页空洞、staging 原子切换）并升级 KkDialog，修复首次启动「解压条目失败」。
-  - **v3.13.0**：双端「检查更新」全链路打通（GitHub Release API → 国内 CDN `update.json` → Atom 回退；下载失败自动切换镜像，安装包/APK 强制 SHA-256 校验）；手机版 2.3.0 新增首屏「检查更新」、顶栏新版本角标与底部版本卡片；桌面版内置手机版 APK。
-  - **v3.12.0**：手机版本机运行时强化（参考 dsh-Go），修复桌面控制台置前与旧 APK 清理。
+- 桌面版最新版本 **3.11.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.14.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.10.0)。
   - **v3.11.0**：新增「Node.js 运行时」独立升级/切换/回退（与 DSH 内核解耦、切换前兼容性自检）；手机版 v2.1.0 内置真实本机引擎（Ubuntu + Node + DSH + proot），支持本机运行 + 连接电脑双模式。
 - **v3.10.0**：免费模型插件开箱即用（内置 24 个插件模板：Our Free Model / TokenBank / XD Pool / WorkBuddy / NVIDIA NIM / 灵犀·Tabbit / 小开 Token 银行 等）；新增原生 Android 手机版 APK + 托盘一键「手机访问」局域网桥；精选插件页与首启文案同步更新。
 - **v3.9.1**：底部输入区彻底解锁——移除写死的 660px 宽度，输入卡跟随窗口自适应居中/收窄；模型胶囊放宽到 `min(340px, 46vw)` 完整显示模型名与强度（「极高/高/中/低」不再被挤没）；工具行支持自动换行；token-saver 胶囊收成单行 22px 并与状态条互不重叠；修复输入区盒模型溢出导致的横向滚动条；安装脚本自动注入版本号。
@@ -205,19 +202,6 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 - 客户端窗口需 WebView2 运行时（Win10/11 自带或随 Edge 安装），缺失时自动回退浏览器。
 - 安装包已做代码签名（自签证书 `KK Go Code Signing`，`sign.ps1` 自动生成）；跨机首次安装仍可能提示"未知发布者"，点"仍要运行"即可。
 - 端口默认 **18632**（可用环境变量 `DSH_PORT` 覆盖）；`DSH_NO_OPEN=1` 让启动器不弹客户端窗口（自动化验证用）。
-
-
-## 安全与校验
-
-- **下载校验**：每个桌面版安装包与手机版 APK 都同时提供 `.sha256` 文件；请对照 Release 页面或 `update.json` 的 SHA-256，校验不一致不要安装。
-- **v3.14.0 校验值**：
-  - 桌面版 `KKGo-Setup-3.14.0.exe`（806,487,496 字节）：`635771bbe35c9f047a9ee7006b4a0b724a812e2adea70cc722f988340b356589`
-  - 手机版 `KKGo-Mobile-2.3.1.apk`（447,076,583 字节）：`8daefcf702c2d8202863f3f1a53281398cc41d14593154ab1207ae1963bdb673`
-- **代码签名边界**：Windows 安装包使用自签证书 `KK Go Code Signing`（`sign.ps1` 自动生成），跨机首次安装可能显示「未知发布者」；这只说明证书未受公共 CA 信任，**不代表安装包免校验**，请务必核对 SHA-256。
-- **本地数据与端口**：会话、配置、API Key 保存在本机数据目录（`DSH_HOME`，默认非 C 盘的 `KK Go Data`），卸载不删除；本地服务默认仅监听 `127.0.0.1:18632`，手机「连接电脑」模式通过局域网桥访问时请只在可信网络使用，并保护连接地址中的 token。
-- **漏洞报告**：请不要在公开 Issue 中粘贴 API Key、会话 token 或可直接利用的 PoC；报告方式与支持范围见 [SECURITY.md](SECURITY.md)。
-
----
 
 ## 命令行版启动（非桌面安装包）
 

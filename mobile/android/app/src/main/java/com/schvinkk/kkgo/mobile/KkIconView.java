@@ -49,6 +49,12 @@ final class KkIconView extends View {
     static final int LAN = 34;
     static final int DIAG = 35;
     static final int GLOBE = 36;
+    static final int STAR = 37;
+    static final int EDIT = 38;
+    static final int IMPORT = 39;
+    static final int EXPORT = 40;
+    static final int BOLT = 41;
+    static final int STAR_FILLED = 42;
 
     private int icon;
     private int color;
@@ -441,6 +447,67 @@ final class KkIconView extends View {
                 rect.set(7.6f, 3.4f, 16.4f, 20.6f);
                 canvas.drawOval(rect, paint);
                 canvas.drawLine(3.6f, 12f, 20.4f, 12f, paint);
+                break;
+            case STAR:
+            case STAR_FILLED:
+                path.moveTo(12f, 3.6f);
+                path.lineTo(14.7f, 9.2f);
+                path.lineTo(20.9f, 10.1f);
+                path.lineTo(16.4f, 14.4f);
+                path.lineTo(17.5f, 20.5f);
+                path.lineTo(12f, 17.6f);
+                path.lineTo(6.5f, 20.5f);
+                path.lineTo(7.6f, 14.4f);
+                path.lineTo(3.1f, 10.1f);
+                path.lineTo(9.3f, 9.2f);
+                path.close();
+                if (icon == STAR_FILLED) paint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(path, paint);
+                break;
+            case EDIT:
+                path.moveTo(4.2f, 19.8f);
+                path.lineTo(5.4f, 14.6f);
+                path.lineTo(15.6f, 4.4f);
+                path.lineTo(19.6f, 8.4f);
+                path.lineTo(9.4f, 18.6f);
+                path.close();
+                canvas.drawPath(path, paint);
+                canvas.drawLine(13.4f, 6.6f, 17.4f, 10.6f, paint);
+                canvas.drawLine(5.4f, 14.6f, 9.4f, 18.6f, paint);
+                break;
+            case IMPORT:
+                canvas.drawLine(12f, 4.2f, 12f, 14.4f, paint);
+                path.moveTo(8.2f, 10.6f);
+                path.lineTo(12f, 14.6f);
+                path.lineTo(15.8f, 10.6f);
+                canvas.drawPath(path, paint);
+                path.moveTo(4.6f, 15.6f);
+                path.lineTo(4.6f, 19.4f);
+                path.lineTo(19.4f, 19.4f);
+                path.lineTo(19.4f, 15.6f);
+                canvas.drawPath(path, paint);
+                break;
+            case EXPORT:
+                canvas.drawLine(12f, 14.8f, 12f, 4.6f, paint);
+                path.moveTo(8.2f, 8.4f);
+                path.lineTo(12f, 4.4f);
+                path.lineTo(15.8f, 8.4f);
+                canvas.drawPath(path, paint);
+                path.moveTo(4.6f, 15.6f);
+                path.lineTo(4.6f, 19.4f);
+                path.lineTo(19.4f, 19.4f);
+                path.lineTo(19.4f, 15.6f);
+                canvas.drawPath(path, paint);
+                break;
+            case BOLT:
+                path.moveTo(13.2f, 2.8f);
+                path.lineTo(5.4f, 13.4f);
+                path.lineTo(11.2f, 13.4f);
+                path.lineTo(10.2f, 21.2f);
+                path.lineTo(18.6f, 10.2f);
+                path.lineTo(12.6f, 10.2f);
+                path.close();
+                canvas.drawPath(path, paint);
                 break;
             default:
                 canvas.drawCircle(12f, 12f, 8f, paint);

@@ -44,6 +44,10 @@ final class TarGzExtractor {
     private static final int BLOCK = 512;
     private static final int PAGE = 4096;
     private static final int IO_BUF = 64 * 1024;
+    private static final int MAX_FILES = 300_000;
+    private static final long MAX_SINGLE_FILE_BYTES = 1L * 1024 * 1024 * 1024; // 单文件 1GB
+    private static final long MAX_ARCHIVE_BYTES = 8L * 1024 * 1024 * 1024; // 总解压体积 8GB，防压缩炸弹
+    private static final long MAX_META_BYTES = 4L * 1024 * 1024;
 
     private static final class DirMode {
         final File dir;
@@ -105,6 +109,17 @@ final class TarGzExtractor {
 
             char type = (char) (header[156] & 0xFF);
             long size = pendingPaxSize != null ? pendingPaxSize : parseNumber(header, 124, 12);
+            if (size < 0) throw new IOException("tar 条目大小异常：" + size);
+            boolean metaEntry = type == 'L' || type == 'K' || type == 'x' || type == 'X' || type == 'g';
+            if (metaEntry) {
+                if (size > MAX_META_BYTES) throw new IOException("tar 元数据过大：" + size);
+            } else if (type == '0' || type == 0 || type == '7') {
+                if (size > MAX_SINGLE_FILE_BYTES) throw new IOException("tar 单文件过大（" + size + " 字节），已中止解压");
+                if (totalBytes + size > MAX_ARCHIVE_BYTES) throw new IOException("归档解压总大小超过安全上限（8GB），已中止");
+                if (files > MAX_FILES) throw new IOException("归档文件数量超过安全上限（" + MAX_FILES + "），已中止");
+            } else if (size > 16L * 1024 * 1024) {
+                throw new IOException("tar 条目大小异常：" + size);
+            }
 
             if (type == 'L') {
                 pendingLongName = new String(trimTrailingNul(readMeta(in, size)), StandardCharsets.UTF_8);
@@ -204,6 +219,12 @@ final class TarGzExtractor {
                     deleteIfExists(target);
                     // 新建符号链接后，后续父路径 canonical 校验重新做
                     verifiedDirs.clear();
+                    if (!isSafeLinkTarget(rootCanonical, parent, linkName)) {
+                        warnings++;
+                        warn(warn, label + "：拒绝越界符号链接 " + rel + " -> " + linkName);
+                        skipExactly(in, padded(size));
+                        continue;
+                    }
                     try {
                         Os.symlink(linkName, target.getPath());
                     } catch (ErrnoException e) {
@@ -218,12 +239,20 @@ final class TarGzExtractor {
                     File source = linkRel.isEmpty() ? null : new File(root, linkRel);
                     boolean copied = false;
                     if (source != null && source.isFile()) {
-                        try (InputStream src = new FileInputStream(source);
-                             FileOutputStream out = new FileOutputStream(target)) {
-                            copyStream(src, out, ioBuf);
+                        try {
+                            String srcCanon = source.getCanonicalPath();
+                            if (!srcCanon.equals(rootCanonical) && !srcCanon.startsWith(rootCanonical + File.separator)) {
+                                throw new IOException("硬链接源越界");
+                            }
+                            try (InputStream src = new FileInputStream(source);
+                                 FileOutputStream out = new FileOutputStream(target)) {
+                                copyStream(src, out, ioBuf);
+                            }
+                            chmod(target, mode == 0 ? 0644 : mode);
+                            copied = true;
+                        } catch (IOException e) {
+                            warn(warn, label + "：拒绝越界或无法读取的硬链接 " + rel + " -> " + linkName + "：" + e.getMessage());
                         }
-                        chmod(target, mode == 0 ? 0644 : mode);
-                        copied = true;
                     }
                     if (!copied) {
                         warnings++;
@@ -479,6 +508,19 @@ final class TarGzExtractor {
 
     private static long padded(long size) {
         return ((size + BLOCK - 1) / BLOCK) * BLOCK;
+    }
+
+    /** 符号链接目标必须是相对路径，且解析后仍位于本次解压根目录内（防 ../ 或绝对路径逃逸）。 */
+    private static boolean isSafeLinkTarget(String rootCanonical, File linkParent, String linkName) {
+        if (linkName == null || linkName.trim().isEmpty()) return false;
+        if (linkName.startsWith("/")) return false;
+        try {
+            File resolved = new File(linkParent, linkName).getCanonicalFile();
+            String p = resolved.getPath();
+            return p.equals(rootCanonical) || p.startsWith(rootCanonical + File.separator);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static boolean isZeroBlock(byte[] b) {

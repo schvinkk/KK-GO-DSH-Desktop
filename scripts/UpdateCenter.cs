@@ -1545,7 +1545,7 @@ namespace DshGo
             AssetInfo shaAsset = null;
             foreach (var a in rel.Assets)
                 if (a.Name != null && a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)) { shaAsset = a; break; }
-            string expectedSha = exe.Sha256 != null && exe.Sha256.Trim().Length == 64 ? exe.Sha256.Trim().ToLowerInvariant() : "";
+            string expectedSha = IsSha256Hex(exe.Sha256) ? exe.Sha256.Trim().ToLowerInvariant() : "";
             var confirm = KkDialog.Show(this, "安装软件更新 v" + rel.Tag.TrimStart('v', 'V'),
                 "即将下载并安装：\n" + exe.Name +
                 "\n\n下载完成后会自动校验 SHA-256（直连 GitHub 失败时自动切换国内镜像）。\n安装程序会自动关闭当前 KK Go 并覆盖安装，你的会话、配置、插件和凭据都会保留。",
@@ -1571,8 +1571,13 @@ namespace DshGo
                     if (!File.Exists(file) || new FileInfo(file).Length < 1024 * 1024)
                         throw new Exception("下载的文件不完整");
                     UI(delegate { _lblSwStatus.Text = "下载完成，正在校验安装包 SHA-256…"; });
-                    if (expectedSha.Length != 64 && shaAsset != null)
+                    if (!IsSha256Hex(expectedSha))
                     {
+                        if (shaAsset == null)
+                        {
+                            try { File.Delete(file); } catch { }
+                            throw new Exception("更新缺少 SHA-256 校验值，为安全起见已中止安装");
+                        }
                         try
                         {
                             string txt = FetchTextWithMirrors(shaAsset.Url);
@@ -1580,10 +1585,16 @@ namespace DshGo
                         }
                         catch (Exception shaEx)
                         {
-                            Program.Log("软件更新: 获取 .sha256 校验文件失败，跳过哈希校验: " + shaEx.Message);
+                            try { File.Delete(file); } catch { }
+                            Program.Log("软件更新: 获取 .sha256 校验文件失败，已中止更新: " + shaEx.Message);
+                            throw new Exception("获取 SHA-256 校验文件失败，已中止更新：" + shaEx.Message);
                         }
                     }
-                    if (expectedSha.Length == 64)
+                    if (!IsSha256Hex(expectedSha))
+                    {
+                        try { File.Delete(file); } catch { }
+                        throw new Exception("SHA-256 校验值格式无效，已中止安装");
+                    }
                     {
                         string actual = ComputeFileSha256(file);
                         if (!actual.Equals(expectedSha, StringComparison.OrdinalIgnoreCase))
@@ -1627,6 +1638,13 @@ namespace DshGo
         {
             var m = Regex.Match(text ?? "", "[0-9a-fA-F]{64}");
             return m.Success ? m.Value.ToLowerInvariant() : "";
+        }
+
+        static bool IsSha256Hex(string s)
+        {
+            if (s == null) return false;
+            string v = s.Trim();
+            return Regex.IsMatch(v, "^[0-9a-fA-F]{64}$");
         }
 
         static string ComputeFileSha256(string path)
