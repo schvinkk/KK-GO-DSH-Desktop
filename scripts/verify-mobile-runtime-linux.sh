@@ -166,6 +166,7 @@ trap cleanup EXIT
 URL=""
 for _ in $(seq 1 150); do
   URL="$(grep -oE "dsh web: http://127\.0\.0\.1:$PORT/\?token=[A-Za-z0-9_-]+" "$LOGFILE" | tail -1 || true)"
+  URL="${URL#dsh web: }"
   [ -n "$URL" ] && break
   if ! kill -0 "$DSH_PID" 2>/dev/null; then break; fi
   sleep 2
