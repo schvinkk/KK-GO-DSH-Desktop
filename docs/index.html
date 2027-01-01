@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef2f7">
-  <meta name="description" content="KK Go v3.18.0：原生 DSH 界面 + 免费模型插件开箱即用 + 手机版 2.9.0 轻量 APK（约 12 MB，按需下载运行时 / 断点续传与断点续解 / 内核独立更新切换回退 / 目录可选全手机存储 / 移动端 UI 精修），Windows 安装包一键安装">
-  <title>KK Go · 原生 DSH · 免费模型开箱即用 · 手机版 2.9.0 轻量 APK</title>
+  <meta name="description" content="KK Go v3.18.1：原生 DSH 界面 + 免费模型插件开箱即用 + 手机版 2.10.0 完整离线 APK（约 330 MB，装好点开直接本地解压、首启零下载）与 11.6 MB 轻量在线版，真实 DSH 网页 UI 逐项重构，Windows 安装包一键安装">
+  <title>KK Go · 原生 DSH · 免费模型开箱即用 · 手机版 2.10.0 完整离线 APK</title>
   <link rel="icon" type="image/png" href="icons/icon-64.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <style>
@@ -36,24 +36,23 @@
     <header class="hero">
       <div class="logo"><img src="icons/brand-mark.png" alt="KK Go"></div>
       <div>
-        <h1>KK Go <span class="pill">v3.18.0 · 桌面版 3.18.0 + 手机版 2.9.0</span></h1>
-        <div class="sub">原生 DSH 界面 · 内核独立升级/切换/回退 · 手机轻量壳 + 按需运行时</div>
+        <h1>KK Go <span class="pill">v3.18.1 · 桌面版 3.18.1 + 手机版 2.10.0</span></h1>
+        <div class="sub">原生 DSH 界面 · 内核独立升级/切换/回退 · 手机完整离线版点开即解压（首启零下载）+ 轻量在线版</div>
       </div>
     </header>
 
     <section class="card">
-      <h2>v3.18.0 / 手机版 2.9.0 更新</h2>
+      <h2>v3.18.1 / 手机版 2.10.0 更新</h2>
       <ul>
-        <li><strong>手机版 2.9.0 · APK 526 MB → 约 12 MB</strong>：不再把基础系统与内核塞进 APK，改为首次启动按需下载瘦身基础系统（约 123.5 MB）与独立内核（约 210 MB，DSH 0.2.2-rc.5 / Node v24.22.1）；解压条目从 7.65 万降到 1.1 万，安装后自动清理安装包。</li>
-        <li><strong>断点续传 + 断点续解 + 切后台保活</strong>：<code>.part</code> + HTTP Range 多镜像下载与 SHA-256 校验；解压 journal 记录已完成条目，切后台、切屏回来或进程被杀后重新打开可继续，不再从零解压；前台服务 + 进度通知 + WakeLock 保持安装稳定。</li>
-        <li><strong>内核独立更新 / 切换 / 回退</strong>：与桌面版一样在「引擎」页检查内核更新、切换或回退旧内核，基础系统只装一次，无需重装 APK；2.8.0 老用户覆盖安装直接复用已有运行时。</li>
-        <li><strong>选工作区可选手机全部存储</strong>：目录选择器新增原生「从手机存储选择任意文件夹」（系统 SAF，内部存储 / SD 卡任意目录），单列底部弹层；授予「所有文件访问」返回后自动重启引擎重新挂载 <code>/sdcard</code> 与 <code>/storage</code>。</li>
-        <li><strong>移动端界面精修</strong>：侧栏贴边全高去大白卡；修复“新会话”按钮巨框/换行；弹窗、输入卡、工作区/模式按钮减边框减圆角；目录选择器适配窄屏与安全区。</li>
-        <li><strong>桌面版 3.18.0</strong>：内嵌 2.9.0 轻量 APK，安装包 885 MB → 357.1 MB（374.5 MB 十进制，Authenticode Valid）；内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1。iOS / 鸿蒙调研与落地方案见仓库 <code>docs/platforms/ios-harmonyos-research.md</code>。</li>
+        <li><strong>手机完整离线版 APK（默认主推，约 330 MB）</strong>：把瘦身 Ubuntu 24.04 arm64 基础系统（约 123.5 MB）与独立内核（约 210 MB，DSH 0.2.2-rc.5 / Node v24.22.1）原样打进 APK。装好后第一次点「安装并启动引擎」直接从安装包释放、SHA-256 校验并断点续解，<strong>全程无需联网下载</strong>；对标 dsh-Go 单 APK 内置运行时体验，同时保留 11.6 MB 轻量在线版（按需下载 + 断点续传/续解 + 多镜像）。</li>
+        <li><strong>真实 DSH 网页 UI 逐项重构（390×844 视口真实点按/输入复验）</strong>：恢复原生鲸鱼/「探索未至之境」单行标题/预览版徽标；整屏白底去悬浮圆角画布；顶栏 44px 修复右侧按钮溢出；输入卡 1px 细边/16px 圆角；移除压扁「标准模式」的宽度限制；侧栏贴边全高不再被通用弹窗规则误伤成双层大圆角白卡，删除误关用户侧栏的自动收起定时器；目录选择器改底部单列抽屉 + 四按钮单行 + 空目录提示；插件/自动化整页面板顶部 44px 让位；插件说明多行换行；设置四标签 2×2 网格；隐藏窄屏恒 0 宽无反馈的右侧栏按钮与触屏悬浮 tooltip。</li>
+        <li><strong>内核独立更新 / 切换 / 回退继续保留</strong>：基础系统只装一次，内核可单独检查更新、切换与回退；离线包后续发现更新的远端内核时仍可联网下载升级；2.8.0 / 2.9.0 老用户覆盖安装保留数据与进度。</li>
+        <li><strong>桌面版 3.18.1</strong>：内嵌手机 2.10.0 轻量 APK，安装包保持约 357 MB（Authenticode Valid）；内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1。iOS / 鸿蒙调研与落地方案见仓库 <code>docs/platforms/ios-harmonyos-research.md</code>。</li>
       </ul>
       <div class="btns">
-        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest">获取最新 Windows 安装包</a>
-        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.9.0.apk">下载手机版 2.9.0 轻量 APK</a>
+        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Setup-3.18.1.exe">下载 Windows 安装包 3.18.1</a>
+        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.10.0.apk">下载手机完整离线版 APK（约 330 MB）</a>
+        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.10.0-Lite.apk">下载手机轻量在线版 APK（约 11.6 MB）</a>
         <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop">查看 GitHub 仓库</a>
       </div>
     </section>
@@ -61,7 +60,7 @@
     <section class="card">
       <h2>手机版怎么用</h2>
       <ol>
-        <li><strong>本机运行（默认）</strong>：安装约 11.6 MB 的 APK 后打开 App → 点「启动本机 KK Go」，首次联网自动下载并解压基础系统与内核（合计约 334 MB，建议预留 2.5 GB 空间，支持切后台、断点续传与断点续解）后自动进入 DSH 界面；在「引擎」页可检查内核更新、切换 / 回退内核，授予「所有文件访问」或直接在工作区目录选择器里选手机任意目录。</li>
+        <li><strong>本机运行（默认，无需电脑）</strong>：推荐安装约 330 MB 的 <code>KKGo-Mobile-2.10.0.apk</code>（完整离线版）后打开 App → 点「安装并启动引擎」，首次直接从安装包释放并校验基础系统与内核（无需联网，建议预留 2.5 GB 空间，支持后台解压与断点续解）后自动进入 DSH 界面；想省安装包体积可选 <code>KKGo-Mobile-2.10.0-Lite.apk</code>（约 11.6 MB，首次联网按需下载 334 MB 运行时）。在「引擎」页可检查内核更新、切换 / 回退内核，授予「所有文件访问」或直接在工作区目录选择器里选手机任意目录。</li>
         <li><strong>连接电脑</strong>：手机与电脑连同一个 Wi-Fi（或 Tailscale / ZeroTier 组网）→ 电脑托盘右键「手机访问（连接 KK Go 手机版）…」复制地址 → 手机顶部切到「连接电脑」粘贴并连接。</li>
       </ol>
       <p class="note">连接电脑模式打不开时：确认同一 Wi-Fi 且路由器未开启「AP 隔离」（访客 Wi-Fi 常会隔离设备）；电脑首次可能弹出 Windows 防火墙提示，请点「允许」。</p>
@@ -72,7 +71,7 @@
       <p>KK Go 属于 <strong>DeepSeek Harness（DSH）</strong> 生态，兼容所有 DSH 客户端与插件；仓库里的 <code>dsh-*</code> 系列开源项目同样面向整个 DSH 生态，不局限于某一款客户端。</p>
     </section>
 
-    <p class="note">安装提示：下载 <code>KKGo-Setup-3.18.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。手机版首次下载运行时需要联网，所有大资产均提供 <code>.sha256</code> 校验文件；本机没有 Android 真机与 iOS/鸿蒙工具链，真机回归与 iOS/鸿蒙可安装包需后续在对应设备/构建机上完成。</p>
+    <p class="note">安装提示：下载 <code>KKGo-Setup-3.18.1.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。手机完整离线版装好首启不需要联网下载；轻量在线版首次需联网下载约 334 MB 运行时。所有大资产均提供 <code>.sha256</code> 校验文件；本机没有 Android 真机与 iOS/鸿蒙工具链，真机首次释放解压回归与 iOS/鸿蒙可安装包需后续在对应设备/构建机上完成。</p>
   </main>
 </body>
 </html>

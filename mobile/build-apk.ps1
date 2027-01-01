@@ -4,10 +4,11 @@
 #         从 APK 资产名解析手机版版本，显示更新说明，DownloadManager 下载 + SHA-256 校验 + 调起系统安装器，
 #         支持后台下载恢复/断点续传式进度、安装权限引导；v2.2.0: 参考 dsh-Go 强化安卓本机运行时。
 param(
-    [string]$Version = '2.9.0',
-    [int]$VersionCode = 15,
-    [string]$ReleaseTag = 'v3.18.0',
-    [switch]$BundleRuntime
+    [string]$Version = '2.10.0',
+    [int]$VersionCode = 16,
+    [string]$ReleaseTag = 'v3.19.0',
+    [switch]$BundleRuntime,
+    [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
 $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -126,6 +127,17 @@ if (-not $BundleRuntime) {
         Write-Host "LIGHTWEIGHT APK: excluding 490MB engine payload; independent assets staged in dist:"
         Write-Host "  rootfs  $rootfsName  $rSize B  SHA256 $rHash"
         Write-Host "  kernel  $runtimeName  $kSize B  SHA256 $kHash"
+        if ($Offline) {
+            # 完整离线版：把瘦身 rootfs 与内核 tar.gz 放进 APK assets（以 -0 存储，不再二次压缩）
+            $offRootDst = Join-Path "$out\assets" $rootfsName
+            $offRunDst = Join-Path "$out\assets" $runtimeName
+            Ensure-PayloadCopy $rootfsDst $offRootDst
+            Ensure-PayloadCopy $runtimeDst $offRunDst
+            if ((Get-Item -LiteralPath $offRootDst).Length -ne $rSize -or (Get-Item -LiteralPath $offRunDst).Length -ne $kSize) {
+                throw 'offline payload copy size mismatch'
+            }
+            Write-Host "OFFLINE APK: bundling $rootfsName ($rSize B) + $runtimeName ($kSize B) inside APK assets; first launch extracts locally with zero network."
+        }
     } else {
         Write-Warning 'offline-rootfs.bin or dsh-runtime.bin not found in assets; runtime-bundle.json NOT generated'
     }
@@ -139,8 +151,9 @@ $linkArgs = @('link', '-I', $androidJar, '--manifest', $manifest, '--java', "$ou
     '-o', "$out\base.apk", "$out\res.zip", '--min-sdk-version', '29', '--target-sdk-version', '34',
     '--version-code', "$VersionCode", '--version-name', $Version, '--auto-add-overlay')
 if (Test-Path $stageAssets) {
-    $linkArgs += @('-A', $stageAssets, '-0', 'bin', '-0', 'crt')
-    if ($BundleRuntime) { Write-Host 'Bundling full engine assets (legacy offline mode)...' }
+    $linkArgs += @('-A', $stageAssets, '-0', 'bin', '-0', 'crt', '-0', 'gz')
+    if ($Offline) { Write-Host 'Bundling OFFLINE assets (theme + inject + rootfs tar.gz + kernel tar.gz)...' }
+    elseif ($BundleRuntime) { Write-Host 'Bundling full engine assets (legacy offline mode)...' }
     else { Write-Host 'Bundling lightweight assets (mobile-inject.js, theme, python/pnpm helper)...' }
 }
 & (Join-Path $bt 'aapt2.exe') @linkArgs
@@ -197,7 +210,13 @@ Get-Content $ks | ForEach-Object {
     if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*)\s*$') { $kv[$Matches[1]] = $Matches[2] }
 }
 $ksPath = Join-Path $proj $kv['storeFile']
-$apkName = "KKGo-Mobile-$Version.apk"
+# 命名约定（手机端自更新只识别 KKGo-Mobile-<版本>.apk）：
+#   -Offline 完整离线版（推荐，首装免下载）→ KKGo-Mobile-<版本>.apk
+#   默认轻量在线版                       → KKGo-Mobile-<版本>-Lite.apk
+#   旧版 -BundleRuntime                   → KKGo-Mobile-<版本>-Legacy.apk
+if ($Offline) { $apkName = "KKGo-Mobile-$Version.apk" }
+elseif ($BundleRuntime) { $apkName = "KKGo-Mobile-$Version-Legacy.apk" }
+else { $apkName = "KKGo-Mobile-$Version-Lite.apk" }
 if (-not (Test-Path $dist)) { New-Item -ItemType Directory -Path $dist | Out-Null }
 $apkOut = Join-Path $dist $apkName
 & (Join-Path $bt 'apksigner.bat') sign --ks $ksPath --ks-key-alias $kv['keyAlias'] `

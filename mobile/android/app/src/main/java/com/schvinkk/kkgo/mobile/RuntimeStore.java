@@ -425,7 +425,80 @@ final class RuntimeStore {
         }
     }
 
-    /** 返回已校验的本地资产文件；不存在/不完整时进行断点续传下载，完成后强制校验 SHA-256。 */
+    /** 当前安装包是否为内置完整运行时的离线版 APK（assets 带 rootfs tar.gz）。 */
+    boolean hasOfflineBundle() {
+        try (InputStream in = ctx.getAssets().open("kkgo-rootfs-arm64.tar.gz")) {
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 完整离线版 APK 是否内置了该组件资产（按文件名匹配安装包 assets 根目录）。 */
+    boolean isBundled(Component c) {
+        if (c == null || c.fileName == null || c.fileName.isEmpty()) return false;
+        try (InputStream in = ctx.getAssets().open(c.fileName)) {
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 完整离线版：直接从安装包 assets 把同名 tar.gz 释放到 payload 目录并做 SHA-256 校验，全程零联网。
+     * 轻量包、或远端新增的更新内核若不在 assets 里，返回 false，由 ensurePayload 继续走下载流程。
+     */
+    private boolean copyBundledAsset(Component c, File target, DownloadListener listener) {
+        if (!isBundled(c)) return false;
+        File part = new File(payloadDir, c.fileName + ".part");
+        InputStream in = null;
+        OutputStream out = null;
+        try {
+            if (part.exists()) part.delete();
+            in = ctx.getAssets().open(c.fileName);
+            out = new FileOutputStream(part);
+            byte[] buf = new byte[256 * 1024];
+            long done = 0;
+            long lastReport = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                done += n;
+                if (listener != null && (done - lastReport >= 2L * 1024L * 1024L || done >= c.size)) {
+                    lastReport = done;
+                    listener.onProgress(done, c.size, "正在从安装包释放（无需联网）");
+                }
+            }
+            out.flush();
+            out.close();
+            out = null;
+            in.close();
+            in = null;
+            if (part.length() != c.size) {
+                part.delete();
+                return false;
+            }
+            String actual = sha256(part);
+            if (!actual.equalsIgnoreCase(c.sha256)) {
+                part.delete();
+                return false;
+            }
+            if (!part.renameTo(target)) {
+                copyFile(part, target);
+                part.delete();
+            }
+            writeText(new File(payloadDir, c.fileName + ".verified"), c.sha256);
+            if (listener != null) listener.onProgress(c.size, c.size, "已从安装包释放并校验完成");
+            return true;
+        } catch (Exception e) {
+            try { if (out != null) out.close(); } catch (Exception ignored) { }
+            try { if (in != null) in.close(); } catch (Exception ignored) { }
+            try { part.delete(); } catch (Exception ignored) { }
+            return false;
+        }
+    }
+
+    /** 返回已校验的本地资产文件；不存在/不完整时优先释放安装包内置资产，否则断点续传下载并强制校验 SHA-256。 */
     File ensurePayload(Component c, DownloadListener listener) throws IOException {
         if (c == null || !c.isValid()) throw new IOException("运行时清单缺少必要字段");
         if (!payloadDir.isDirectory() && !payloadDir.mkdirs() && !payloadDir.isDirectory()) {
@@ -433,6 +506,8 @@ final class RuntimeStore {
         }
         File target = payloadFile(c);
         if (isVerified(target, c)) return target;
+        // 完整离线版：安装包里已带同名 tar.gz，直接释放 + 校验，不需要任何网络
+        if (copyBundledAsset(c, target, listener)) return target;
         File part = new File(payloadDir, c.fileName + ".part");
         if (target.isFile()) target.delete();
         if (part.isFile() && part.length() > c.size) part.delete();

@@ -152,6 +152,11 @@ final class LocalEngine {
         return false;
     }
 
+    /** 当前安装包是否内置了完整运行时（离线版 APK，首装无需联网下载）。 */
+    boolean isOfflineBundle() {
+        return runtimeStore.hasOfflineBundle();
+    }
+
     /** 基础系统是否已装好：旧版 v5 内置安装或新版独立 rootfs 安装均可。 */
     boolean isRootfsReady() {
         boolean base = new File(rootfsDir, "usr/bin/python3.12").isFile()
@@ -932,10 +937,17 @@ final class LocalEngine {
             throw new IOException("当前安装包与运行时清单不匹配（缺少基础系统 rootfs 信息），请下载最新安装包");
         }
         checkFreeSpace(2L * 1024L * 1024L * 1024L + rootfs.size, "首次下载并解压基础系统");
+        final boolean rootfsBundled = runtimeStore.isBundled(rootfs);
         final long[] lastBytes = {0};
         final int[] lastFiles = {0};
-        File payload = runtimeStore.ensurePayload(rootfs, (done, total, text) ->
-                emitDownloadProgress("系统基础环境（" + mb(total) + " MB）", done, total));
+        File payload = runtimeStore.ensurePayload(rootfs, (done, total, text) -> {
+            if (rootfsBundled) {
+                int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
+                emitPhase("正在从安装包释放系统基础环境（无需联网）… " + pct + "%（" + mb(done) + " / " + mb(total) + " MB）", false, pct);
+            } else {
+                emitDownloadProgress("系统基础环境（" + mb(total) + " MB）", done, total);
+            }
+        });
         File staging = new File(linuxDir, "ubuntu-staging");
         prepareStaging(staging, "rootfs-" + rootfs.sha256);
         File oldRoot = rootfsDir;
@@ -1021,11 +1033,16 @@ final class LocalEngine {
         }
         installingKernelId = id;
         try {
-            checkFreeSpace(1300L * 1024L * 1024L, "下载并解压 DSH 内核");
-            cb.onPhase("正在检查内核下载…", true, 0);
+            final boolean kernelBundled = runtimeStore.isBundled(k);
+            checkFreeSpace((kernelBundled ? 1750L : 1300L) * 1024L * 1024L,
+                    kernelBundled ? "释放并解压安装包内置 DSH 内核" : "下载并解压 DSH 内核");
+            cb.onPhase(kernelBundled ? "正在从安装包释放 DSH 内核…" : "正在检查内核下载…", true, 0);
             File payload = runtimeStore.ensurePayload(k, (done, total, text) -> {
                 int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
-                String msg = "正在下载" + (k.name == null || k.name.isEmpty() ? " DSH 内核" : " " + k.name)
+                String msg = kernelBundled
+                        ? "正在从安装包释放" + (k.name == null || k.name.isEmpty() ? " DSH 内核" : " " + k.name)
+                        + "（无需联网）… " + pct + "%（" + mb(done) + " / " + mb(total) + " MB）"
+                        : "正在下载" + (k.name == null || k.name.isEmpty() ? " DSH 内核" : " " + k.name)
                         + "… " + pct + "%（" + mb(done) + " / " + mb(total) + " MB）";
                 cb.onPhase(msg, false, pct);
                 emitPhase(msg, false, pct);

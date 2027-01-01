@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   if (window.__kkgoMobileInjected) return;
   window.__kkgoMobileInjected = true;
 
@@ -7,7 +7,7 @@
   }
 
   window.KKGoMobile = {
-    version: '2.9.0',
+    version: '2.10.0',
     attach: function () {
       var el = document.querySelector('input[type=file]');
       if (!el) return false;
@@ -42,22 +42,8 @@
     }, true);
   } catch (e) {}
 
-  // 手机窄屏：首屏自动收起侧栏一次
-  try {
-    var tries = 0;
-    var iv = setInterval(function () {
-      tries++;
-      if (window.innerWidth >= 720) { clearInterval(iv); return; }
-      var mask = document.querySelector('[class*="drawerMask"]');
-      var side = document.querySelector('[class*="sidebarCol"]');
-      if (mask && side) {
-        clearInterval(iv);
-        setTimeout(function () { try { mask.click(); } catch (err) {} }, 900);
-      } else if (tries > 80) {
-        clearInterval(iv);
-      }
-    }, 400);
-  } catch (e) {}
+  // 手机窄屏：DSH 原生在窄屏默认就收起侧栏；不再强行定时点遮罩，
+  // 否则用户在首屏 1.5 秒内主动打开侧栏会被误关（旧版真实缺陷）。
 
   // ---------- DSH 工作区目录选择器移动端增强 ----------
   function findDirDialog() {
@@ -75,12 +61,47 @@
     return null;
   }
 
+  function updateDirEmptyHint(dlg) {
+    try {
+      var cols = dlg.querySelectorAll('[class*="ZuhsRW_column"]');
+      var last = null;
+      for (var i = 0; i < cols.length; i++) {
+        var cs = null;
+        try { cs = window.getComputedStyle(cols[i]); } catch (err) {}
+        var r = cols[i].getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && (!cs || cs.display !== 'none')) last = cols[i];
+      }
+      var old = dlg.querySelector('.kkgo-dir-empty');
+      if (!last) { if (old) old.remove(); return; }
+      var rows = last.querySelectorAll('[class*="ZuhsRW_row"]');
+      var loading = last.querySelector('[class*="ZuhsRW_loading"], [class*="ZuhsRW_spinner"], [class*="ZuhsRW_skeleton"], [class*="ZuhsRW_error"]');
+      var typing = false;
+      var inputs = dlg.querySelectorAll('input');
+      for (var k = 0; k < inputs.length; k++) {
+        if (!/pathInput/i.test(String(inputs[k].className || '')) && (inputs[k].value || '').trim()) { typing = true; break; }
+      }
+      var need = rows.length === 0 && !loading && !typing;
+      if (need) {
+        if (!old) {
+          old = document.createElement('div');
+          old.className = 'kkgo-dir-empty';
+          old.textContent = '此文件夹为空，可直接点「打开」选中当前文件夹';
+          last.appendChild(old);
+        } else if (old.textContent !== '此文件夹为空，可直接点「打开」选中当前文件夹') {
+          old.textContent = '此文件夹为空，可直接点「打开」选中当前文件夹';
+        }
+      } else if (old) old.remove();
+    } catch (e) {}
+  }
+
   function enhanceDirDialog() {
     var dlg = findDirDialog();
+    try { document.documentElement.classList.toggle('kkgo-dir-open', !!dlg); } catch (e) {}
     if (!dlg) return;
     try {
       var twoPane = !!dlg.querySelector('[class*="ZuhsRW_divider"]');
       dlg.classList.toggle('kkgo-dir-two', twoPane);
+      updateDirEmptyHint(dlg);
       if (!dlg.querySelector('.kkgo-native-folder-btn')) {
         var header = dlg.querySelector('[class*="ZuhsRW_header"]') || dlg;
         var btn = document.createElement('button');
@@ -181,6 +202,16 @@
     }
   };
 
+  // 整页插件面板（插件/自动化任务等）出现时给根节点打标记，供 CSS 给顶部左侧“打开侧边栏”按钮让位
+  function syncPanelClass() {
+    var has = false;
+    try { has = !!document.querySelector('[data-plugin-panel="true"], .pI_x6G_mainPanel[data-global-panel]'); } catch (e) {}
+    document.documentElement.classList.toggle('kkgo-panel-open', has);
+  }
+  try {
+    new MutationObserver(function () { syncPanelClass(); }).observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  syncPanelClass();
   try { enhanceDirDialog(); } catch (e) {}
   setInterval(enhanceDirDialog, 400);
   document.addEventListener('click', function () { setTimeout(enhanceDirDialog, 60); }, true);

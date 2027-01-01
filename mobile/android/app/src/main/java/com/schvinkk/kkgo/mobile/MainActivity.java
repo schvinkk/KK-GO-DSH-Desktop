@@ -118,8 +118,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    static final String APP_VERSION = "2.9.0";
-    private static final int APP_VERSION_CODE = 15;
+    static final String APP_VERSION = "2.10.0";
+    private static final int APP_VERSION_CODE = 16;
     private static final int REQ_PICK_FOLDER = 1009;
     private boolean kernelUpdateBusy = false;
     private String kernelPhaseText = "";
@@ -2308,6 +2308,7 @@ public class MainActivity extends Activity {
         boolean running = eng.isRunning();
         boolean starting = localStarting || eng.isStarting();
         boolean installed = eng.isExtracted();
+        boolean offlineBundle = eng.isOfflineBundle();
 
         String pillText;
         int pillFg, pillBg, dotColor;
@@ -2366,7 +2367,9 @@ public class MainActivity extends Activity {
             if (installed) {
                 engSubline.setText("正在加载 DSH 内核与插件，通常需要十几秒；切到后台也会继续运行");
             } else {
-                engSubline.setText("轻量安装包已就绪：首次启动按需下载基础系统（约 290 MB）与内核（约 200 MB），支持断点续传、后台解压，切走再回来不会中断");
+                engSubline.setText(offlineBundle
+                        ? "完整离线安装包已就绪：首次启动直接从安装包释放并校验基础系统与内核（无需联网），支持后台解压与断点续解，切走再回来不会中断"
+                        : "轻量安装包已就绪：首次启动按需下载基础系统（约 290 MB）与内核（约 200 MB），支持断点续传、后台解压，切走再回来不会中断");
             }
             if (kernelUpdateBusy) {
                 engHeadline.setText("正在更新 DSH 内核");
@@ -2440,7 +2443,9 @@ public class MainActivity extends Activity {
                 engProgressText.setTextColor(KkUi.TEXT_SUB);
             } else {
                 engHeadline.setText("尚未安装本机运行时");
-                engSubline.setText("轻量安装包：首次启动按需下载基础系统 + 内核，支持断点续传与后台解压");
+                engSubline.setText(offlineBundle
+                        ? "完整离线版：首次启动直接从安装包释放基础系统 + 内核（无需联网），支持后台解压与断点续解"
+                        : "轻量安装包：首次启动按需下载基础系统 + 内核，支持断点续传与后台解压");
                 engProgressText.setText("点击启动，在手机本地安装并运行 DeepSeek Harness");
                 engProgressText.setTextColor(KkUi.TEXT_DIM);
             }
