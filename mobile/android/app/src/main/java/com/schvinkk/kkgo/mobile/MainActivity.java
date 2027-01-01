@@ -116,8 +116,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.7.0";
-    private static final int APP_VERSION_CODE = 13;
+    private static final String APP_VERSION = "2.8.0";
+    private static final int APP_VERSION_CODE = 14;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final int TAB_CHAT = 0;
@@ -311,7 +311,7 @@ public class MainActivity extends Activity {
             "  if (window.__kkgoMobileInjected) return;\n" +
             "  window.__kkgoMobileInjected = true;\n" +
             "  window.KKGoMobile = {\n" +
-            "    version: '2.7.0',\n" +
+            "    version: '2.8.0',\n" +
             "    attach: function(){\n" +
             "      var el = document.querySelector('input[type=file]');\n" +
             "      if (!el) return false;\n" +
@@ -1962,7 +1962,7 @@ public class MainActivity extends Activity {
         if (starting) {
             String phase = TextUtils.isEmpty(enginePhaseText) ? "正在启动本机引擎…" : enginePhaseText;
             engHeadline.setText(installed ? "正在启动本机引擎" : "正在准备本机引擎");
-            engSubline.setText(installed ? "正在加载 DSH 内核与插件，通常需要十几秒" : "首次启动需解压约 1.6 GB 运行时，请保持前台并确保存储充足");
+            engSubline.setText(installed ? "正在加载 DSH 内核与插件，通常需要十几秒" : "首次启动需解压约 2 GB 运行时，请保持前台并确保存储充足");
             engProgressText.setText(phase);
             engProgressText.setTextColor(KkUi.TEXT_SUB);
             engProgress.setVisibility(View.VISIBLE);
@@ -1990,7 +1990,7 @@ public class MainActivity extends Activity {
             }
         } else if (running) {
             engHeadline.setText("本机引擎运行中");
-            engSubline.setText("DSH " + kernel + " · Node.js 24 · 本地服务 127.0.0.1:" + port);
+            engSubline.setText("DSH " + kernel + " · Node.js " + LocalEngine.NODE_VERSION + " · 本地服务 127.0.0.1:" + port);
             engProgress.setVisibility(View.GONE);
             engProgressText.setText("服务已就绪，可随时进入 KK Go 对话");
             engProgressText.setTextColor(KkUi.OK);
@@ -2794,7 +2794,7 @@ public class MainActivity extends Activity {
         LinearLayout themeTexts = KkUi.column(this);
         themeTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         themeTexts.addView(KkUi.text(this, "KK Go 浅色主题", 14.5f, KkUi.TEXT, true));
-        TextView themeSub = KkUi.text(this, "为 DSH 网页套用桌面版同款冰川蓝浅色主题", 12, KkUi.TEXT_DIM, false);
+        TextView themeSub = KkUi.text(this, "强制浅色统一：与原生界面一致并阻挡 DSH 深色回流，关闭后交还 DSH 原始主题", 12, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams tslp = KkUi.lpMatchWrap();
         tslp.topMargin = dp(3);
         themeTexts.addView(themeSub, tslp);
@@ -3103,7 +3103,7 @@ public class MainActivity extends Activity {
         prefs.edit().putBoolean(KEY_WEB_THEME, webThemeEnabled).apply();
         applyThemeSwitchUi();
         if (webView != null) applyPageTheme(webView);
-        toast(webThemeEnabled ? "已开启 KK Go 浅色主题" : "已切换回 DSH 原始主题");
+        toast(webThemeEnabled ? "已开启 KK Go 浅色主题（强制统一浅色）" : "已切换回 DSH 原始主题");
     }
 
     private void refreshSettingsUi() {
@@ -5712,16 +5712,42 @@ public class MainActivity extends Activity {
             String fullCss = TextUtils.isEmpty(logoDataUrl)
                     ? themeCss
                     : ":root{--kkgo-logo:url('" + logoDataUrl + "');}\n" + themeCss;
+            String lockJs = "(function(){try{"
+                    + "window.__kkgoForceLight=true;"
+                    + "try{if(!window.__kkgoMM&&window.matchMedia){var om=window.matchMedia.bind(window);"
+                    + "window.matchMedia=function(q){var r=om(q);if(window.__kkgoForceLight&&String(q).indexOf('prefers-color-scheme')>=0&&String(q).indexOf('dark')>=0){"
+                    + "try{Object.defineProperty(r,'matches',{get:function(){return false;},configurable:true});}catch(e){}}return r;};window.__kkgoMM=true;}}catch(e){}"
+                    + "var lock=function(){"
+                    + "try{var de=document.documentElement;if(de.style.colorScheme!=='light')de.style.colorScheme='light';"
+                    + "if(de.getAttribute('data-ds-theme-source')!=='light')de.setAttribute('data-ds-theme-source','light');}catch(e){}"
+                    + "try{var b=document.body;if(b){if(b.hasAttribute('data-ds-dark-theme'))b.removeAttribute('data-ds-dark-theme');"
+                    + "if(b.getAttribute('data-kkgo-mobile')!=='1')b.setAttribute('data-kkgo-mobile','1');"
+                    + "if(b.style.colorScheme&&b.style.colorScheme!=='light')b.style.colorScheme='light';"
+                    + "}}catch(e){}"
+                    + "};"
+                    + "try{if(window.__kkgoThemeObs){window.__kkgoThemeObs.disconnect();window.__kkgoThemeObs=null;}"
+                    + "var obs=new MutationObserver(function(){lock();});"
+                    + "obs.observe(document.documentElement,{attributes:true,attributeFilter:['style','data-ds-theme-source','class']});"
+                    + "if(document.body)obs.observe(document.body,{attributes:true,attributeFilter:['data-ds-dark-theme','style']});"
+                    + "window.__kkgoThemeObs=obs;"
+                    + "if(window.__kkgoThemeTimer)clearInterval(window.__kkgoThemeTimer);"
+                    + "window.__kkgoThemeTimer=setInterval(lock,1500);}catch(e){}"
+                    + "lock();"
+                    + "}catch(e){}})();";
             js = "(function(){try{var old=document.getElementById('kkgo-hyperos-theme');"
                     + "var s=old||document.createElement('style');s.id='kkgo-hyperos-theme';s.setAttribute('data-kkgo','mobile');"
                     + "s.textContent=" + JSONObject.quote(fullCss) + ";"
                     + "if(!old)(document.head||document.documentElement).appendChild(s);"
-                    + "document.documentElement.style.colorScheme='light';"
-                    + "try{if(document.body)document.body.setAttribute('data-kkgo-mobile','1');}catch(e2){}"
-                    + "}catch(e){}})();";
+                    + "}catch(e){}})();\n" + lockJs;
         } else {
-            js = "(function(){try{var old=document.getElementById('kkgo-hyperos-theme');if(old) old.remove();"
-                    + "document.documentElement.style.colorScheme='';}catch(e){}})();";
+            js = "(function(){try{window.__kkgoForceLight=false;"
+                    + "if(window.__kkgoThemeObs){window.__kkgoThemeObs.disconnect();window.__kkgoThemeObs=null;}"
+                    + "if(window.__kkgoThemeTimer){clearInterval(window.__kkgoThemeTimer);window.__kkgoThemeTimer=null;}"
+                    + "var old=document.getElementById('kkgo-hyperos-theme');if(old) old.remove();"
+                    + "document.documentElement.style.colorScheme='';"
+                    + "try{document.documentElement.removeAttribute('data-ds-theme-source');}catch(e2){}"
+                    + "try{if(document.body)document.body.removeAttribute('data-kkgo-mobile');}catch(e2){}"
+                    + "}catch(e){}})();";
         }
         view.evaluateJavascript(js, null);
     }
@@ -5732,7 +5758,7 @@ public class MainActivity extends Activity {
         hostText.setTextColor(KkUi.WARN);
         boolean local = currentUrl != null && (currentUrl.contains("127.0.0.1") || currentUrl.contains("localhost"));
         if (local) {
-            errorText.setText(reason + "\n\n本机引擎排查：\n· 首次启动需要解压约 1.6 GB 运行时，请保持前台并确认存储充足\n"
+            errorText.setText(reason + "\n\n本机引擎排查：\n· 首次启动需要解压约 2 GB 运行时，请保持前台并确认存储充足\n"
                     + "· 切到底部「引擎」→「查看引擎日志」，可看到 proot / DSH 的完整输出\n"
                     + "· 在引擎页点「启动本机引擎」可重新拉起本机引擎\n\n当前地址：" + currentUrl);
         } else {

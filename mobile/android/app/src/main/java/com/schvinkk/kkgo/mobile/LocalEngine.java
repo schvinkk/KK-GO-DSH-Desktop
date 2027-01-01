@@ -76,7 +76,8 @@ final class LocalEngine {
     private static final String ASSET_PNPM = "pnpm-runtime.bin";
     private static final String POLICY_COMPAT_DIR =
             "usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/dsha-destructive-policy";
-    private static final String READY_MARKER = ".kkgo-engine-v4";
+    // v5：DSH 0.2.2-rc.5 + Node v24.22.1（与桌面端内核同步），旧 v4 运行时会在升级后自动重新解压
+    private static final String READY_MARKER = ".kkgo-engine-v5";
     private static final String AGENTS_MARKER = "<!-- kkgo-mobile:managed -->";
     private static final String NPM_MIRROR = "https://registry.npmmirror.com/";
     private static final int DEFAULT_PORT = 18632;
@@ -283,7 +284,7 @@ final class LocalEngine {
     String getDshVersion() {
         String v = readPackageVersion(new File(rootfsDir,
                 "usr/local/lib/node_modules/@deepseek-ai/dsh/package.json"));
-        return v == null ? "0.2.2-rc.1" : v;
+        return v == null ? KERNEL_FALLBACK : v;
     }
 
     String getPnpmVersion() {
@@ -306,8 +307,8 @@ final class LocalEngine {
         return "3.12";
     }
 
-    static final String NODE_VERSION = "v24.19.0";
-    static final String KERNEL_FALLBACK = "0.2.2-rc.1";
+    static final String NODE_VERSION = "v24.22.1";
+    static final String KERNEL_FALLBACK = "0.2.2-rc.5";
 
     /** 统计目录占用（递归；跳过符号链接避免死循环）。可能耗时，请在工作线程调用。 */
     static long treeSize(File f) {
@@ -749,7 +750,7 @@ final class LocalEngine {
             long free = stat.getAvailableBytes();
             if (free < MIN_FREE_BYTES) {
                 long freeMb = free / (1024L * 1024L);
-                throw new IOException("手机可用存储空间不足：首次启动解压约需 1.7 GB，至少需要 2 GB 可用空间，当前可用约 " + freeMb
+                throw new IOException("手机可用存储空间不足：首次启动解压约需 2 GB，至少需要 2 GB 可用空间，当前可用约 " + freeMb
                         + " MB。请清理手机存储后重试。");
             }
             log("存储空间检查通过：可用 " + (free / (1024L * 1024L)) + " MB");
@@ -821,7 +822,7 @@ final class LocalEngine {
             }
             swapped = true;
             try {
-                writeText(marker, "4\n"); // v4：staging 解包 + Os API + /tmp 补齐 + dsha-destructive-policy 兼容模块
+                writeText(marker, "5\n"); // v5：staging 解包 + Os API + /tmp 补齐 + DSH 0.2.2-rc.5 / Node v24.22.1 运行时
             } catch (IOException e) {
                 log("写就绪标记失败: " + e.getMessage());
                 throw new IOException("写入就绪标记失败：" + e.getMessage(), e);
@@ -1315,7 +1316,7 @@ final class LocalEngine {
         writeResolvConf();
         final boolean lanShare = isLanShareEnabled();
         final String lanIp = lanShare ? findLanIpv4() : null;
-        // DSH 0.2.2-rc.1 明确拒绝 --host 0.0.0.0（通配地址会暴露远程代码执行），
+        // DSH 0.2.2 系列明确拒绝 --host 0.0.0.0（通配地址会暴露远程代码执行），
         // 只允许绑定一个具体网卡地址：局域网共享时绑定当前手机的 Wi-Fi/热点 IPv4。
         final boolean bindLan = lanShare && lanIp != null && !lanIp.isEmpty();
         final String host = bindLan ? lanIp : "127.0.0.1";

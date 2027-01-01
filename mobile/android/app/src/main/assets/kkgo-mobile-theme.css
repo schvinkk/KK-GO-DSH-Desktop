@@ -1,10 +1,11 @@
 
 /* ============================================================
-   KK Go HyperOS 清爽主题 v3.3.0
+   KK Go 手机版 HyperOS 强制浅色主题 v2.8.0
+   —— 与手机原生 HyperOS 浅色界面统一；不跟随系统深色（是否启用由原生“KK Go 浅色主题”开关控制）
    —— 浅色：HyperOS 白 / 冰川蓝（#F4F6F9 底 + #FFFFFF 卡片 + #3482FF 主色）
-   —— 深色：HyperOS 暗夜（#0E1116 底 + #171B22 卡片 + #4C93FF 主色）
+   —— 不提供深色主题：移动端统一浅色，与原生外壳一致
    ============================================================ */
-body, body[data-ds-dark-theme] {
+body {
   --kkgo-a1: #3482FF;
   --kkgo-a2: #5AA0FF;
   --kkgo-a3: #2BC8A5;
@@ -97,145 +98,6 @@ body, body[data-ds-dark-theme] {
   --dsw-alias-hovercard-label-tertiary: #8A93A3 !important;
 }
 
-/* 深色：HyperOS 暗夜 */
-body[data-ds-dark-theme] {
-  --dsw-static-neutral-bluish-00: #FFFFFF;
-  --dsw-static-neutral-bluish-50: #F5F7FA;
-  --dsw-static-neutral-bluish-55: #EEF1F6;
-  --dsw-static-neutral-bluish-60: #E8ECF2;
-  --dsw-static-neutral-bluish-75: #DCE1EA;
-  --dsw-static-neutral-bluish-90: #D0D7E2;
-  --dsw-static-neutral-bluish-100: #C6CEDA;
-  --dsw-static-neutral-bluish-150: #B8C2D1;
-  --dsw-static-neutral-bluish-200: #A6B2C4;
-  --dsw-static-neutral-bluish-300: #8D9BB0;
-  --dsw-static-neutral-bluish-310: #8391A7;
-  --dsw-static-neutral-bluish-400: #74839A;
-  --dsw-static-neutral-bluish-500: #63738C;
-  --dsw-static-neutral-bluish-600: #506079;
-  --dsw-static-neutral-bluish-700: #3D4C63;
-  --dsw-static-neutral-bluish-750: #344157;
-  --dsw-static-neutral-bluish-800: #2A3548;
-  --dsw-static-neutral-bluish-850: #222C3C;
-  --dsw-static-neutral-bluish-875: #1C2432;
-  --dsw-static-neutral-bluish-900: #171E2A;
-  --dsw-static-neutral-bluish-950: #0E1116;
-  --dsw-static-neutral-bluish-1000: #090B0F;
-  --dsw-static-neutral-00: #FFFFFF;
-  --dsw-static-neutral-50: #F4F6F9;
-  --dsw-static-neutral-100: #E7EAF0;
-  --dsw-static-neutral-150: #D9DEE7;
-  --dsw-static-neutral-200: #C9D0DC;
-  --dsw-static-neutral-250: #B7C0CE;
-  --dsw-static-neutral-300: #A4AFBF;
-  --dsw-static-neutral-400: #8793A6;
-  --dsw-static-neutral-500: #6E7B8F;
-  --dsw-static-neutral-550: #5C697D;
-  --dsw-static-neutral-600: #4B576A;
-  --dsw-static-neutral-700: #3A4557;
-  --dsw-static-neutral-800: #293344;
-  --dsw-static-neutral-850: #1F2836;
-  --dsw-static-neutral-900: #151B25;
-  --dsw-static-neutral-1000: #090B0F;
-  --dsw-static-deepseek-50: #EDF4FF;
-  --dsw-static-deepseek-100: #DBE9FF;
-  --dsw-static-deepseek-200: #BFD8FF;
-  --dsw-static-deepseek-300: #9DC3FF;
-  --dsw-static-deepseek-400: #7BADFF;
-  --dsw-static-deepseek-450: #5C9AFF;
-  --dsw-static-deepseek-500: #3482FF;
-  --dsw-static-deepseek-600: #2672F2;
-  --dsw-static-blue-300: #BFE0FF;
-  --dsw-static-blue-400: #8EC2FF;
-  --dsw-static-blue-450: #5AA0FF;
-  --dsw-static-blue-500: #3482FF;
-  --dsw-static-violet-400: #9DBBFF;
-  --dsw-static-violet-600: #4C93FF;
-
-  --dsw-alias-bg-base: #0E1116 !important;
-  --dsw-alias-bg-layer-1: #171B22 !important;
-  --dsw-alias-bg-layer-2: #1C212A !important;
-  --dsw-alias-bg-layer-3: #232934 !important;
-  --dsw-alias-bg-module-platform: #151920 !important;
-  --dsw-alias-bg-overlay: #2A313D !important;
-  --dsw-alias-bg-mask-drop: rgba(10, 12, 16, .74) !important;
-  --dsw-alias-border-l1: rgba(255, 255, 255, .06) !important;
-  --dsw-alias-border-l2: rgba(255, 255, 255, .09) !important;
-  --dsw-alias-border-l2-darkmode-thin: rgba(255, 255, 255, .06) !important;
-  --dsw-alias-border-l3: rgba(255, 255, 255, .14) !important;
-  --dsw-alias-border-l4: rgba(255, 255, 255, .20) !important;
-  --dsw-alias-border-inverted: rgba(255, 255, 255, .07) !important;
-  --dsw-alias-border-inverted2: rgba(255, 255, 255, .10) !important;
-  --dsw-alias-border-selected: #4C93FF !important;
-  --dsw-alias-brand-primary: #4C93FF !important;
-  --dsw-alias-brand-primary-invert: #EDF4FF !important;
-  --dsw-alias-brand-text: #EDF1F7 !important;
-  --dsw-alias-brand-primary-new-colorprimary-new-color: #5AA0FF !important;
-  --dsw-alias-button-primary-fill: #3482FF !important;
-  --dsw-alias-button-primary-hover: #4C93FF !important;
-  --dsw-alias-button-primary-dimmed: rgba(52, 130, 255, .35) !important;
-  --dsw-alias-label-primary-foreground: #FFFFFF !important;
-  --dsw-alias-button-contrast-fill: #3482FF !important;
-  --dsw-alias-button-info-fill: #3482FF !important;
-  --dsw-alias-button-info-hover: #5AA0FF !important;
-  --dsw-alias-button-floating-fill: #1C212A !important;
-  --dsw-alias-button-floating-hover: #262D39 !important;
-  --dsw-alias-button-elevated-fill: #242B36 !important;
-  --dsw-alias-button-ghost-active-fill: #1E3354 !important;
-  --dsw-alias-button-ghost-active-hover: #26406A !important;
-  --dsw-alias-button-ghost-active-border: #4C93FF !important;
-  --dsw-alias-button-tool-bar-fill: rgba(76, 147, 255, .55) !important;
-  --dsw-alias-button-tool-bar-fill-invisible: rgba(76, 147, 255, .28) !important;
-  --dsw-alias-button-tool-bar-hover: rgba(76, 147, 255, .80) !important;
-  --dsw-alias-card-fill: #171B22 !important;
-  --dsw-alias-card-fill-hover: #1E242D !important;
-  --dsw-alias-card-tile-fill: rgba(255, 255, 255, .04) !important;
-  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, .06) !important;
-  --dsw-alias-interactive-bg-active: rgba(76, 147, 255, .16) !important;
-  --dsw-alias-interactive-bg-hover-accent: rgba(76, 147, 255, .22) !important;
-  --dsw-alias-interactive-bg-hover-solid: #232A35 !important;
-  --dsw-alias-link: #7BADFF !important;
-  --dsw-alias-state-business-primary: #4C93FF !important;
-  --dsw-alias-markdown-inline-code: rgba(76, 147, 255, .14) !important;
-  --dsw-alias-markdown-tag: rgba(43, 200, 165, .14) !important;
-  --dsw-alias-markdown-code-block: #10141B !important;
-  --dsw-alias-markdown-code-block-banner: #171B22 !important;
-  --dsw-alias-markdown-placeholder: #171B22 !important;
-  --dsw-alias-toast-bg: #2A313D !important;
-  --dsw-alias-toast-label: #FFFFFF !important;
-  --dsw-alias-toast-action: #8EC2FF !important;
-  --dsw-alias-tooltip-bg: #2A313D !important;
-  --dsw-alias-tooltip-label: #FFFFFF !important;
-  --dsw-alias-scrollbar-bg-l1: rgba(255, 255, 255, .22) !important;
-  --dsw-alias-scrollbar-hover-l1: rgba(255, 255, 255, .46) !important;
-  --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, .12) !important;
-  --dsw-alias-scrollbar-hover-l2: rgba(255, 255, 255, .30) !important;
-  --dsw-specific-sidebar-fill: #13171D !important;
-  --dsw-specific-sidebar-tint: #181D25 !important;
-  --dsw-specific-sidebar-nav-item-active: rgba(76, 147, 255, .18) !important;
-  --dsw-specific-sidebar-nav-item-active-accent: rgba(76, 147, 255, .16) !important;
-  --dsw-specific-sidebar-glass-fill: rgba(23, 27, 34, .74) !important;
-  --dsw-specific-sidebar-glass-hover: rgba(34, 40, 50, .92) !important;
-  --dsw-specific-sidebar-glass-collapsed-fill: rgba(23, 27, 34, .62) !important;
-  --dsw-specific-sidebar-glass-collapsed-hover: rgba(34, 40, 50, .92) !important;
-  --dsw-specific-input-major: #1B2029 !important;
-  --dsw-specific-login-input: #171B22 !important;
-  --dsw-specific-bubble: #1E2A3D !important;
-  --dsw-specific-tip: #1E2A3D !important;
-  --dsw-specific-selector: #232934 !important;
-  --dsw-specific-menu: rgba(23, 27, 34, .96) !important;
-  --dsw-menu-surface-fill: rgba(23, 27, 34, .96) !important;
-  --dsw-alias-menu-group-header-fill: rgba(23, 27, 34, .98) !important;
-  --dsw-alias-hovercard-bg: #1E242D !important;
-  --dsw-alias-hovercard-label-primary: #EDF1F7 !important;
-  --dsw-alias-hovercard-label-secondary: #A5B0C0 !important;
-  --dsw-alias-hovercard-label-tertiary: #7F8B9D !important;
-  --dsw-alias-illustration-background: #171B22 !important;
-  --dsw-alias-illustration-surface: #242B36 !important;
-  --dsw-alias-illustration-backing: #2A313D !important;
-  --dsw-alias-illustration-inset: #2A313D !important;
-  --dsw-alias-illustration-shadow: #2A313D !important;
-}
 
 /* —— 全局质感：选区、滚动条、焦点环 —— */
 ::selection { background: rgba(52, 130, 255, .24) !important; }
@@ -262,10 +124,7 @@ body[data-ds-dark-theme] {
   background-clip: padding-box !important;
 }
 ::-webkit-scrollbar-track:hover { background: rgba(100, 116, 139, .06) !important; }
-body[data-ds-dark-theme] ::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, .24) !important; border: 3px solid transparent !important; background-clip: padding-box !important; }
-body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, .48) !important; border-width: 2px !important; background-clip: padding-box !important; }
-body[data-ds-dark-theme] ::-webkit-scrollbar-thumb:active { background-color: rgba(76, 147, 255, .85) !important; border-width: 2px !important; background-clip: padding-box !important; }
-html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+html { color-scheme: light !important; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 
 /* —— KK Go 侧边栏品牌标识（HyperOS 圆角徽标） —— */
 .kkgo-brand-mark {
@@ -286,11 +145,6 @@ html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
   border-radius: 999px; font-size: 9px; font-weight: 700; letter-spacing: .08em;
   color: #fff; background: linear-gradient(100deg, #3482FF 0%, #5AA0FF 100%);
   box-shadow: 0 1px 4px rgba(52, 130, 255, .35); transform: translateY(-1px);
-}
-body[data-ds-dark-theme] .kkgo-brand-name { color: #EDF1F7 !important; }
-body[data-ds-dark-theme] .kkgo-brand-mark {
-  background: linear-gradient(135deg, #1C2A40 0%, #223A5E 100%);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .45), 0 0 0 1px rgba(76, 147, 255, .22) inset;
 }
 
 /* ============================================================
@@ -322,25 +176,6 @@ html, body {
   --kk-shadow: 0 10px 30px rgba(30, 45, 80, .08), 0 1px 2px rgba(30, 45, 80, .04);
   --kk-shadow-lg: 0 24px 80px rgba(15, 23, 42, .22), 0 0 0 1px rgba(15, 23, 42, .06);
   --kk-radius: 16px;
-}
-body[data-ds-dark-theme] {
-  --kk-bg: #0B0F15;
-  --kk-surface: #141922;
-  --kk-surface-2: #1A212C;
-  --kk-surface-3: #222B38;
-  --kk-text: #EEF2F8;
-  --kk-text-2: #A8B3C5;
-  --kk-text-3: #778399;
-  --kk-line: rgba(255, 255, 255, .08);
-  --kk-line-soft: rgba(255, 255, 255, .05);
-  --kk-blue: #4C93FF;
-  --kk-blue-2: #73AEFF;
-  --kk-blue-soft: rgba(76, 147, 255, .16);
-  --kk-blue-text: #8FC0FF;
-  --kk-green: #35C98B;
-  --kk-green-soft: rgba(53, 201, 139, .14);
-  --kk-shadow: 0 10px 30px rgba(0, 0, 0, .35), 0 0 0 1px rgba(255, 255, 255, .04);
-  --kk-shadow-lg: 0 24px 80px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .08);
 }
 
 html, body, #root { background: var(--kk-bg) !important; }
@@ -465,9 +300,6 @@ body:not(.kk-right-open) [class*="P3OORG_session"] { display: none !important; }
 [class*="hHd-Xa_root"]:not([class*="hHd-Xa_collapsed"]) [class*="hHd-Xa_scrollArea"]::-webkit-scrollbar-thumb:active {
   background-color: rgba(52,130,255,.72) !important; border-width: 2px !important; background-clip: padding-box !important;
 }
-body[data-ds-dark-theme] [class*="hHd-Xa_root"]:not([class*="hHd-Xa_collapsed"]) [class*="hHd-Xa_scrollArea"]::-webkit-scrollbar-thumb {
-  background-color: rgba(255,255,255,.26) !important;
-}
 [class*="hHd-Xa_scrollFade"] { display: none !important; }
 [class*="hHd-Xa_regionArea"] { height: auto !important; flex: 1 0 auto !important; }
 [class*="hHd-Xa_footArea"] {
@@ -576,7 +408,6 @@ body[data-ds-dark-theme] [class*="hHd-Xa_root"]:not([class*="hHd-Xa_collapsed"])
 
 /* ---------- 主区域：头部、英雄区、输入卡 ---------- */
 [class*="wSkVaW_root"] { background: radial-gradient(620px 280px at 50% 28%, rgba(52, 130, 255, .075), transparent 72%), var(--kk-surface) !important; }
-body[data-ds-dark-theme] [class*="wSkVaW_root"] { background: radial-gradient(620px 280px at 50% 28%, rgba(76, 147, 255, .16), transparent 72%), var(--kk-surface) !important; }
 .pI_x6G_centerCol { background: var(--kk-surface) !important; }
 .wSkVaW_headerBlank { height: 42px !important; min-height: 42px !important; padding: 0 10px 0 12px !important; background: transparent !important; border: none !important; }
 .wSkVaW_headerBlank button, .wSkVaW_headerCorner button {
@@ -605,7 +436,7 @@ body[data-ds-dark-theme] [class*="wSkVaW_root"] { background: radial-gradient(62
 [class*="pXSMma_root"] { margin-bottom: 8px !important; }
 [class*="pXSMma_stack"] { display: flex !important; flex-direction: column !important; align-items: center !important; gap: 6px !important; }
 [class*="pXSMma_headline"] { display: flex !important; align-items: center !important; justify-content: center !important; gap: 12px !important; height: auto !important; min-height: 48px !important; }
-[class*="pXSMma_fishHitbox"] { width: 46px !important; height: 46px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; background: transparent !important; }
+[class*="pXSMma_fishHitbox"] { width: 46px !important; height: 46px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; border-radius: 14px !important; overflow: hidden !important; background: #EAF3FF var(--kkgo-logo, none) center / 90% no-repeat !important; box-shadow: 0 4px 14px rgba(52, 130, 255, .20), inset 0 0 0 1px rgba(52, 130, 255, .14) !important; }
 [class*="pXSMma_fishHitbox"] svg { display: none !important; }
 [class*="pXSMma_fishHitbox"] .kkgo-hero-mark {
   width: 46px !important; height: 46px !important; border-radius: 14px !important; overflow: hidden;
@@ -700,7 +531,6 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
   background: var(--kk-green-soft) !important; color: #12865A !important; border: none !important;
   font-size: 11.5px !important; font-weight: 650 !important; box-shadow: none !important;
 }
-body[data-ds-dark-theme] .tb-balance-flash { color: #6BE3B0 !important; }
 [class*="uV2eYG_primary"] {
   width: 34px !important; height: 34px !important; border-radius: 12px !important;
   background: linear-gradient(145deg, #4A91FF 0%, #2F76FF 100%) !important;
@@ -853,7 +683,6 @@ body[data-ds-dark-theme] .tb-balance-flash { color: #6BE3B0 !important; }
   background: var(--kk-surface-2) !important; color: var(--kk-text-2) !important; margin-left: 4px;
 }
 .bt-settings-close:hover { background: #FDE8EA !important; color: #E5484D !important; }
-body[data-ds-dark-theme] .bt-settings-close:hover { background: rgba(229,72,77,.18) !important; }
 .bt-settings-scroll.bt-settings-page {
   flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important;
   padding: 18px 24px 26px !important; box-sizing: border-box !important; background: var(--kk-surface) !important;
@@ -911,7 +740,6 @@ body[data-ds-dark-theme] .bt-settings-close:hover { background: rgba(229,72,77,.
   background: #D6DDE8 !important; border: none !important; position: relative !important;
   transition: background .18s ease !important; box-shadow: inset 0 0 0 1px rgba(15,23,42,.05);
 }
-body[data-ds-dark-theme] .bt-switch { background: #374151 !important; }
 .bt-switch[aria-checked="true"], .bt-switch[data-checked="true"], .bt-switch.bt-switch-on, .bt-switch.checked {
   background: var(--kk-blue) !important;
 }
@@ -974,22 +802,6 @@ body[data-ds-dark-theme] .bt-switch { background: #374151 !important; }
   background: var(--kk-surface-2) !important; border: 1px solid var(--kk-line) !important;
   border-radius: 6px !important; padding: 1px 5px !important; color: var(--kk-text-2) !important;
 }
-/* ---------- 深色模式细节 ---------- */
-body[data-ds-dark-theme] .hHd-Xa_newSession {
-  background: linear-gradient(180deg, rgba(76,147,255,.20) 0%, rgba(76,147,255,.13) 100%) !important;
-  border-color: rgba(100,160,255,.28) !important;
-  color: #8FC0FF !important;
-  box-shadow: none !important;
-}
-body[data-ds-dark-theme] .hHd-Xa_newSession:hover { background: rgba(76,147,255,.26) !important; }
-body[data-ds-dark-theme] [class*="pXSMma_fishHitbox"] .kkgo-hero-mark,
-body[data-ds-dark-theme] .kk-set-brand img {
-  background: linear-gradient(135deg, #1C2A40 0%, #223A5E 100%) !important;
-  box-shadow: 0 4px 14px rgba(0,0,0,.35), inset 0 0 0 1px rgba(76,147,255,.22) !important;
-}
-body[data-ds-dark-theme] .bt-ov-tile { background: linear-gradient(150deg, var(--kk-surface-2) 0%, var(--kk-surface) 90%) !important; }
-body[data-ds-dark-theme] .bt-ov-bot { background: var(--kk-surface-2) !important; }
-body[data-ds-dark-theme] .bt-ov-chip { color: #8FC0FF !important; }
 
 /* ============================================================
    v3.9.0 破甲工坊（原生侧栏插件面板 · HyperOS 风格）
@@ -1055,8 +867,58 @@ body[data-ds-dark-theme] .bt-ov-chip { color: #8FC0FF !important; }
 .kk-armor-field input:focus, .kk-armor-field textarea:focus, .kk-armor-field select:focus { border-color: var(--kk-blue); box-shadow: 0 0 0 3px rgba(52,130,255,.12); }
 .kk-armor-fieldrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .kk-armor-toast { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); background: #1F2937; color: #fff; font-size: 12.5px; font-weight: 600; padding: 9px 16px; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.25); z-index: 2147483100; pointer-events: none; }
-body[data-ds-dark-theme] .kk-armor-btn.danger:hover { background: rgba(214,69,69,.15); border-color: rgba(214,69,69,.35); color: #FF8E8E; }
-body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+
+/* ============================================================
+   KK Go 品牌化（全宽生效：手机 / 平板 / 折叠屏 / 横屏大屏 WebView 统一 KK Go 视觉）
+   品牌标识、英雄区标题与图标、工作区副标题不再只依赖 ≤760px 窄屏断点
+   ============================================================ */
+/* —— KK Go 品牌化（与桌面端 kkgo-brand 一致的视觉，不改 DSH 逻辑） —— */
+.hHd-Xa_brandMark {
+  width: 30px !important; height: 30px !important; border-radius: 9px !important;
+  background: #EAF3FF var(--kkgo-logo, none) center / 92% no-repeat !important;
+  box-shadow: 0 1px 3px rgba(29, 33, 41, .10), 0 0 0 1px rgba(52, 130, 255, .12) inset !important;
+  overflow: hidden !important; flex: 0 0 30px !important;
+}
+.hHd-Xa_brandMark svg { display: none !important; }
+.hHd-Xa_brandName { display: inline-flex !important; align-items: center !important; gap: 6px !important; }
+.hHd-Xa_brandName svg { display: none !important; }
+.hHd-Xa_brandName::before {
+  content: "KK Go";
+  font-family: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: var(--kk-text); line-height: 22px;
+}
+.hHd-Xa_brandName::after {
+  content: "PRO";
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 8.5px; font-weight: 700; letter-spacing: .08em; color: #FFFFFF; line-height: 14px;
+  padding: 1px 6px; border-radius: 999px;
+  background: linear-gradient(100deg, #3482FF 0%, #69A6FF 100%);
+  box-shadow: 0 2px 6px rgba(52, 130, 255, .26);
+}
+[class*="pXSMma_fishHitbox"] {
+  width: 46px !important; height: 46px !important; border-radius: 14px !important; overflow: hidden !important;
+  background: #EAF3FF var(--kkgo-logo, none) center / 90% no-repeat !important;
+  box-shadow: 0 4px 14px rgba(52, 130, 255, .20), inset 0 0 0 1px rgba(52, 130, 255, .14) !important;
+}
+[class*="pXSMma_fishHitbox"] svg { display: none !important; }
+[class*="pXSMma_titleGroup"] > span:first-child { font-size: 0 !important; line-height: 0 !important; }
+[class*="pXSMma_titleGroup"] > span:first-child::after {
+  content: "KK Go";
+  font-size: 25px !important; line-height: 34px !important; font-weight: 800 !important;
+  letter-spacing: -.025em !important; color: var(--kk-text) !important;
+}
+[class*="pXSMma_previewBadge"] { font-size: 0 !important; padding: 0 8px !important; }
+[class*="pXSMma_previewBadge"]::after {
+  content: "PRO"; font-size: 9.5px !important; line-height: 20px !important; font-weight: 700 !important;
+  letter-spacing: .07em !important; color: var(--kk-blue-text) !important;
+}
+[class*="pXSMma_stack"]::after {
+  content: "KK Go · 为你开工";
+  font-size: 13px !important; line-height: 19px !important; font-weight: 400;
+  color: var(--kk-text-3) !important; letter-spacing: .01em; text-align: center;
+  margin-top: 1px;
+}
+
 @media (max-width: 760px) {
   .kk-armor { padding: 16px 14px 28px; }
   .kk-armor-grid { grid-template-columns: 1fr; }
@@ -1209,50 +1071,4 @@ body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0
   }
   [class*="bhn1Oq_searchInput"] { display: none !important; }
 
-  /* —— KK Go 品牌化（与桌面端 kkgo-brand 一致的视觉，不改 DSH 逻辑） —— */
-  .hHd-Xa_brandMark {
-    width: 30px !important; height: 30px !important; border-radius: 9px !important;
-    background: #EAF3FF var(--kkgo-logo, none) center / 92% no-repeat !important;
-    box-shadow: 0 1px 3px rgba(29, 33, 41, .10), 0 0 0 1px rgba(52, 130, 255, .12) inset !important;
-    overflow: hidden !important; flex: 0 0 30px !important;
-  }
-  .hHd-Xa_brandMark svg { display: none !important; }
-  .hHd-Xa_brandName { display: inline-flex !important; align-items: center !important; gap: 6px !important; }
-  .hHd-Xa_brandName svg { display: none !important; }
-  .hHd-Xa_brandName::before {
-    content: "KK Go";
-    font-family: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: var(--kk-text); line-height: 22px;
-  }
-  .hHd-Xa_brandName::after {
-    content: "PRO";
-    font-family: "Segoe UI", system-ui, sans-serif;
-    font-size: 8.5px; font-weight: 700; letter-spacing: .08em; color: #FFFFFF; line-height: 14px;
-    padding: 1px 6px; border-radius: 999px;
-    background: linear-gradient(100deg, #3482FF 0%, #69A6FF 100%);
-    box-shadow: 0 2px 6px rgba(52, 130, 255, .26);
-  }
-  [class*="pXSMma_fishHitbox"] {
-    width: 46px !important; height: 46px !important; border-radius: 14px !important; overflow: hidden !important;
-    background: #EAF3FF var(--kkgo-logo, none) center / 90% no-repeat !important;
-    box-shadow: 0 4px 14px rgba(52, 130, 255, .20), inset 0 0 0 1px rgba(52, 130, 255, .14) !important;
-  }
-  [class*="pXSMma_fishHitbox"] svg { display: none !important; }
-  [class*="pXSMma_titleGroup"] > span:first-child { font-size: 0 !important; line-height: 0 !important; }
-  [class*="pXSMma_titleGroup"] > span:first-child::after {
-    content: "KK Go";
-    font-size: 25px !important; line-height: 34px !important; font-weight: 800 !important;
-    letter-spacing: -.025em !important; color: var(--kk-text) !important;
-  }
-  [class*="pXSMma_previewBadge"] { font-size: 0 !important; padding: 0 8px !important; }
-  [class*="pXSMma_previewBadge"]::after {
-    content: "PRO"; font-size: 9.5px !important; line-height: 20px !important; font-weight: 700 !important;
-    letter-spacing: .07em !important; color: var(--kk-blue-text) !important;
-  }
-  [class*="pXSMma_stack"]::after {
-    content: "KK Go · 为你开工";
-    font-size: 13px !important; line-height: 19px !important; font-weight: 400;
-    color: var(--kk-text-3) !important; letter-spacing: .01em; text-align: center;
-    margin-top: 1px;
-  }
 }

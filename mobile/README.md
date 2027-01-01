@@ -1,6 +1,14 @@
-# KK Go 手机版（原生 Android APK v2.7.0）
+# KK Go 手机版（原生 Android APK v2.8.0）
 
-> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。APK 直接内置 Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
+> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。APK 直接内置 Ubuntu 24.04 arm64 + Node.js v24.22.1 + DeepSeek Harness 0.2.2-rc.5 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
+
+## v2.8.0：全界面统一浅色 + 内核与桌面版同步（versionCode 14）
+
+- **网页内核强制浅色，与原生 HyperOS 外壳完全统一**：移除 DSH 暗色变量与全部 `body[data-ds-dark-theme]` 暗色覆盖；原生注入层新增三重锁定——`html color-scheme: light`、`data-ds-theme-source=light`，并用 `MutationObserver` + 定时校正 + `prefers-color-scheme` 拦截，即使系统处于深色模式或 DSH 主题运行时重新写入 `data-ds-dark-theme`，也会立即剥离并恢复浅色。设置页「KK Go 浅色主题」关闭时会断开观察器并把控制权交还 DSH。
+- **全宽 KK Go 品牌化**：品牌标识（KK Go / PRO 徽标）、首页英雄区图标与「KK Go」标题、工作区副标题「KK Go · 为你开工」不再局限于 `≤760px` 窄屏断点；手机、平板、折叠屏、横屏/大屏 WebView 都显示 KK Go 视觉（与电脑版一致），并保留原 DSH 交互逻辑。
+- **内核升级到与桌面端同步**：内置运行时升级为 **DSH 0.2.2-rc.5 + Node.js v24.22.1（+ npm 11.19.1 / corepack）**，桌面版 3.17.0 使用同一组合；旧版 0.2.2-rc.1 / Node v24.19.0 的安装升级后会因就绪标记更新（v4 → v5）自动重新解压新运行时，无需卸载，数据不丢。
+- **体积与空间**：APK 因新 Node 运行时增加约 79 MB（约 526 MB）；首次解压约 2 GB，仍预留 3 GB 以上空间即可；解压前最低空间校验同步为 2 GB。
+- **验证**：本机真实编译 + 签名（versionCode 14 / versionName 2.8.0，SHA-256 `c4a35ae7cb3767ecb8d5e57ac33c66794a72589eac08ae474593eab8a05cfb8b`），`aapt2 dump badging` 与 APK 内资产 SHA-256 核对一致；在 Edge 无头浏览器中以实际 CSS + 原生注入脚本模拟 DSH ThemePresenter 持续重加暗色属性（8 次）后，页面仍保持浅色、品牌/标题/图标正常，且 1414px 宽视口下品牌规则生效。
 
 ## v2.7.0：圆桌评审剩余安全与稳定性修复（versionCode 13）
 
@@ -24,7 +32,7 @@
 在 2.4.0 浅色原生界面基础上，只借鉴 dsh-Go 与 DSHA 的功能思路、不复制其源码，补齐 5 项手机端特有/辅助能力：
 
 - **数据与备份中心**：完整备份（会话配置 + 工作区文档）/ 仅会话与配置 / 仅工作区与文档三种范围；纯 Java 流式 `.tar.gz` 写入（支持中文与超长路径 PAX 扩展头）；自动排除 API Key、登录凭据、`.env`、缓存、`node_modules`、符号链接；会话备份若引擎在运行会提示先停引擎保证一致性；恢复前自动留一份同范围安全备份，使用项目内 `TarGzExtractor` 做条目级路径穿越校验；支持导出到 `下载/KKGo`、删除管理；每日自动备份会话与配置（默认开启，应用内保留最近 3 份，在引擎停止后的空闲时间后台执行，每天最多一次，不打断对话）。
-- **局域网共享**：设置页一键开关；开启后重启引擎，DSH 绑定当前手机 Wi-Fi/热点/以太网的具体 IPv4（遵循 DSH 0.2.2-rc.1 禁止 `--host 0.0.0.0` 的安全策略，不会暴露到所有网络）；设置页可查看/复制含 token 的局域网地址，同 Wi-Fi 的电脑或平板浏览器可直接打开手机上的 DSH；附安全提示，未检测到局域网地址时自动安全回退到 `127.0.0.1`。
+- **局域网共享**：设置页一键开关；开启后重启引擎，DSH 绑定当前手机 Wi-Fi/热点/以太网的具体 IPv4（遵循 DSH 0.2.2 系列禁止 `--host 0.0.0.0` 的安全策略，不会暴露到所有网络）；设置页可查看/复制含 token 的局域网地址，同 Wi-Fi 的电脑或平板浏览器可直接打开手机上的 DSH；附安全提示，未检测到局域网地址时自动安全回退到 `127.0.0.1`。
 - **快捷终端**：在手机内置 Ubuntu 运行时（同一个 proot rootfs）中以 root 执行非交互命令，工作目录 `/root/workspace`；6 个快捷命令（系统信息 / 版本组件 / 磁盘占用 / 工作区文件 / 内存与进程 / 已装插件）、命令输入栏、等宽输出区、复制输出 / 清空；单条命令 30 秒超时、128 KB 输出上限，可随时查看手机运行时状态而不必离开 App。
 - **分享当前界面**：对话页「更多」改为 Web 专属操作（分享当前界面 / 刷新网页 / 浏览器打开）；截取当前 WebView 可见区域（优先系统 PixelCopy，失败自动回退 `View.draw`），保存 PNG 到 `下载/KKGo` 并调起系统分享面板（借鉴 dsh-Go 分享卡思路）。
 - **启动诊断记录**：引擎启动失败、启动超时或意外退出时自动记录脱敏后的诊断文件（应用版本、原因、退出码、端口、存储/运行时状态 + 最近日志，`token=` / `sk-` 已打码）；保留最近 5 份，支持卡片预览、完整查看、复制全部与清空，便于把问题直接发给开发者定位。
@@ -45,7 +53,7 @@
 
 ### 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.7.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
+1. 安装 `dist/KKGo-Mobile-2.8.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
 2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
 4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
@@ -92,12 +100,12 @@
 ## 构建
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.7.0 -VersionCode 13
+pwsh -NoProfile -ExecutionPolicy Bypass -File D:\kkgo-src\mobile\build-apk.ps1 -Version 2.8.0 -VersionCode 14
 ```
 
-产物输出到 `dist/KKGo-Mobile-2.7.0.apk` 与 `.sha256`。
+产物输出到 `dist/KKGo-Mobile-2.8.0.apk` 与 `.sha256`。
 
-> 仓库体积说明：`offline-rootfs.bin`（304 MB）与 `dsh-runtime.bin`（131 MB）超过 GitHub 单文件 100 MB 限制，不随 git 源码提交；源码与其余素材均已入库，核心引擎素材可直接从 Release 的 APK 资产或构建机 `android/app/src/main/assets/` 获取。
+> 仓库体积说明：`offline-rootfs.bin`（304 MB）、`dsh-runtime.bin`（210 MB，DSH 0.2.2-rc.5 + Node v24.22.1）超过 GitHub 单文件 100 MB 限制，不随 git 源码提交；源码与其余素材均已入库，核心引擎素材可直接从 Release 的 APK 资产或构建机 `android/app/src/main/assets/` 获取。
 
 ## Shizuku 使用前提
 

@@ -7,11 +7,11 @@
 [![Release](https://img.shields.io/github/v/release/schvinkk/KK-GO-DSH-Desktop?label=release)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6.svg)](#下载与安装)
-[![version](https://img.shields.io/badge/version-v3.16.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.16.0)
+[![version](https://img.shields.io/badge/version-v3.17.0-0EA5E9.svg)](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.17.0)
 
-**下载最新安装包**：[Releases · v3.16.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.16.0)（桌面版 `KKGo-Setup-3.16.0.exe`，手机版 `KKGo-Mobile-2.7.0.apk` 约 447 MB，内置本机运行引擎；均附 SHA-256）
+**下载最新安装包**：[Releases · v3.17.0](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.17.0)（桌面版 `KKGo-Setup-3.17.0.exe`，手机版 `KKGo-Mobile-2.8.0.apk` 约 526 MB，内置本机运行引擎；均附 SHA-256）
 
-## 界面实拍（Windows 原生界面；以下为 v3.9.0 起沿用的界面截图，v3.16.0 布局一致）
+## 界面实拍（Windows 原生界面；以下为 v3.9.0 起沿用的界面截图，v3.17.0 布局一致）
 
 | 原生 DSH 首页 · 全新 v3.9.0 | 破甲工坊 · 原生工作台面板 |
 | --- | --- |
@@ -21,14 +21,14 @@
 
 <sub>以上均为 Windows 安装版真实运行截图（v3.9.0 时期 1725×1040 窗口原图裁切，后续版本保留同一套原生 DSH 界面与滚动条交互）；右侧滚动条为 12px 命中热区、6px 视觉圆条，插件面板与侧栏都支持滚轮和拖拽。</sub>
 
-## 手机版（原生 Android APK v2.7.0 · 本机运行 + 连接电脑双模式）
+## 手机版（原生 Android APK v2.8.0 · 本机运行 + 连接电脑双模式）
 
-> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.7.0.apk`（Android 10+，arm64-v8a，已签名，约 447 MB，versionCode 13）内置 **Ubuntu 24.04 arm64 + Node.js 24 + DeepSeek Harness 0.2.2 + proot 运行时**，安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。v2.6.0 新增 **破甲工坊**（14 条内置提示词、收藏/自定义/导入导出、一键填入对话）与 **Shizuku 高级权限控制台**（状态引导、8 个快捷查询、ADB shell 命令执行与二次确认）；v2.7.0 进一步修复圆桌评审的全部安全与稳定性缺口：原生 JS Bridge 只对受信任页面开放（HTTPS 或本机/私网 HTTP，公网明文页不注入能力）、WebView 关闭 content 访问、Shizuku 超时递归结束整棵子进程树并区分退出码是否可用、授权页返回自动刷新状态、引擎常驻时启动稳定 5 分钟后也会触发每日自动备份。
+> 不是 PWA、不是网页书签、也不是只能远程连电脑的壳：`KKGo-Mobile-2.8.0.apk`（Android 10+，arm64-v8a，已签名，约 526 MB，versionCode 14）内置 **Ubuntu 24.04 arm64 + Node.js v24.22.1 + DeepSeek Harness 0.2.2-rc.5 + proot 运行时**（与电脑版 3.17.0 同一内核/Node 组合），安装后可以直接在手机本地运行完整 DSH，不连电脑、不在局域网也能用；同时保留「连接电脑」模式。v2.6.0 新增 **破甲工坊**（14 条内置提示词、收藏/自定义/导入导出、一键填入对话）与 **Shizuku 高级权限控制台**（状态引导、8 个快捷查询、ADB shell 命令执行与二次确认）；v2.7.0 修复圆桌评审的安全与稳定性缺口（JS Bridge 来源校验、关闭 WebView content 访问、Shizuku 超时递归清理进程树、授权页返回自动刷新、引擎常驻自动备份）；**v2.8.0 将网页内核强制统一为浅色**——删除 DSH 暗色规则并用 MutationObserver/matchMedia 拦截持续阻止深色属性回流，KK Go 品牌/首页标题/图标/副标题在手机、平板、横屏大屏全宽生效；同时把内置内核升级为 **DSH 0.2.2-rc.5 + Node v24.22.1**，老用户覆盖安装后自动重解压新运行时（就绪标记 v5），数据不丢。
 
 **模式一：📱 本机运行（默认，无需电脑）**
 
-1. 下载 `KKGo-Mobile-2.7.0.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
-2. 打开 App 默认进入「本机运行」，点「启动本机 KK Go」——首次会自动解压内置运行时（约 1.5–2 GB，需几分钟，保持前台），之后每次直接启动；
+1. 下载 `KKGo-Mobile-2.8.0.apk` 传到手机安装（首次安装需允许「安装未知应用」；首次本机运行请预留 3 GB 以上空间）；
+2. 打开 App 默认进入「本机运行」，点「启动本机 KK Go」——首次会自动解压内置运行时（约 2 GB，需几分钟，保持前台），之后每次直接启动；
 3. 引擎就绪后自动进入 DSH 原生界面，在界面里登录模型 / 填 API Key 即可对话；
 4. 想读写手机存储：点「授予文件访问权限」开启「所有文件访问」，重启本机引擎后生效（未授权时挂载应用专属外置目录，文件管理器可见）。
 
@@ -55,7 +55,7 @@
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.16.0.exe`（可对照 `.sha256` 校验）。
+1. 打开 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest)，下载 `KKGo-Setup-3.17.0.exe`（可对照 `.sha256` 校验）。
 2. 双击运行安装向导，选择安装目录（默认用户目录，无需管理员权限），可勾选开机自启。
 3. 首次启动会自动拉起本地服务并打开原生窗口；之后升级**直接双击新版安装包覆盖**，AppId 不变，会话、配置、API Key 全部保留；覆盖安装会自动清理旧版残留的 `fusion` 目录。
 4. 首次填入模型 API Key 或登录已配置的模型账号即可开聊；已配置过本机 DSH 的可一键导入。
@@ -119,7 +119,7 @@ app/docs/                       用户使用说明、更新记录与数字签名
 
 | 文件 | 说明 |
 |---|---|
-| `dist\KKGo-Setup-3.16.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心 + 手机版 2.7.0 APK），GitHub Release 同步提供，带 `.sha256` 校验文件 |
+| `dist\KKGo-Setup-3.17.0.exe` | **最新正式安装包**（内置 Node 运行时 + dsh 内核 + 全部依赖 + 品牌层 + 更新中心 + 手机版 2.8.0 APK），GitHub Release 同步提供，带 `.sha256` 校验文件 |
 | `app\KK Go.exe` | 托盘启动器 + 原生客户端窗口（无参=启动并打开窗口；`--startup`=静默常驻；`stop`=停止服务；`--shutdown`=彻底关闭） |
 | `app\Microsoft.Web.WebView2.*.dll` + `WebView2Loader.dll` | WebView2 SDK（承载原生窗口，随包分发） |
 | `app\runtime\node.exe` | 内置 Node.js v24.22.1 便携运行时（随包分发） |
@@ -190,7 +190,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本与注意事项
 
-- 桌面版最新版本 **3.16.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层 + 手机版 2.7.0 APK），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.16.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.16.0)。
+- 桌面版最新版本 **3.17.0**（内置 `@deepseek-ai/dsh` **0.2.2-rc.5** + 官方插件套件 + KK Go 品牌层 + 手机版 2.8.0 APK），Node 运行时 **v24.22.1**；安装包 `KKGo-Setup-3.17.0.exe` 见 [Releases](https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.17.0)。
+  - **v3.17.0**：手机版 2.8.0 把网页内核统一为强制浅色（移除暗色规则 + MutationObserver/matchMedia 拦截 DSH ThemePresenter 回写 `data-ds-dark-theme`），KK Go 品牌/首页标题/图标在平板与横屏大屏全宽生效；内置运行时升级为 DSH 0.2.2-rc.5 + Node v24.22.1（与桌面端同步），就绪标记 v5 自动重解压，APK 约 526 MB；桌面壳版本同步并内置新 APK。
   - **v3.16.0**：把圆桌评审的剩余 P0/P1 全部落地——桌面端 `stop` 写入短期停服标记，托盘不再把已停服务自愈拉起并退出；PID 杀进程校验本安装目录 `runtime\node.exe`，绝不误杀其他进程；接管已有端口真正能打开窗口（拿不到 token 时 15 秒给处置入口）；自动更新临时目录迁至安装目录 `.kkgo\update-cache`，校验安装包名/HTTPS 地址/下载长度，批处理检查安装器退出码；Node 运行时安装前核对官方 `SHASUMS256.txt`；内核升级校验 semver 版本号防命令注入；WebView2 初始化超时/失败可靠回退默认浏览器；禁用网页桥 `runShell`/`http`；手机访问桥改为只绑定当前局域网 IP（无局域网地址退回 127.0.0.1），防火墙规则拆分为「本机回环」与「专用/域网络本地子网」两条，公共 Wi-Fi 不再放行，升级会清理旧宽泛规则。手机版 2.7.0 同步修复 JS Bridge 权限、Shizuku 超时清理与退出码、自动备份触发窗口等。
   - **v3.15.0**：把 3.14 工作树的桌面端修复正式编入安装包——自动更新强制 fail-closed（SHA-256 缺失、拉取失败、格式非法或不一致一律中止并删除已下载安装包）；破甲工坊导出统一跨端对象格式（`kkgo-armor`），导入兼容旧版裸数组与新版对象并合并收藏，与手机版 2.6.0 双向互通；安装包内置 `KKGo-Mobile-2.6.0.apk`（破甲工坊 / Shizuku 高级权限 / 跨端互通 / 安全加固）。
   - **v3.11.0**：新增「Node.js 运行时」独立升级/切换/回退（与 DSH 内核解耦、切换前兼容性自检）；手机版 v2.1.0 内置真实本机引擎（Ubuntu + Node + DSH + proot），支持本机运行 + 连接电脑双模式。
