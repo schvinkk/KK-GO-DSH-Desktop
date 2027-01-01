@@ -221,3 +221,11 @@ dsh web --host 127.0.0.1 --port 3080
 ```
 
 **不要执行 `npx @deepseek-ai/dsh web`**：npx 会在临时目录解析 dsh，无法找到全局安装时已配置好的 profile 与插件，从而报 `cannot resolve profile bundle` 错误。
+
+---
+
+## 许可与 GitHub 识别说明
+
+本项目按《非商业使用许可 1.0》发布（SPDX 自定义标识 `LicenseRef-Schvinkk-ZFluentK-NonCommercial-1.0`，正文见 [LICENSE](LICENSE)）：允许个人学习、教学、科研、公益与**免费**帮助他人；禁止出售、出租、收费、付费代写与任何商业使用；须保留作者署名 `Schvinkk · ZFluentK` 与防伪标识。
+
+> GitHub 的许可证识别只覆盖 OSI / Creative Commons 标准协议（均允许商用），自定义非商业许可会被归类为 **Other**；这是预期结果，并非缺少许可，一切以 `LICENSE` 正文为准。
