@@ -7,18 +7,23 @@ import android.system.OsConstants;
 import android.system.StructStat;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStreamWriter;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -35,10 +40,101 @@ final class TarGzExtractor {
 
     interface Progress {
         void onProgress(String phase, long bytes, int files);
+
+        /** 压缩包读取进度（可按百分比展示）；旧调用方无需实现。 */
+        default void onCompressed(long done, long total, int files, String entry) {
+        }
     }
 
     interface Warn {
         void onWarn(String message);
+    }
+
+    private static final class CountingInputStream extends FilterInputStream {
+        long count = 0;
+
+        CountingInputStream(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0) count++;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) count += n;
+            return n;
+        }
+    }
+
+    private static String safeKey(String key) {
+        if (key == null || key.isEmpty()) return "archive";
+        return key.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private static long readLongFile(File f) {
+        try {
+            if (f == null || !f.isFile()) return 0;
+            String s = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.US_ASCII).trim();
+            return Long.parseLong(s);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static void writeLongFile(File f, long v) {
+        try {
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(Long.toString(v).getBytes(StandardCharsets.US_ASCII));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 可断点续解：从已下载到本地的 gzip tar 文件解压到 destRoot。
+     * destRoot 内维护条目日志（.kkgo-journal-<key>.txt）与压缩进度；进程被杀/切后台中断后再次调用会
+     * 跳过已完整写出的条目（仍按顺序读完压缩流），不再从头重写上万个文件。
+     */
+    static int extractGzFile(File gzFile, File destRoot, String archiveKey, String label, String phase,
+                             Progress cb, Warn warn) throws IOException {
+        if (!gzFile.isFile()) throw new IOException("压缩包不存在：" + gzFile);
+        if (!destRoot.isDirectory() && !destRoot.mkdirs() && !destRoot.isDirectory()) {
+            throw new IOException("无法创建解压目录：" + destRoot.getAbsolutePath());
+        }
+        String key = safeKey(archiveKey);
+        File journal = new File(destRoot, ".kkgo-journal-" + key + ".txt");
+        File progressFile = new File(destRoot, ".kkgo-progress-" + key + ".txt");
+        Set<String> done = new HashSet<>();
+        if (journal.isFile()) {
+            try {
+                for (String line : java.nio.file.Files.readAllLines(journal.toPath(), StandardCharsets.UTF_8)) {
+                    if (!line.isEmpty()) done.add(line);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        long baseOffset = readLongFile(progressFile);
+        BufferedWriter jw = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(journal, true), StandardCharsets.UTF_8), 64 * 1024);
+        try (FileInputStream raw = new FileInputStream(gzFile)) {
+            CountingInputStream counting = new CountingInputStream(raw);
+            long total = gzFile.length();
+            try (InputStream in = new BufferedInputStream(new GZIPInputStream(counting, 1 << 16), 1 << 20)) {
+                return extractInternal(in, destRoot, label, phase, cb, warn, counting, total, baseOffset,
+                        journal, jw, done);
+            }
+        } finally {
+            try {
+                jw.flush();
+                jw.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static final int BLOCK = 512;
@@ -78,6 +174,40 @@ final class TarGzExtractor {
     }
 
     static int extractStream(InputStream in, File destRoot, String label, String phase, Progress cb, Warn warn) throws IOException {
+        CountingInputStream counting = new CountingInputStream(in);
+        return extractInternal(counting, destRoot, label, phase, cb, warn, counting, 0, 0,
+                null, null, null);
+    }
+
+    private static void markDone(BufferedWriter jw, Set<String> done, String rel) throws IOException {
+        if (done != null) done.add(rel);
+        if (jw != null) {
+            jw.write(rel);
+            jw.newLine();
+        }
+    }
+
+    private static void report(Progress cb, String phase, long totalBytes, int files,
+                               CountingInputStream counting, long totalCompressed, long baseOffset,
+                               BufferedWriter jw, File progressFile, String entry, boolean force) {
+        if (cb == null) return;
+        cb.onProgress(phase, totalBytes, files);
+        if (counting != null && totalCompressed > 0) {
+            long done = Math.max(baseOffset, counting.count);
+            if (done > totalCompressed) done = totalCompressed;
+            int pct = (int) Math.min(100, (done * 100L) / totalCompressed);
+            cb.onCompressed(done, totalCompressed, files, entry == null ? "" : entry);
+            try {
+                if (jw != null) jw.flush();
+            } catch (Exception ignored) {
+            }
+            if (progressFile != null) writeLongFile(progressFile, done);
+        }
+    }
+
+    private static int extractInternal(InputStream in, File destRoot, String label, String phase, Progress cb, Warn warn,
+                                       CountingInputStream counting, long totalCompressed, long baseOffset,
+                                       File journalFile, BufferedWriter jw, Set<String> done) throws IOException {
         if (!destRoot.isDirectory() && !destRoot.mkdirs() && !destRoot.isDirectory()) {
             throw new IOException("无法创建解压目录：" + destRoot.getAbsolutePath());
         }
@@ -88,16 +218,25 @@ final class TarGzExtractor {
         final byte[] header = new byte[BLOCK];
         final byte[] ioBuf = new byte[IO_BUF];
 
-        int files = 0;
+        int files = done == null ? 0 : done.size();
         int warnings = 0;
         long totalBytes = 0;
         long lastReport = 0;
+        Set<String> initialDone = done == null ? null : new HashSet<>(done);
+        Set<String> processed = new HashSet<>();
         int zeroBlocks = 0;
         String pendingLongName = null;
         String pendingLongLink = null;
         String pendingPaxName = null;
         String pendingPaxLink = null;
         Long pendingPaxSize = null;
+        File progressFile = totalCompressed > 0 && journalFile != null
+                ? new File(root, journalFile.getName().replace(".kkgo-journal-", ".kkgo-progress-"))
+                : null;
+        if (cb != null && totalCompressed > 0) {
+            long initDone = Math.min(totalCompressed, baseOffset);
+            cb.onCompressed(initDone, totalCompressed, files, "");
+        }
 
         while (true) {
             if (!readFullyOrEof(in, header, 0, BLOCK)) break;
@@ -161,6 +300,17 @@ final class TarGzExtractor {
                 skipExactly(in, padded(size));
                 continue;
             }
+            if (initialDone != null && initialDone.contains(rel) && !processed.contains(rel)) {
+                // 断点续解：上次已完整写出的条目只需顺序消费压缩流，不再写盘
+                skipExactly(in, padded(size));
+                processed.add(rel);
+                long nowSkip = System.currentTimeMillis();
+                if (nowSkip - lastReport > 300) {
+                    lastReport = nowSkip;
+                    report(cb, phase, totalBytes, files, counting, totalCompressed, baseOffset, jw, progressFile, rel, false);
+                }
+                continue;
+            }
             File target = new File(root, rel);
             File parent = target.getParentFile();
             try {
@@ -203,7 +353,7 @@ final class TarGzExtractor {
                             long now = System.currentTimeMillis();
                             if (cb != null && now - lastCopyReport > 300) {
                                 lastCopyReport = now;
-                                cb.onProgress(phase, totalBytes, files);
+                                report(cb, phase, totalBytes, files, counting, totalCompressed, baseOffset, jw, progressFile, rel, false);
                             }
                         }
                         if (trailingHole && channel != null && channel.size() < size) {
@@ -223,6 +373,9 @@ final class TarGzExtractor {
                         warnings++;
                         warn(warn, label + "：拒绝越界符号链接 " + rel + " -> " + linkName);
                         skipExactly(in, padded(size));
+                        markDone(jw, done, rel);
+                        processed.add(rel);
+                        files++;
                         continue;
                     }
                     try {
@@ -268,11 +421,15 @@ final class TarGzExtractor {
             } catch (Exception e) {
                 throw new IOException("解压条目失败 [" + rel + "]：" + describe(e), e);
             }
+            // 目录在最后统一设权限；这里只记录条目已完成，防止重复执行 chmod 逻辑
+            if (type == '5') files++;
+            markDone(jw, done, rel);
+            processed.add(rel);
 
             long now = System.currentTimeMillis();
             if (cb != null && now - lastReport > 300) {
                 lastReport = now;
-                cb.onProgress(phase, totalBytes, files);
+                report(cb, phase, totalBytes, files, counting, totalCompressed, baseOffset, jw, progressFile, rel, false);
             }
         }
 
@@ -288,7 +445,10 @@ final class TarGzExtractor {
             }
         } catch (Exception ignored) {
         }
-        if (cb != null) cb.onProgress(phase, totalBytes, files);
+        if (cb != null) {
+            cb.onProgress(phase, totalBytes, files);
+            if (counting != null && totalCompressed > 0) cb.onCompressed(totalCompressed, totalCompressed, files, "");
+        }
         return warnings;
     }
 

@@ -1,6 +1,16 @@
-# KK Go 手机版（原生 Android APK v2.8.0）
+# KK Go 手机版（原生 Android APK v2.9.0 轻量版）
 
-> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。APK 直接内置 Ubuntu 24.04 arm64 + Node.js v24.22.1 + DeepSeek Harness 0.2.2-rc.5 + proot 运行时，安装后在手机本地就能跑完整 DSH 引擎；同时保留「连接电脑」局域网/组网模式。
+> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。2.9.0 起采用**轻量壳 + 按需运行时**：`KKGo-Mobile-2.9.0.apk` 约 12 MB，首次启动联网下载瘦身 Ubuntu 24.04 arm64 基础系统（约 123.5 MB）与独立 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（约 210 MB），在手机本地跑完整 DSH 引擎；基础系统只装一次，内核可像电脑版一样独立检查更新、切换、回退；同时保留「连接电脑」局域网/组网模式。
+
+## v2.9.0：轻量 APK + 断点续传/续解 + 内核独立更新/回退 + 全存储目录选择 + 移动端 UI 精修（versionCode 15）
+
+- **包体与首装**：APK 从 2.8.0 的 526,117,240 B 降到 12,142,970 B（SHA-256 `f60c05a552140ab947564189d72b661eaa8535d5b762055394d7846508680bb6`），不再内嵌 `offline-rootfs.bin` / `dsh-runtime.bin`，改为 `runtime-bundle.json` 指向 Release 独立资产：`kkgo-rootfs-arm64.tar.gz`（123,525,221 B，SHA-256 `d2c5b2c29440ebe7041f8a03dd755fdb7a39ca1d160643c5f391c2d128c8b078`）与 `kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz`（209,950,725 B，SHA-256 `6476e3bfb4de932b484109eea9a7c8c065fe0cc69a5f5864b0e5d370853c53eb`）。瘦身 rootfs 删除与内核重复的 node/node_modules/include 等，压缩包约 304 MB → 123.5 MB，解压条目 76,500 → 10,989；首次合计约 334 MB（比 2.8.0 少约 192 MB），安装完自动清理安装包；安装后占用由约 1.77 GB 降到约 1.08 GB；2.8.0 老用户覆盖安装识别内置运行时，无需重下即可离线启动。
+- **断点续传 / 断点续解 / 后台保活**：`RuntimeStore` 使用 `.part` + HTTP Range 多镜像（GitHub / ghfast.top / gh-proxy.com / ghproxy.net）+ SHA-256 校验，拒收 HTML 错误页与长度不符分片；`TarGzExtractor` 新增条目 journal 与压缩流进度，进程被杀/切后台中断后进入同 staging 跳过已完成条目续解；`LocalEngineService` 改为 `START_STICKY` + 进度通知 + 可续期 45 分钟 WakeLock + 内核更新保活状态机；`MainActivity` 回到前台同步进度不再误判为未安装，后台被系统杀掉后可自动续跑。
+- **内核独立升级 / 切换 / 回退**：内核解压到 `files/linux/runtimes/<id>/`，proot 绑定 `usr/local/bin`、`usr/local/lib/node_modules`、`usr/local/include`；引擎页新增「检查内核更新」「切换 / 回退内核」，从仓库根 `runtime.json`（jsDelivr → fastly → raw GitHub）拉取平台内核，更新只下约 210 MB 内核包；保留 previous 可一键回退，内置内核作为 last resort；DSH 0.2.2-rc.5 / Node v24.22.1 与桌面 3.18.0 同步。
+- **目录选择到手机全部存储**：目录选择器注入原生按钮「从手机存储选择任意文件夹」→ `KKGoNative.pickFolder()` → Android SAF `ACTION_OPEN_DOCUMENT_TREE`（初始 primary:），支持 `primary:`、SD 卷、`raw:` URI 到 guest `/sdcard`、`/storage/<vol>` 的映射与越界校验、持久授权；授权「所有文件访问」返回后若引擎运行中自动重启并重新绑定 `/sdcard`、`/storage`。目录选择器移动端重排为底部弹层、单列逐级进入、46dp 行高、footer 换行与安全区。
+- **移动端 UI 精修**：侧栏抽屉贴边全高（86vw）去大白卡与厚阴影；修复 `.hHd-Xa_newSession` 前缀选择器误伤内部 `LabelMask/Content` 导致的新会话巨框/换行；通用弹窗、输入卡、工作区/模式按钮减轻边框阴影；固定定位弹层识别修复 `offsetParent` 恒 null 问题、React 受控输入 140ms Enter 延迟。
+- **验证**：本机真实 javac/d8/aapt2/zipalign/apksigner 构建与签名（versionCode 15 / versionName 2.9.0），`node --check mobile-inject.js` 通过，Edge 无头加载真实 DSH 目录选择器 CSS + KK Go CSS + `mobile-inject.js` 验证底部弹层/单列目录/原生按钮（`D:\kkgo-build\mock_picker3.png`）。本机无 Android 真机/模拟器，首次下载、断点续解、SAF 路径映射、内核切换仍需真机验收。
+- **iOS / 鸿蒙**：调研与落地方案见 `docs/platforms/ios-harmonyos-research.md`（需 macOS/Xcode 与鸿蒙工具链，本机未伪造可安装包）。
 
 ## v2.8.0：全界面统一浅色 + 内核与桌面版同步（versionCode 14）
 
@@ -53,17 +63,17 @@
 
 ### 本机运行（默认，不依赖电脑 / 局域网）
 
-1. 安装 `dist/KKGo-Mobile-2.8.0.apk`（Android 10+，arm64-v8a，已签名；首次安装需允许「安装未知应用」）；
-2. 首次运行请预留 3 GB 以上可用空间，点「启动本机 KK Go」后 App 会把内置运行时解压到应用私有目录（约 1.5–2 GB，需几分钟，保持前台）；
+1. 安装 `dist/KKGo-Mobile-2.9.0.apk`（Android 10+，arm64-v8a，已签名，约 11.6 MB；首次安装需允许「安装未知应用」）；
+2. 首次运行建议预留 2.5 GB 以上可用空间，点「启动本机 KK Go」后按需下载并解压瘦身基础系统与独立内核到应用私有目录（支持 `.part` 断点续传、多镜像与 SHA-256 校验；解压带 journal 断点续解；前台通知 + WakeLock 保活，切后台/被杀后可继续）；安装完自动删除安装包；
 3. 启动 DSH 前会按 DSHA 的启动契约自动执行 `register-builtin-plugins.py`，把官方核心 bundle（dsh-base / dsh-web-app）与内置插件注册进 web profile（日志 `/root/.dsh/kkgo-register.log`），避免首次启动缺插件白屏；
-4. 点「授予文件访问权限」开启「所有文件访问」后重启本机引擎，即可把 `/storage/emulated/0` 挂载进引擎读写手机文件；未授权时挂载应用专属外置目录（文件管理器可见）；
+4. 「引擎」页可检查内核更新、切换 / 回退内核（基础系统只装一次）；授予「所有文件访问」返回后自动重启引擎并重新挂载 `/sdcard`、`/storage`，未授权时挂载应用专属外置目录；目录选择器原生「从手机存储选择任意文件夹」支持内部存储与 SD 卡任意目录；
 5. 出问题可到「引擎」页查看日志、做运行时自检或轻量自修复（不会清除工作区与会话）；
 6. 网络切换（Wi-Fi ↔ 5G）时自动重写 guest `/etc/resolv.conf`（IPv4 优先、过滤 link-local、原子替换）；
 7. 启动前清理过期 proot 临时目录与上次残留 node 进程；停止时先结束 guest node 再收尾 proot，避免孤儿进程占端口；
 8. 写入 `/root/.dsh/AGENTS.md` 运行环境说明（proot 下直接选 `danger-full-access`，不要用会失败的 `workspace-write` 沙箱；默认工作目录 `/root/workspace`；手机存储 `/sdcard` 与快捷方式 `/root/手机存储`），用户删掉首行标记后不再覆盖；
 9. 默认配置 `/root/.npmrc` 与 npm/pnpm 环境变量走国内镜像 `registry.npmmirror.com`，`NODE_OPTIONS=--dns-result-order=ipv4first`；
-10. 首次解压前检查剩余空间（至少 2 GB）；解压异常直接中止并在下次清空重来；`allowBackup=false` 防止包含会话凭据的 rootfs 被系统备份；启动 240 秒无访问地址会明确报超时而不是无限转圈。
-11. 前台保活服务 + 启动期 WakeLock + 启动期屏幕常亮：解压/启动不怕熄屏休眠，切到后台/划掉任务后本机 DSH 继续运行，通知栏可查看状态并一键停止引擎；设置里提供「后台保活」引导关闭电池限制。
+10. 首次安装前检查剩余空间（至少 2 倍压缩包余量）；解压异常保留 staging 与 journal，下次进入继续而非从零重来；`allowBackup=false` 防止包含会话凭据的运行时被系统备份；启动 240 秒无访问地址会明确报超时而不是无限转圈。
+11. 前台保活服务 + 启动期 WakeLock + 安装期屏幕常亮：解压/下载不怕熄屏休眠，切到后台/划掉任务后本机 DSH 继续运行，通知栏可查看进度并一键停止引擎；设置里提供「后台保活」引导关闭电池限制。
 
 ### 连接电脑（局域网 / Tailscale / ZeroTier）
 

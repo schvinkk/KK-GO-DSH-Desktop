@@ -34,6 +34,7 @@ import android.os.PowerManager;
 import android.os.StatFs;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
@@ -63,6 +64,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -116,8 +118,13 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    private static final String APP_VERSION = "2.8.0";
-    private static final int APP_VERSION_CODE = 14;
+    static final String APP_VERSION = "2.9.0";
+    private static final int APP_VERSION_CODE = 15;
+    private static final int REQ_PICK_FOLDER = 1009;
+    private boolean kernelUpdateBusy = false;
+    private String kernelPhaseText = "";
+    private int kernelPercent = 0;
+    private boolean kernelIndeterminate = true;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final int TAB_CHAT = 0;
@@ -306,59 +313,20 @@ public class MainActivity extends Activity {
     private TextView settingsShizukuSub;
     private ShizukuManager.Listener shizukuListener;
 
-    private static final String INJECT_JS =
-            "(function(){\n" +
-            "  if (window.__kkgoMobileInjected) return;\n" +
-            "  window.__kkgoMobileInjected = true;\n" +
-            "  window.KKGoMobile = {\n" +
-            "    version: '2.8.0',\n" +
-            "    attach: function(){\n" +
-            "      var el = document.querySelector('input[type=file]');\n" +
-            "      if (!el) return false;\n" +
-            "      el.click();\n" +
-            "      return true;\n" +
-            "    }\n" +
-            "  };\n" +
-            "  try {\n" +
-            "    document.addEventListener('click', function(e){\n" +
-            "      try {\n" +
-            "        var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;\n" +
-            "        if (!a) return;\n" +
-            "        var href = a.href || '';\n" +
-            "        var name = a.getAttribute('download') || '';\n" +
-            "        if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {\n" +
-            "          e.preventDefault(); e.stopPropagation();\n" +
-            "          fetch(href).then(function(r){ return r.blob(); }).then(function(b){\n" +
-            "            var fr = new FileReader();\n" +
-            "            fr.onload = function(){\n" +
-            "              var s = String(fr.result || ''); var i = s.indexOf(',');\n" +
-            "              var b64 = i >= 0 ? s.slice(i + 1) : '';\n" +
-            "              window.KKGoNative.saveFile(name || 'kkgo-file', b.type || 'application/octet-stream', b64);\n" +
-            "            };\n" +
-            "            fr.readAsDataURL(b);\n" +
-            "          }).catch(function(){ try { window.KKGoNative.toast('保存失败：无法读取文件内容'); } catch(err){} });\n" +
-            "        }\n" +
-            "      } catch (err) {}\n" +
-            "    }, true);\n" +
-            "  } catch (e) {}\n" +
-            "  // 手机窄屏：DSH 默认会展开左侧边栏抽屉，这里在界面就绪后自动收起一次，露出对话主区；\n" +
-            "  // 之后用户可随时点左上角“展开侧边栏”按钮重新打开，不再自动干预。\n" +
-            "  try {\n" +
-            "    var tries = 0;\n" +
-            "    var iv = setInterval(function(){\n" +
-            "      tries++;\n" +
-            "      if (window.innerWidth >= 720) { clearInterval(iv); return; }\n" +
-            "      var mask = document.querySelector('[class*=\"drawerMask\"]');\n" +
-            "      var side = document.querySelector('[class*=\"sidebarCol\"]');\n" +
-            "      if (mask && side) {\n" +
-            "        clearInterval(iv);\n" +
-            "        setTimeout(function(){ try { mask.click(); } catch (err) {} }, 900);\n" +
-            "      } else if (tries > 80) {\n" +
-            "        clearInterval(iv);\n" +
-            "      }\n" +
-            "    }, 400);\n" +
-            "  } catch (e) {}\n" +
-            "})();";
+    private String injectJsCache;
+    private String loadInjectJs() {
+        if (injectJsCache != null) return injectJsCache;
+        try (InputStream in = getAssets().open("mobile-inject.js")) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            injectJsCache = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            injectJsCache = "";
+        }
+        return injectJsCache;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1254,10 +1222,6 @@ public class MainActivity extends Activity {
     /** 启动/恢复手机本机 DSH 引擎。manual=true 时失败会弹日志对话框。 */
     private void startLocalMode(boolean manual) {
         final LocalEngine engine = LocalEngine.get(this);
-        if (engine.isStarting() || localStarting) {
-            if (manual) toast("本机引擎正在启动，请稍候…");
-            return;
-        }
         if (engine.isRunning() && !TextUtils.isEmpty(engine.getReadyUrl())) {
             localStarting = false;
             engineErrorText = "";
@@ -1268,6 +1232,33 @@ public class MainActivity extends Activity {
             refreshEngineUi();
             currentUrl = engine.getReadyUrl();
             openWeb(currentUrl);
+            return;
+        }
+        if (engine.isStarting()) {
+            // Activity 被系统回收/重建后重新接回仍在进行的下载、解压或启动：只换监听器，不重启、不清进度
+            localStarting = true;
+            engineErrorText = "";
+            engineExitText = "";
+            String liveText = engine.getCurrentPhaseText();
+            if (!TextUtils.isEmpty(liveText)) enginePhaseText = liveText;
+            else if (TextUtils.isEmpty(enginePhaseText)) enginePhaseText = "正在准备本机引擎…";
+            engineIndeterminate = engine.getCurrentPhaseIndeterminate();
+            enginePercent = engine.getCurrentPhasePercent();
+            ensureNotificationPermission();
+            try {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } catch (Exception ignored) {
+            }
+            // 后台保活服务：先让引擎进入 starting 状态再拉起服务，避免服务误判“无任务”而立即退出
+            engine.start(buildLocalListener(engine, manual));
+            LocalEngineService.start(this);
+            refreshEngineUi();
+            refreshSettingsUi();
+            if (manual) toast("本机引擎正在后台继续准备，进度已同步…");
+            return;
+        }
+        if (localStarting) {
+            if (manual) toast("本机引擎正在启动，请稍候…");
             return;
         }
         if (!LocalEngine.isSupportedAbi()) {
@@ -1291,7 +1282,7 @@ public class MainActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } catch (Exception ignored) {
         }
-        // 启动前台保活服务：解压/启动期间持有 WakeLock，之后常驻低优先级通知，切到后台任务也不断
+        // 启动前台保活服务：下载/解压/启动期间持有 WakeLock，之后常驻低优先级通知，切到后台任务也不断
         LocalEngineService.start(this);
         if (localProgress != null) {
             localProgress.setVisibility(View.VISIBLE);
@@ -1299,7 +1290,13 @@ public class MainActivity extends Activity {
         }
         refreshEngineUi();
         refreshSettingsUi();
-        engine.start(new LocalEngine.Listener() {
+        // 启动前台保活服务：先启动引擎使其处于 starting，再拉起服务（下载/解压/启动期间持有 WakeLock）
+        engine.start(buildLocalListener(engine, manual));
+        LocalEngineService.start(this);
+    }
+
+    private LocalEngine.Listener buildLocalListener(final LocalEngine engine, final boolean manual) {
+        return new LocalEngine.Listener() {
             @Override
             public void onPhase(String text, boolean indeterminate, int percent) {
                 ui.post(() -> {
@@ -1394,7 +1391,391 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        });
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // 原生全量目录选择器：把 Android 系统 SAF 目录选择结果转成 guest 路径并回填给 DSH 目录选择器
+    // ------------------------------------------------------------------
+
+    private void startNativeFolderPicker() {
+        final LocalEngine eng = LocalEngine.get(this);
+        if (!eng.hasFullStorageAccess()) {
+            KkDialog.show(this, "需要「所有文件访问」权限",
+                    "要让工作区访问手机内部存储和 SD 卡里的任意文件夹，需要先授予 KK Go「所有文件访问」权限。授权后返回即可重新选择。",
+                    "去授权", this::requestAllFilesAccess,
+                    "取消", null, null, null);
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    i.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                            Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
+                } catch (Exception ignored) {
+                }
+            }
+            startActivityForResult(i, REQ_PICK_FOLDER);
+        } catch (ActivityNotFoundException e) {
+            toast("这台手机没有可用的系统文件选择器");
+        } catch (Exception e) {
+            toast("打开系统文件选择器失败：" + shortErr(e));
+        }
+    }
+
+    /** SAF 目录树 URI → guest 内可访问路径（内部存储映射为 /sdcard，SD 卡为 /storage/<卷ID>）。 */
+    private String resolveTreeUriToGuestPath(Uri treeUri) {
+        try {
+            if (treeUri == null) return null;
+            String auth = treeUri.getAuthority() == null ? "" : treeUri.getAuthority();
+            String docId = null;
+            try {
+                docId = DocumentsContract.getTreeDocumentId(treeUri);
+            } catch (Exception ignored) {
+            }
+            if (TextUtils.isEmpty(docId)) {
+                // 兼容部分厂商/下载提供方返回的 tree URI：.../tree/<encoded docId>
+                String seg = treeUri.getLastPathSegment();
+                if (!TextUtils.isEmpty(seg) && seg.contains("/tree/")) seg = seg.substring(seg.lastIndexOf("/tree/") + 6);
+                if (seg != null && seg.startsWith("tree/")) seg = seg.substring(5);
+                docId = seg;
+            }
+            if (TextUtils.isEmpty(docId)) return null;
+            if (!docId.contains(":") && !docId.startsWith("raw:")) docId = Uri.decode(docId);
+            String rel = null;
+            if (docId.startsWith("raw:")) {
+                String raw = docId.substring(4);
+                while (raw.startsWith("/")) raw = raw.substring(1);
+                if (raw.startsWith("storage/emulated/0")) {
+                    rel = raw.substring("storage/emulated/0".length());
+                    while (rel.startsWith("/")) rel = rel.substring(1);
+                } else if (raw.startsWith("storage/")) {
+                    String rest = raw.substring("storage/".length());
+                    int slash = rest.indexOf('/');
+                    String vol = slash < 0 ? rest : rest.substring(0, slash);
+                    String sub = slash < 0 ? "" : rest.substring(slash + 1);
+                    File dir = new File(new File("/storage", vol), sub);
+                    if (!dir.isDirectory() || !dir.canRead()) return null;
+                    return dir.getCanonicalPath();
+                } else {
+                    return null;
+                }
+            } else {
+                int colon = docId.indexOf(':');
+                if (colon <= 0) return null;
+                String vol = docId.substring(0, colon);
+                rel = docId.substring(colon + 1);
+                if (!"primary".equalsIgnoreCase(vol) && !vol.matches("[A-Za-z0-9-]+")) return null;
+                if (!"primary".equalsIgnoreCase(vol)) {
+                    while (rel.startsWith("/")) rel = rel.substring(1);
+                    if (rel.contains("..")) return null;
+                    File base = new File("/storage", vol);
+                    File dir = rel.isEmpty() ? base : new File(base, rel);
+                    if (!dir.isDirectory() || !dir.canRead()) return null;
+                    String canonBase = base.getCanonicalPath();
+                    String canonDir = dir.getCanonicalPath();
+                    if (!canonDir.equals(canonBase) && !canonDir.startsWith(canonBase + File.separator)) return null;
+                    return dir.getAbsolutePath();
+                }
+                // primary 卷：兼容 raw: 解析出的前导斜杠
+                while (rel.startsWith("/")) rel = rel.substring(1);
+            }
+            if (rel.contains("..")) return null;
+            File base = new File("/storage/emulated/0");
+            File dir = rel.isEmpty() ? base : new File(base, rel);
+            if (!dir.isDirectory() || !dir.canRead()) return null;
+            String canonBase = base.getCanonicalPath();
+            String canonDir = dir.getCanonicalPath();
+            if (!canonDir.equals(canonBase) && !canonDir.startsWith(canonBase + File.separator)) return null;
+            return rel.isEmpty() ? "/sdcard" : "/sdcard/" + rel;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void deliverNativeFolderPick(String guestPath) {
+        if (webView == null || !webActive) return;
+        try {
+            String js = "window.KKGoMobile && window.KKGoMobile.onNativeFolderPicked && window.KKGoMobile.onNativeFolderPicked("
+                    + JSONObject.quote(guestPath) + ");";
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 内核独立更新 / 切换 / 回退（轻量 APK：基础系统与内核分离）
+    // ------------------------------------------------------------------
+
+    private void checkKernelUpdate() {
+        if (kernelUpdateBusy || localStarting) {
+            toast("当前有任务正在进行，请稍候再试");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isRootfsReady()) {
+            KkDialog.alert(this, "基础系统尚未安装", "当前只安装了轻量 APK。请先到「引擎中心」点「安装并启动引擎」，完成基础系统安装后即可独立检查/更新/回退内核。", "知道了", null);
+            return;
+        }
+        if (eng.isRunning()) {
+            KkDialog.show(this, "先停止本机引擎再检查更新",
+                    "检查并更新内核需要先停止正在运行的本机引擎。若发现新内核，下载与解压完成后会自动重启引擎；工作区、会话与配置不受影响。",
+                    "停止并检查", () -> {
+                        try {
+                            eng.stop();
+                        } catch (Exception ignored) {
+                        }
+                        localStarting = false;
+                        ui.postDelayed(this::doCheckKernelUpdate, 700);
+                    },
+                    "取消", null, null, null);
+            return;
+        }
+        doCheckKernelUpdate();
+    }
+
+    private void doCheckKernelUpdate() {
+        if (kernelUpdateBusy) return;
+        kernelUpdateBusy = true;
+        kernelPhaseText = "正在检查内核更新源…";
+        kernelPercent = 0;
+        kernelIndeterminate = true;
+        toast("正在检查内核更新源…");
+        final LocalEngine eng = LocalEngine.get(this);
+        final String currentDsh = eng.getDshVersion();
+        final String currentNode = eng.getNodeVersion();
+        final int installedCount = eng.listInstalledKernels().size();
+        new Thread(() -> {
+            String error = null;
+            RuntimeStore.Manifest manifest = null;
+            RuntimeStore.Component latestNew = null;
+            RuntimeStore.Component latestAny = null;
+            try {
+                manifest = eng.getRuntimeStore().fetchManifest();
+                if (manifest != null && !manifest.kernels.isEmpty()) {
+                    latestAny = manifest.kernels.get(0);
+                    for (RuntimeStore.Component k : manifest.kernels) {
+                        if (!k.isValid()) continue;
+                        if (RuntimeStore.isNewerKernel(k, currentDsh, currentNode)
+                                && !eng.getRuntimeStore().isRuntimeReady(RuntimeStore.safeId(k.id))) {
+                            latestNew = k;
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                error = shortErr(e);
+            }
+            final RuntimeStore.Component fNew = latestNew;
+            final RuntimeStore.Component fAny = latestAny;
+            final String fErr = error;
+            ui.post(() -> {
+                kernelUpdateBusy = false;
+                kernelPhaseText = "";
+                if (isFinishing() || isDestroyed()) return;
+                if (fErr != null || (fAny == null && fNew == null)) {
+                    LocalEngineService.onEngineStoppedFromEngine();
+                    KkDialog.show(this, "检查内核更新失败",
+                            "暂时无法连接内核更新源，请检查网络后重试。\n\n当前内核：DSH " + currentDsh + " · Node " + currentNode
+                                    + (fErr == null ? "" : "\n\n原因：" + fErr),
+                            "重新检查", this::doCheckKernelUpdate,
+                            installedCount > 1 ? "管理已安装内核" : "关闭",
+                            installedCount > 1 ? this::showKernelSwitchDialog : null,
+                            null, null);
+                    return;
+                }
+                refreshEngineUi();
+                if (fNew != null) {
+                    String notes = TextUtils.isEmpty(fNew.notes) ? "" : "\n\n更新内容：" + fNew.notes;
+                    String body = "当前内核：DSH " + currentDsh + " · Node " + currentNode
+                            + "\n\n发现新内核：" + fNew.name
+                            + "\nDSH " + fNew.dshVersion + " · Node " + fNew.nodeVersion
+                            + "\n内核包：" + formatBytes(fNew.size) + "（只下载内核，不重装 APK，也不用重下基础系统）"
+                            + notes
+                            + "\n\n更新过程：下载内核包 → 后台解压到独立目录 → 校验 → 自动切换并重启引擎。旧内核会保留，可随时回退。";
+                    KkDialog.show(this, "发现新内核", body,
+                            "下载并更新", () -> startKernelInstall(fNew),
+                            "取消", null,
+                            installedCount > 1 ? "管理已安装内核" : null,
+                            installedCount > 1 ? this::showKernelSwitchDialog : null);
+                } else {
+                    String body = "当前内核已是最新。\n\n当前内核：DSH " + currentDsh + " · Node " + currentNode
+                            + "\n最新内核：" + fAny.name
+                            + "\nDSH " + fAny.dshVersion + " · Node " + fAny.nodeVersion
+                            + "\n\n以后发布新内核时，这里可以直接单独下载升级，无需重装 APK，也无需重新下载基础系统。";
+                    KkDialog.show(this, "内核已是最新", body,
+                            "知道了", null,
+                            installedCount > 1 ? "切换 / 回退内核" : "关闭",
+                            installedCount > 1 ? this::showKernelSwitchDialog : null,
+                            "重新检查", this::doCheckKernelUpdate);
+                }
+            });
+        }, "kkgo-kernel-check").start();
+    }
+
+    private void startKernelInstall(final RuntimeStore.Component kernel) {
+        if (kernelUpdateBusy || localStarting) {
+            toast("当前有任务正在进行，请稍候再试");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        if (eng.isRunning()) {
+            KkDialog.show(this, "安装内核前需要重启引擎",
+                    "将先停止本机引擎，下载并解压新内核，完成后自动重新启动。工作区、会话与配置不受影响。",
+                    "继续安装", () -> doStartKernelInstall(kernel),
+                    "取消", null, null, null);
+            return;
+        }
+        doStartKernelInstall(kernel);
+    }
+
+    private void doStartKernelInstall(final RuntimeStore.Component kernel) {
+        if (kernelUpdateBusy) return;
+        final LocalEngine eng = LocalEngine.get(this);
+        kernelUpdateBusy = true;
+        localStarting = true;
+        engineErrorText = "";
+        engineExitText = "";
+        enginePhaseText = "正在准备下载内核 " + kernel.name + "…";
+        engineIndeterminate = true;
+        enginePercent = 0;
+        ensureNotificationPermission();
+        LocalEngineService.startForKernelUpdate(this);
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Exception ignored) {
+        }
+        refreshEngineUi();
+        refreshSettingsUi();
+        toast("开始下载并安装新内核；可切到后台，完成后会自动重启引擎");
+        new Thread(() -> {
+            String error = null;
+            try {
+                if (eng.isRunning()) {
+                    eng.stop();
+                    Thread.sleep(800);
+                }
+                LocalEngine.Listener listener = buildLocalListener(eng, false);
+                eng.attachListener(listener);
+                eng.installKernelFromUi(kernel, (text, indeterminate, percent) -> {
+                    ui.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        enginePhaseText = text == null ? "" : text;
+                        engineIndeterminate = indeterminate;
+                        enginePercent = percent;
+                        refreshEngineUi();
+                    });
+                });
+            } catch (Throwable t) {
+                error = LocalEngine.describeErrorPublic(t);
+            }
+            final String fErr = error;
+            ui.post(() -> {
+                kernelUpdateBusy = false;
+                localStarting = false;
+                try {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } catch (Exception ignored) {
+                }
+                if (isFinishing() || isDestroyed()) return;
+                if (fErr != null) {
+                    LocalEngineService.finishKernelHold();
+                    engineErrorText = "内核更新失败：" + fErr;
+                    enginePhaseText = "";
+                    refreshEngineUi();
+                    refreshSettingsUi();
+                    KkDialog.show(this, "内核更新失败",
+                            "新内核未启用，仍使用原内核，数据未受影响。\n\n原因：" + fErr
+                                    + "\n\n已下载的分片和已解压进度会保留，网络恢复后可重试继续。",
+                            "重试更新", () -> startKernelInstall(kernel),
+                            "查看日志", () -> showEngineLogDialog(),
+                            "关闭", null);
+                    return;
+                }
+                LocalEngineService.finishKernelHold();
+                enginePhaseText = "内核已切换到 " + kernel.name + "，正在重新启动引擎…";
+                engineIndeterminate = true;
+                enginePercent = 0;
+                refreshEngineUi();
+                toast("内核已更新，正在重启本机引擎…");
+                ui.postDelayed(() -> {
+                    if (!isFinishing() && !isDestroyed()) startLocalMode(false);
+                }, 350);
+            });
+        }, "kkgo-kernel-install").start();
+    }
+
+    private void showKernelSwitchDialog() {
+        if (kernelUpdateBusy || localStarting) {
+            toast("当前有任务正在进行，请稍候再试");
+            return;
+        }
+        final LocalEngine eng = LocalEngine.get(this);
+        if (!eng.isRootfsReady()) {
+            KkDialog.alert(this, "基础系统尚未安装", "请先启动一次本机引擎，完成基础系统安装后再管理内核。", "知道了", null);
+            return;
+        }
+        final List<RuntimeStore.Installed> list = eng.listInstalledKernels();
+        if (list.size() <= 1) {
+            KkDialog.alert(this, "暂无其他可切换内核", "当前只安装了一个内核。点击「检查内核更新」可下载新内核；安装新内核后，旧内核会自动保留用于一键回退。", "知道了", null);
+            return;
+        }
+        final String prev = eng.getRuntimeStore().getPreviousId();
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            RuntimeStore.Installed ins = list.get(i);
+            StringBuilder sb = new StringBuilder();
+            sb.append(ins.name).append("  ·  DSH ").append(ins.dshVersion).append(" / Node ").append(ins.nodeVersion);
+            if (ins.active) sb.append("（当前）");
+            if (!prev.isEmpty() && prev.equals(ins.id) && !ins.active) sb.append("（上一版）");
+            labels[i] = sb.toString();
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("切换 / 回退内核")
+                .setItems(labels, (d, which) -> {
+                    RuntimeStore.Installed ins = list.get(which);
+                    if (ins.active) {
+                        toast("这个内核正在使用中");
+                        return;
+                    }
+                    confirmKernelSwitch(ins);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmKernelSwitch(final RuntimeStore.Installed target) {
+        final LocalEngine eng = LocalEngine.get(this);
+        boolean running = eng.isRunning();
+        String currentName = "";
+        for (RuntimeStore.Installed ins : eng.listInstalledKernels()) {
+            if (ins.active) currentName = ins.name + "（DSH " + ins.dshVersion + "）";
+        }
+        KkDialog.show(this, "切换到指定内核",
+                "将从「" + currentName + "」切换到「" + target.name + "（DSH " + target.dshVersion + " · Node "
+                        + target.nodeVersion + "）」。\n\n" + (running ? "将停止并重启本机引擎，" : "")
+                        + "工作区、会话与配置保持不变；原内核会保留在列表里，可随时再切回来。",
+                "切换" + (running ? "并重启" : ""), () -> {
+                    try {
+                        if (eng.isRunning()) eng.stop();
+                        localStarting = false;
+                        eng.switchActiveKernel(target.id);
+                        toast("已切换内核：" + target.name);
+                        refreshEngineUi();
+                        refreshSettingsUi();
+                        ui.postDelayed(() -> {
+                            if (!isFinishing() && !isDestroyed()) startLocalMode(false);
+                        }, 650);
+                    } catch (Exception e) {
+                        KkDialog.alert(this, "切换内核失败", shortErr(e), "知道了", null);
+                    }
+                },
+                "取消", null, null, null);
     }
 
     private void confirmRestartEngine() {
@@ -1652,6 +2033,26 @@ public class MainActivity extends Activity {
                 engEnvVal = KkUi.valueText(this, "Ubuntu 24.04 · arm64-v8a"));
         runtimeCard.addView(envRow, KkUi.lpMatchWrap());
         col.addView(runtimeCard, KkUi.lpMatchWrap());
+
+        // 内核独立更新（轻量 APK 架构：内核与基础系统分离，可单独检查更新、下载、切换与回退）
+        addSectionLabel(col, "内核独立升级", 22);
+        LinearLayout kernelCard = KkUi.card(this);
+        TextView kernelHint = KkUi.text(this, "基础系统与 DSH 内核分开安装：以后升级内核只需下载约 200 MB 内核包，无需重装 APK，也不用重解约 1 GB 的系统环境；更新与回退随时可切换。", 12.5f, KkUi.TEXT_SUB, false);
+        kernelHint.setLineSpacing(dp(2), 1.08f);
+        kernelCard.addView(kernelHint, KkUi.lpMatchWrap());
+        LinearLayout kernelBtnRow = KkUi.row(this);
+        LinearLayout.LayoutParams kbrlp = KkUi.lpMatchWrap();
+        kbrlp.topMargin = dp(12);
+        kernelCard.addView(kernelBtnRow, kbrlp);
+        TextView checkKernelBtn = KkUi.softButton(this, "检查内核更新");
+        checkKernelBtn.setOnClickListener(v -> checkKernelUpdate());
+        kernelBtnRow.addView(checkKernelBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        TextView switchKernelBtn = KkUi.softButton(this, "切换 / 回退内核");
+        switchKernelBtn.setOnClickListener(v -> showKernelSwitchDialog());
+        LinearLayout.LayoutParams sklp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        sklp.leftMargin = dp(10);
+        kernelBtnRow.addView(switchKernelBtn, sklp);
+        col.addView(kernelCard, KkUi.lpMatchWrap());
 
         // 引擎操作
         addSectionLabel(col, "引擎操作", 22);
@@ -1946,7 +2347,7 @@ public class MainActivity extends Activity {
 
         String kernel = eng.getDshVersion();
         if (engKernelVal != null) engKernelVal.setText(kernel);
-        if (engNodeVal != null) engNodeVal.setText(LocalEngine.NODE_VERSION);
+        if (engNodeVal != null) engNodeVal.setText(eng.getNodeVersion());
         if (engPythonVal != null) engPythonVal.setText(eng.getPythonVersion());
         if (engPnpmVal != null) engPnpmVal.setText(eng.getPnpmVersion());
         if (engCompatVal != null) {
@@ -1962,7 +2363,15 @@ public class MainActivity extends Activity {
         if (starting) {
             String phase = TextUtils.isEmpty(enginePhaseText) ? "正在启动本机引擎…" : enginePhaseText;
             engHeadline.setText(installed ? "正在启动本机引擎" : "正在准备本机引擎");
-            engSubline.setText(installed ? "正在加载 DSH 内核与插件，通常需要十几秒" : "首次启动需解压约 2 GB 运行时，请保持前台并确保存储充足");
+            if (installed) {
+                engSubline.setText("正在加载 DSH 内核与插件，通常需要十几秒；切到后台也会继续运行");
+            } else {
+                engSubline.setText("轻量安装包已就绪：首次启动按需下载基础系统（约 290 MB）与内核（约 200 MB），支持断点续传、后台解压，切走再回来不会中断");
+            }
+            if (kernelUpdateBusy) {
+                engHeadline.setText("正在更新 DSH 内核");
+                engSubline.setText("仅下载并解压内核包，基础系统与工作区保持不变；旧内核保留可回退");
+            }
             engProgressText.setText(phase);
             engProgressText.setTextColor(KkUi.TEXT_SUB);
             engProgress.setVisibility(View.VISIBLE);
@@ -1990,7 +2399,7 @@ public class MainActivity extends Activity {
             }
         } else if (running) {
             engHeadline.setText("本机引擎运行中");
-            engSubline.setText("DSH " + kernel + " · Node.js " + LocalEngine.NODE_VERSION + " · 本地服务 127.0.0.1:" + port);
+            engSubline.setText("DSH " + kernel + " · Node.js " + eng.getNodeVersion() + " · 本地服务 127.0.0.1:" + port);
             engProgress.setVisibility(View.GONE);
             engProgressText.setText("服务已就绪，可随时进入 KK Go 对话");
             engProgressText.setTextColor(KkUi.OK);
@@ -2031,7 +2440,7 @@ public class MainActivity extends Activity {
                 engProgressText.setTextColor(KkUi.TEXT_SUB);
             } else {
                 engHeadline.setText("尚未安装本机运行时");
-                engSubline.setText("首次启动将自动解压约 1.6 GB 离线环境");
+                engSubline.setText("轻量安装包：首次启动按需下载基础系统 + 内核，支持断点续传与后台解压");
                 engProgressText.setText("点击启动，在手机本地安装并运行 DeepSeek Harness");
                 engProgressText.setTextColor(KkUi.TEXT_DIM);
             }
@@ -5551,7 +5960,7 @@ public class MainActivity extends Activity {
                 boolean trusted = isTrustedWebUrl(webPageUrl);
                 if (trusted) {
                     applyPageTheme(view);
-                    view.evaluateJavascript(INJECT_JS, null);
+                    view.evaluateJavascript(loadInjectJs(), null);
                 }
                 statusDot.setBackground(KkUi.round(MainActivity.this, OK, 99));
                 hostText.setTextColor(KkUi.TEXT_SUB);
@@ -6477,8 +6886,35 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_ALL_FILES) {
             if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
-                toast("已获得文件访问权限；重启本机引擎后生效（点「重试启动」或重新打开本机模式）");
+                LocalEngine eng0 = LocalEngine.get(this);
+                if (MODE_LOCAL.equals(runMode) && eng0.isRunning() && !eng0.isStarting()) {
+                    toast("已获得全部文件访问权限，正在重启本机引擎以挂载完整手机存储…");
+                    ui.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (currentTab == TAB_CHAT) showSetup(true);
+                        restartEngineNow();
+                    }, 260);
+                } else {
+                    toast("已获得所有文件访问权限，下次启动本机引擎即可读取完整手机存储");
+                }
             }
+        }
+        if (requestCode == REQ_PICK_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri treeUri = data.getData();
+                String guest = resolveTreeUriToGuestPath(treeUri);
+                if (guest == null) {
+                    toast("暂不支持这个位置：请在系统选择器里选择「内部存储」或 SD 卡里的普通文件夹（不支持网盘/第三方提供方）");
+                    return;
+                }
+                try {
+                    getContentResolver().takePersistableUriPermission(treeUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+                deliverNativeFolderPick(guest);
+            }
+            return;
         }
         if (requestCode == REQ_FILE) {
             if (filePathCallback == null) return;
@@ -6558,8 +6994,17 @@ public class MainActivity extends Activity {
         // 从后台/系统设置返回后刷新本机引擎状态（例如刚授权完文件访问或引擎已在后台启动完成）
         try {
             LocalEngine eng = LocalEngine.get(this);
-            if (MODE_LOCAL.equals(runMode) && webActive && webView != null && !eng.isRunning()) {
-                // 引擎在后台被停止：回到启动页并展示原因
+            if (MODE_LOCAL.equals(runMode) && eng.isStarting()) {
+                // 从后台切回：引擎服务仍在下载/解压/启动，同步最新阶段与进度，绝不重置为“未安装”
+                localStarting = true;
+                String live = eng.getCurrentPhaseText();
+                if (!TextUtils.isEmpty(live)) enginePhaseText = live;
+                engineIndeterminate = eng.getCurrentPhaseIndeterminate();
+                enginePercent = eng.getCurrentPhasePercent();
+            }
+            if (MODE_LOCAL.equals(runMode) && webActive && webView != null && !eng.isRunning()
+                    && !eng.isStarting() && !localStarting) {
+                // 引擎确实已停止且不在安装/启动中：回到启动页并展示原因
                 if (currentTab == TAB_CHAT) showSetup(false);
             }
             if (MODE_LOCAL.equals(runMode) && eng.isRunning() && !webActive && currentTab == TAB_CHAT) {
@@ -6736,6 +7181,12 @@ public class MainActivity extends Activity {
             if (!isBridgeTrustedCall()) return;
             final boolean success = "1".equals(ok) || "true".equalsIgnoreCase(String.valueOf(ok));
             ui.post(() -> MainActivity.this.onArmorInjectResult(success));
+        }
+
+        @JavascriptInterface
+        public void pickFolder() {
+            if (!isBridgeTrustedCall()) return;
+            ui.post(MainActivity.this::startNativeFolderPicker);
         }
     }
 

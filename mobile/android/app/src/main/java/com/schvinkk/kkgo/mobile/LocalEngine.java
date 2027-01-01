@@ -8,6 +8,8 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
 
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -76,8 +78,10 @@ final class LocalEngine {
     private static final String ASSET_PNPM = "pnpm-runtime.bin";
     private static final String POLICY_COMPAT_DIR =
             "usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/dsha-destructive-policy";
-    // v5：DSH 0.2.2-rc.5 + Node v24.22.1（与桌面端内核同步），旧 v4 运行时会在升级后自动重新解压
+    // v5：DSH 0.2.2-rc.5 + Node v24.22.1（与桌面端内核同步）的内置旧版标记；
+    // 新架构把内核拆到 runtimes/<id>/ 下，该标记仅用于识别旧版安装并兼容旧用户平滑升级。
     private static final String READY_MARKER = ".kkgo-engine-v5";
+    private static final String ROOTFS_MARKER = ".kkgo-rootfs-v5";
     private static final String AGENTS_MARKER = "<!-- kkgo-mobile:managed -->";
     private static final String NPM_MIRROR = "https://registry.npmmirror.com/";
     private static final int DEFAULT_PORT = 18632;
@@ -97,9 +101,15 @@ final class LocalEngine {
     private final File libDir;
     private final File tmpDir;
     private final File marker;
+    private final File rootfsMarker;
     private final File logFile;
+    private final RuntimeStore runtimeStore;
     private final Object lock = new Object();
     private final StringBuilder tail = new StringBuilder();
+    private volatile String lastPhaseText = "";
+    private volatile boolean lastPhaseIndeterminate = true;
+    private volatile int lastPhasePercent = 0;
+    private volatile String installingKernelId = "";
 
     private Process process;
     private int port = DEFAULT_PORT;
@@ -127,6 +137,8 @@ final class LocalEngine {
         this.libDir = new File(linuxDir, "lib");
         this.tmpDir = new File(linuxDir, "tmp");
         this.marker = new File(linuxDir, READY_MARKER);
+        this.rootfsMarker = new File(linuxDir, ROOTFS_MARKER);
+        this.runtimeStore = new RuntimeStore(ctx);
         this.logFile = new File(linuxDir, "engine.log");
     }
 
@@ -140,13 +152,91 @@ final class LocalEngine {
         return false;
     }
 
-    boolean isExtracted() {
+    /** 基础系统是否已装好：旧版 v5 内置安装或新版独立 rootfs 安装均可。 */
+    boolean isRootfsReady() {
+        boolean base = new File(rootfsDir, "usr/bin/python3.12").isFile()
+                && new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs").isFile();
+        if (!base) return false;
+        if (rootfsMarker.isFile()) return true;
+        // 2.8.0 及以前：DSH/Node 直接解压在 rootfs 里
         return marker.isFile()
                 && new File(rootfsDir, "usr/local/bin/node").exists()
-                && new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile()
-                && new File(rootfsDir, POLICY_COMPAT_DIR + "/index.js").isFile()
-                && new File(rootfsDir, "usr/bin/python3.12").isFile()
-                && new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs").isFile();
+                && new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile();
+    }
+
+    boolean isLegacyEmbeddedRuntime() {
+        return runtimeStore.hasLegacyEmbedded(rootfsDir, marker);
+    }
+
+    /** 当前生效的内核目录；返回 null 表示使用旧版内置在 rootfs 里的内核。 */
+    File getActiveRuntimeDir() {
+        String id = resolveActiveRuntimeId();
+        if (id.isEmpty() || RuntimeStore.EMBEDDED_ID.equals(id)) return null;
+        return runtimeStore.runtimeDir(id);
+    }
+
+    private String resolveActiveRuntimeId() {
+        String active = runtimeStore.getActiveId();
+        if (!active.isEmpty() && RuntimeStore.EMBEDDED_ID.equals(active)) {
+            if (isLegacyEmbeddedRuntime()) return active;
+        } else if (!active.isEmpty() && runtimeStore.isRuntimeReady(active)) {
+            return active;
+        }
+        String prev = runtimeStore.getPreviousId();
+        if (!prev.isEmpty() && !RuntimeStore.EMBEDDED_ID.equals(prev) && runtimeStore.isRuntimeReady(prev)) {
+            return prev;
+        }
+        if (isLegacyEmbeddedRuntime()) return RuntimeStore.EMBEDDED_ID;
+        File[] kids = runtimeStore.getRuntimesDir().listFiles();
+        if (kids != null) {
+            for (File k : kids) {
+                if (k.isDirectory() && !k.getName().endsWith(".staging") && runtimeStore.isRuntimeReady(k.getName())) {
+                    return k.getName();
+                }
+            }
+        }
+        return "";
+    }
+
+    boolean isRuntimeUsable() {
+        String id = resolveActiveRuntimeId();
+        if (id.isEmpty()) return false;
+        File dir = RuntimeStore.EMBEDDED_ID.equals(id) ? rootfsDir : runtimeStore.runtimeDir(id);
+        return new File(dir, "usr/local/bin/node").exists()
+                && new File(dir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js").isFile()
+                && new File(dir, POLICY_COMPAT_DIR + "/index.js").isFile();
+    }
+
+    boolean isExtracted() {
+        return isRootfsReady() && isRuntimeUsable();
+    }
+
+    RuntimeStore getRuntimeStore() {
+        return runtimeStore;
+    }
+
+    List<RuntimeStore.Installed> listInstalledKernels() {
+        return runtimeStore.listInstalled(rootfsDir, marker);
+    }
+
+    String getActiveRuntimeId() {
+        return resolveActiveRuntimeId();
+    }
+
+    String getInstallingKernelId() {
+        return installingKernelId == null ? "" : installingKernelId;
+    }
+
+    String getCurrentPhaseText() {
+        return lastPhaseText == null ? "" : lastPhaseText;
+    }
+
+    boolean getCurrentPhaseIndeterminate() {
+        return lastPhaseIndeterminate;
+    }
+
+    int getCurrentPhasePercent() {
+        return lastPhasePercent;
     }
 
     synchronized boolean isRunning() {
@@ -282,9 +372,23 @@ final class LocalEngine {
     }
 
     String getDshVersion() {
-        String v = readPackageVersion(new File(rootfsDir,
+        File rt = getActiveRuntimeDir();
+        String v = readPackageVersion(new File(rt == null ? rootfsDir : rt,
                 "usr/local/lib/node_modules/@deepseek-ai/dsh/package.json"));
         return v == null ? KERNEL_FALLBACK : v;
+    }
+
+    String getNodeVersion() {
+        File rt = getActiveRuntimeDir();
+        if (rt != null) {
+            try {
+                JSONObject meta = new JSONObject(runtimeStore.readRuntimeMeta(rt));
+                String v = meta.optString("nodeVersion", "");
+                if (!v.isEmpty()) return v;
+            } catch (Exception ignored) {
+            }
+        }
+        return NODE_VERSION;
     }
 
     String getPnpmVersion() {
@@ -437,6 +541,7 @@ final class LocalEngine {
         argv.add("--rootfs=" + rootfs);
         argv.add("--cwd=/root");
         addBind(argv, rootfs, rootfs);
+        addRuntimeBinds(argv);
         addBind(argv, "/dev", "/dev");
         if (new File("/dev/urandom").exists()) addBind(argv, "/dev/urandom", "/dev/random");
         addBind(argv, "/proc", "/proc");
@@ -532,11 +637,13 @@ final class LocalEngine {
     String healthCheck() {
         StringBuilder sb = new StringBuilder();
         int ok = 0, warn = 0;
+        File rtDir = getActiveRuntimeDir();
+        File rtRoot = rtDir == null ? rootfsDir : rtDir;
         File[] checks = new File[]{
-                new File(linuxDir, READY_MARKER),
-                new File(rootfsDir, "usr/local/bin/node"),
-                new File(rootfsDir, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"),
-                new File(rootfsDir, POLICY_COMPAT_DIR + "/index.js"),
+                rtDir == null ? marker : new File(rtDir, ".kkgo-runtime-ready"),
+                new File(rtRoot, "usr/local/bin/node"),
+                new File(rtRoot, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"),
+                new File(rtRoot, POLICY_COMPAT_DIR + "/index.js"),
                 new File(rootfsDir, "usr/bin/python3.12"),
                 new File(rootfsDir, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs"),
                 new File(rootfsDir, "root/dsh-bin/pnpm"),
@@ -546,8 +653,8 @@ final class LocalEngine {
                 new File(rootfsDir, "tmp")
         };
         String[] names = new String[]{
-                "运行时就绪标记 (.kkgo-engine-v4)",
-                "Node.js 运行时 (" + NODE_VERSION + ")",
+                rtDir == null ? "内置内核就绪标记 (.kkgo-engine-v5)" : "独立内核就绪标记 (" + rtDir.getName() + ")",
+                "Node.js 运行时 (" + getNodeVersion() + ")",
                 "DSH 内核入口 lib/bin.js",
                 "dsha-destructive-policy 兼容模块",
                 "Python 3.12 可执行文件",
@@ -576,8 +683,9 @@ final class LocalEngine {
             warn++;
             sb.append("缺失  python3 入口（首次启动会自动补建）\n");
         }
-        sb.append("\n内核版本：DSH ").append(getDshVersion()).append(" · Node ").append(NODE_VERSION)
+        sb.append("\n内核版本：DSH ").append(getDshVersion()).append(" · Node ").append(getNodeVersion())
                 .append(" · Python ").append(getPythonVersion()).append("\n");
+        sb.append("内核位置：").append(rtDir == null ? "随基础系统内置（旧版）" : rtDir.getName()).append("\n");
         sb.append("引擎状态：").append(isRunning() ? ("运行中，端口 " + port) : (isExtracted() ? "已安装，未运行" : "尚未安装"));
         sb.insert(0, "检查结果：通过 " + ok + " 项" + (warn > 0 ? ("，异常 " + warn + " 项") : "") + "\n\n");
         return sb.toString();
@@ -715,8 +823,29 @@ final class LocalEngine {
             }
             ensureDirs();
             if (!isExtracted()) {
-                checkFreeSpace();
-                extractRuntime();
+                // 首次安装优先用内置清单立即开跑，避免离线/慢网时在远端清单探测上干等几十秒
+                RuntimeStore.Manifest manifest = runtimeStore.loadBakedManifest();
+                if (manifest == null || (manifest.rootfs == null && manifest.kernels.isEmpty())) {
+                    manifest = runtimeStore.fetchManifest();
+                }
+                if (manifest == null) {
+                    throw new IOException("无法获取运行时清单（runtime-bundle.json），请重新安装最新 APK 后重试");
+                }
+                if (!isRootfsReady()) {
+                    ensureRootfsInstalled(manifest);
+                }
+                if (!isRuntimeUsable()) {
+                    if (manifest.kernels.isEmpty()) {
+                        throw new IOException("运行时清单里没有可用的 DSH 内核，请稍后重试或检查更新源");
+                    }
+                    installRuntimeComponent(manifest.kernels.get(0), this::emitInstallPhase);
+                }
+            } else {
+                // 旧版 2.8.0 用户：首次以新 APK 启动时把生效指针明确落到 embedded，保证后续内核更新可回退
+                String active = runtimeStore.getActiveId();
+                if (active.isEmpty() && isLegacyEmbeddedRuntime()) {
+                    runtimeStore.setActiveId(RuntimeStore.EMBEDDED_ID, "");
+                }
             }
             emitPhase("正在准备手机存储与网络配置…", true, 0);
             prepareNativeLibs();
@@ -743,17 +872,18 @@ final class LocalEngine {
         if (!rootfsDir.isDirectory() && !rootfsDir.mkdirs()) throw new IOException("无法创建 rootfs 目录");
     }
 
-    /** 首次解压前按 dsh-Go 做法检查可用空间，避免解压到一半才因磁盘不足失败。 */
-    private void checkFreeSpace() throws IOException {
+    /** 首次/更新下载与解压前检查可用空间；RuntimeStore 下载完成后也会按剩余步骤检查。 */
+    private void checkFreeSpace(long minBytes, String why) throws IOException {
         try {
             StatFs stat = new StatFs(ctx.getFilesDir().getAbsolutePath());
             long free = stat.getAvailableBytes();
-            if (free < MIN_FREE_BYTES) {
+            if (free < minBytes) {
                 long freeMb = free / (1024L * 1024L);
-                throw new IOException("手机可用存储空间不足：首次启动解压约需 2 GB，至少需要 2 GB 可用空间，当前可用约 " + freeMb
-                        + " MB。请清理手机存储后重试。");
+                long needMb = minBytes / (1024L * 1024L);
+                throw new IOException("手机可用存储空间不足：" + why + "至少需要约 " + needMb + " MB 可用空间，当前可用约 "
+                        + freeMb + " MB。请清理手机存储后重试（已下载/已解压进度会保留）。");
             }
-            log("存储空间检查通过：可用 " + (free / (1024L * 1024L)) + " MB");
+            log("存储空间检查通过：可用 " + (free / (1024L * 1024L)) + " MB（" + why + "）");
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
@@ -761,85 +891,271 @@ final class LocalEngine {
         }
     }
 
-    /**
-     * 参考 dsh-Go 的安装流程：先解压到全新的暂存目录（ubuntu-staging），全部校验通过后再原子替换为 ubuntu。
-     * 任何一步失败都不会留下半成品 rootfs；重试时不用清理上 GB 的残留，也不会因为旧文件挡路
-     * 出现 “解压条目失败: …/@agentclientprotocol/sdk” 这类目录冲突。
-     */
-    private void extractRuntime() throws IOException {
+    /** 下载回调 → 统一的阶段进度文案（百分比 + MB）。 */
+    private void emitDownloadProgress(String what, long done, long total) {
+        int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
+        String text = "正在下载" + what + "… " + pct + "%（" + mb(done) + " / " + mb(total) + " MB，支持断点续传）";
+        emitPhase(text, false, pct);
+    }
+
+    private void emitInstallPhase(String text, boolean indeterminate, int percent) {
+        emitPhase(text, indeterminate, percent);
+    }
+
+    /** 准备 staging 目录：同一份资产（key 相同）再次进入时保留并续解，否则清空重来。 */
+    private File prepareStaging(File staging, String archiveKey) throws IOException {
+        File keyFile = new File(staging, ".kkgo-staging-key");
+        boolean reuse = false;
+        if (staging.isDirectory() && keyFile.isFile()) {
+            try {
+                String existing = new String(java.nio.file.Files.readAllBytes(keyFile.toPath()), StandardCharsets.UTF_8).trim();
+                reuse = existing.equals(archiveKey);
+            } catch (Exception ignored) {
+            }
+        }
+        if (!reuse && staging.exists()) {
+            log("清理旧的未完成暂存目录：" + staging);
+            deleteTree(staging);
+        }
+        if (!staging.isDirectory() && !staging.mkdirs() && !staging.isDirectory()) {
+            throw new IOException("无法创建暂存目录：" + staging);
+        }
+        writeText(keyFile, archiveKey);
+        return staging;
+    }
+
+    /** 安装基础系统（独立下载的 rootfs，不再打进 APK）；仅装一次，支持中断后续解。 */
+    private void ensureRootfsInstalled(RuntimeStore.Manifest manifest) throws IOException {
+        if (isRootfsReady()) return;
+        RuntimeStore.Component rootfs = manifest.rootfs;
+        if (rootfs == null || !rootfs.isValid()) {
+            throw new IOException("当前安装包与运行时清单不匹配（缺少基础系统 rootfs 信息），请下载最新安装包");
+        }
+        checkFreeSpace(2L * 1024L * 1024L * 1024L + rootfs.size, "首次下载并解压基础系统");
+        final long[] lastBytes = {0};
+        final int[] lastFiles = {0};
+        File payload = runtimeStore.ensurePayload(rootfs, (done, total, text) ->
+                emitDownloadProgress("系统基础环境（" + mb(total) + " MB）", done, total));
         File staging = new File(linuxDir, "ubuntu-staging");
+        prepareStaging(staging, "rootfs-" + rootfs.sha256);
         File oldRoot = rootfsDir;
-        // 旧 rootfs 与上次残留的暂存目录都是无效数据：先彻底删掉，释放空间给本次解压
-        deleteTree(staging);
         if (oldRoot.exists() || isSymlink(oldRoot)) {
-            log("清理旧的未完成运行时：" + oldRoot);
+            log("清理未完成/失效的旧基础系统：" + oldRoot);
             deleteTree(oldRoot);
         }
-        if (staging.exists() || oldRoot.exists()) {
-            throw new IOException("无法清理旧的运行目录（" + oldRoot + "），请重启手机后再试");
-        }
-        checkFreeSpace();
-        emitPhase("首次启动：正在解压本机 Linux 运行时（约 1.6 GB，请保持前台并留足存储空间）…", true, 0);
-        log("开始解压 " + ASSET_ROOTFS + " → " + staging);
-        boolean swapped = false;
-        try {
-            if (!staging.mkdirs() && !staging.isDirectory()) {
-                throw new IOException("无法创建暂存目录：" + staging);
+        emitPhase("正在解压系统基础环境…", false, 0);
+        log("开始解压基础系统 " + payload + " → " + staging + "（可断点续解）");
+        TarGzExtractor.Warn warn = msg -> log("[解包提示] " + msg);
+        final String label = "系统基础环境";
+        TarGzExtractor.Progress cb = new TarGzExtractor.Progress() {
+            @Override
+            public void onProgress(String phase, long bytes, int files) {
+                lastBytes[0] = bytes;
+                lastFiles[0] = files;
             }
-            TarGzExtractor.Warn warn = msg -> log("[解包提示] " + msg);
-            int e1 = TarGzExtractor.extract(ctx, ASSET_ROOTFS, staging, "系统基础环境", (phase, bytes, files) -> {
-                emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
-            }, warn);
-            log("解压 " + ASSET_ROOTFS + " 完成，警告条目=" + e1);
-            emitPhase("正在解压 DSH 内核与 Web 界面…", true, 0);
-            int e2 = TarGzExtractor.extract(ctx, ASSET_RUNTIME, staging, "DSH 内核", (phase, bytes, files) -> {
-                emitPhase("正在解压" + phase + "… 已写入 " + mb(bytes) + " MB / " + files + " 个文件", true, 0);
-            }, warn);
-            log("解压 " + ASSET_RUNTIME + " 完成，警告条目=" + e2);
-            // 0.2.2-rc.1 运行时里 dsh-tools / dsh-tool-bash / dsh-tool-fs 带有 DSHA 注入的
-            // “dsha-destructive-policy” 导入，但离线运行时包没有带上这个包，导致 dsh-tools、
-            // tools、mcp-resources、session-checkpoint-policy 等核心插件全部导入失败、DSH 无法启动。
-            // 这里补一个兼容实现（DSH 自身的审批/沙箱流程照常工作），保证内核能完整加载。
-            installPolicyCompat(staging);
-            File node = new File(staging, "usr/local/bin/node");
-            File dsh = new File(staging, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
-            if (!node.exists() || !dsh.isFile()) {
-                throw new IOException("运行时解压不完整（node=" + node.exists() + ", dsh=" + dsh.isFile()
-                        + "，警告条目=" + (e1 + e2) + "），请确认手机剩余存储充足后重试");
-            }
-            node.setExecutable(true, false);
-            emitPhase("正在安装内置 Python 与 pnpm 工具链…", true, 0);
-            int e3 = installBundledPython(staging);
-            int e4 = installBundledPnpm(staging);
-            log("安装 Python 警告条目=" + e3 + "，安装 pnpm 警告条目=" + e4);
-            checkStagedRuntime(staging);
 
-            // 替换：暂存目录 → 正式 ubuntu 目录（同一文件系统内 rename 是原子操作）
-            if (oldRoot.exists() || isSymlink(oldRoot)) deleteTree(oldRoot);
-            if (oldRoot.exists()) throw new IOException("无法移除旧运行目录：" + oldRoot);
-            if (!staging.renameTo(oldRoot)) {
-                throw new IOException("无法启用新解压的运行时（rename " + staging + " → " + oldRoot + " 失败）");
+            @Override
+            public void onCompressed(long done, long total, int files, String entry) {
+                int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
+                emitPhase("正在解压" + label + "… " + pct + "% · 已写入 " + mb(lastBytes[0]) + " MB / "
+                        + (files > 0 ? files : lastFiles[0]) + " 项", false, pct);
             }
-            swapped = true;
-            try {
-                writeText(marker, "5\n"); // v5：staging 解包 + Os API + /tmp 补齐 + DSH 0.2.2-rc.5 / Node v24.22.1 运行时
-            } catch (IOException e) {
-                log("写就绪标记失败: " + e.getMessage());
-                throw new IOException("写入就绪标记失败：" + e.getMessage(), e);
-            }
-            log("运行时安装完成并已切换就绪：" + oldRoot);
-        } finally {
-            if (!swapped) {
-                // 失败不留半成品，也不占用户上 GB 空间
-                try {
-                    deleteTree(staging);
-                } catch (Exception e) {
-                    log("清理暂存目录失败: " + e.getMessage());
+        };
+        int e1;
+        try {
+            e1 = TarGzExtractor.extractGzFile(payload, staging, "rootfs-" + rootfs.sha256.substring(0, 12),
+                    label, label, cb, warn);
+        } catch (IOException e) {
+            log("基础系统解压中断（保留暂存目录供续解）: " + describeError(e));
+            throw new IOException("基础系统解压中断：" + describeError(e) + "。进度已保留，重新启动/点击重试会从断点继续。", e);
+        }
+        log("解压基础系统完成，警告条目=" + e1);
+        emitPhase("正在安装内置 Python 与 pnpm 工具链…", true, 0);
+        int e3 = installBundledPython(staging);
+        int e4 = installBundledPnpm(staging);
+        log("安装 Python 警告条目=" + e3 + "，安装 pnpm 警告条目=" + e4);
+        File py = new File(staging, "usr/bin/python3.12");
+        File pnpm = new File(staging, "usr/local/lib/dsha-pnpm/bin/pnpm.cjs");
+        if (!py.isFile() || !pnpm.isFile()) {
+            throw new IOException("基础系统校验失败（python=" + py.isFile() + ", pnpm=" + pnpm.isFile() + "）");
+        }
+        if (oldRoot.exists() || isSymlink(oldRoot)) deleteTree(oldRoot);
+        if (oldRoot.exists()) throw new IOException("无法移除旧基础系统目录：" + oldRoot);
+        if (!staging.renameTo(oldRoot)) {
+            throw new IOException("无法启用解压好的基础系统（rename " + staging + " → " + oldRoot + " 失败）");
+        }
+        try {
+            writeText(rootfsMarker, "5\n");
+        } catch (IOException e) {
+            // 标记写失败则回退，避免留下“未就绪”的 rootfs 占空间
+            throw new IOException("写入基础系统就绪标记失败：" + e.getMessage(), e);
+        }
+        // 清掉 staging 留下的日志/密钥文件
+        File[] leftovers = oldRoot.listFiles();
+        if (leftovers != null) {
+            for (File f : leftovers) {
+                if (f.getName().startsWith(".kkgo-journal-") || f.getName().startsWith(".kkgo-progress-")
+                        || ".kkgo-staging-key".equals(f.getName())) {
+                    f.delete();
                 }
-                log("解压失败，已清理暂存目录 " + staging);
             }
+        }
+        runtimeStore.discardPayload(rootfs);
+        log("基础系统安装完成：" + oldRoot + "（已清理安装包释放空间）");
+    }
+
+    /**
+     * 安装/升级独立内核：从已校验的 tar.gz 解压到 runtimes/<id>.staging（支持断点续解），
+     * 校验 node/dsh/policy 后原子切换为 runtimes/<id> 并写入 active 指针。
+     * 旧版 embedded 或上一版内核保留用于一键回退。
+     */
+    private void installRuntimeComponent(RuntimeStore.Component k, PhaseCallback cb) throws IOException {
+        if (k == null || !k.isValid()) throw new IOException("内核清单信息不完整");
+        String id = RuntimeStore.safeId(k.id);
+        if (runtimeStore.isRuntimeReady(id) && (new File(runtimeStore.runtimeDir(id), POLICY_COMPAT_DIR + "/index.js").isFile()
+                || isLegacyEmbeddedRuntime())) {
+            String old = resolveActiveRuntimeId();
+            if (old.isEmpty() && isLegacyEmbeddedRuntime()) old = RuntimeStore.EMBEDDED_ID;
+            runtimeStore.setActiveId(id, old.equals(id) ? runtimeStore.getPreviousId() : old);
+            return;
+        }
+        installingKernelId = id;
+        try {
+            checkFreeSpace(1300L * 1024L * 1024L, "下载并解压 DSH 内核");
+            cb.onPhase("正在检查内核下载…", true, 0);
+            File payload = runtimeStore.ensurePayload(k, (done, total, text) -> {
+                int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
+                String msg = "正在下载" + (k.name == null || k.name.isEmpty() ? " DSH 内核" : " " + k.name)
+                        + "… " + pct + "%（" + mb(done) + " / " + mb(total) + " MB）";
+                cb.onPhase(msg, false, pct);
+                emitPhase(msg, false, pct);
+            });
+            File staging = runtimeStore.stagingDir(k.id);
+            prepareStaging(staging, "runtime-" + k.sha256);
+            File finalDir = runtimeStore.runtimeDir(k.id);
+            if (finalDir.exists()) deleteTree(finalDir);
+            cb.onPhase("正在解压 DSH 内核（支持断点续解）…", false, 0);
+            emitPhase("正在解压 DSH 内核…", false, 0);
+            log("开始解压内核 " + k.id + " → " + staging);
+            final long[] lb = {0};
+            final int[] lf = {0};
+            final String label = "内核 " + (k.dshVersion.isEmpty() ? k.id : k.dshVersion);
+            TarGzExtractor.Progress progress = new TarGzExtractor.Progress() {
+                @Override
+                public void onProgress(String phase, long bytes, int files) {
+                    lb[0] = bytes;
+                    lf[0] = files;
+                }
+
+                @Override
+                public void onCompressed(long done, long total, int files, String entry) {
+                    int pct = total > 0 ? (int) Math.min(100, done * 100L / total) : 0;
+                    String msg = "正在解压" + label + "… " + pct + "% · 已写入 " + mb(lb[0]) + " MB / "
+                            + (files > 0 ? files : lf[0]) + " 项";
+                    cb.onPhase(msg, false, pct);
+                    emitPhase(msg, false, pct);
+                }
+            };
+            int warnings;
+            try {
+                warnings = TarGzExtractor.extractGzFile(payload, staging, "runtime-" + k.sha256.substring(0, 12),
+                        label, label, progress, msg -> log("[解包提示] " + msg));
+            } catch (IOException e) {
+                log("内核解压中断（保留暂存目录供续解）: " + describeError(e));
+                throw new IOException("内核解压中断：" + describeError(e) + "。进度已保留，重新点击更新/重启 App 会继续。", e);
+            }
+            installPolicyCompat(staging);
+            checkRuntimeStaging(staging);
+            File node = new File(staging, "usr/local/bin/node");
+            node.setExecutable(true, false);
+            String dshVer = k.dshVersion;
+            if (dshVer == null || dshVer.isEmpty()) {
+                try {
+                    String pkg = readTextLimited(new File(staging,
+                            "usr/local/lib/node_modules/@deepseek-ai/dsh/package.json"), 65536);
+                    dshVer = new org.json.JSONObject(pkg).optString("version", "");
+                } catch (Exception ignored) {
+                }
+            }
+            org.json.JSONObject meta = new org.json.JSONObject();
+            meta.put("id", id);
+            meta.put("name", k.name == null || k.name.isEmpty() ? ("DSH " + dshVer) : k.name);
+            meta.put("dshVersion", dshVer == null ? "" : dshVer);
+            meta.put("nodeVersion", k.nodeVersion == null || k.nodeVersion.isEmpty() ? NODE_VERSION : k.nodeVersion);
+            meta.put("installedAt", RuntimeStore.nowIso());
+            meta.put("sha256", k.sha256);
+            writeText(new File(staging, ".kkgo-runtime.json"), meta.toString(2));
+            writeText(new File(staging, ".kkgo-runtime-ready"), "1\n");
+            File stagingKeyFile = new File(staging, ".kkgo-staging-key");
+            if (stagingKeyFile.exists()) stagingKeyFile.delete();
+            File[] stagedKids = staging.listFiles();
+            if (stagedKids != null) {
+                for (File f : stagedKids) {
+                    if (f.getName().startsWith(".kkgo-journal-") || f.getName().startsWith(".kkgo-progress-")) f.delete();
+                }
+            }
+            if (finalDir.exists()) deleteTree(finalDir);
+            if (!staging.renameTo(finalDir)) {
+                throw new IOException("无法启用新内核（rename " + staging + " → " + finalDir + " 失败）");
+            }
+            String old = resolveActiveRuntimeId();
+            if (old.isEmpty() && isLegacyEmbeddedRuntime()) old = RuntimeStore.EMBEDDED_ID;
+            runtimeStore.setActiveId(id, old.equals(id) ? runtimeStore.getPreviousId() : old);
+            runtimeStore.prune(id, runtimeStore.getPreviousId());
+            runtimeStore.discardPayload(k);
+            log("内核安装完成并切换：" + id + "（dsh=" + dshVer + "，警告条目=" + warnings + "，上一版="
+                    + runtimeStore.getPreviousId() + "；已清理内核安装包）");
+        } catch (Exception e) {
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException(describeError(e), e);
+        } finally {
+            installingKernelId = "";
         }
     }
+
+    void checkRuntimeStaging(File root) throws IOException {
+        File node = new File(root, "usr/local/bin/node");
+        File dsh = new File(root, "usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        File policy = new File(root, POLICY_COMPAT_DIR + "/index.js");
+        if (!node.exists() || !dsh.isFile() || !policy.isFile()) {
+            throw new IOException("内核校验失败（node=" + node.exists() + ", dsh=" + dsh.isFile()
+                    + ", policy=" + policy.isFile() + "）");
+        }
+    }
+
+    interface PhaseCallback {
+        void onPhase(String text, boolean indeterminate, int percent);
+    }
+
+    /** 供“内核独立更新”界面调用：安装完成后可直接 switch 并重启引擎（由调用方处理）。 */
+    synchronized void installKernelFromUi(RuntimeStore.Component k, PhaseCallback cb) throws IOException {
+        if (isRunning()) throw new IOException("请先停止本机引擎再更新内核");
+        if (!isRootfsReady()) throw new IOException("基础系统尚未安装完成，无法单独更新内核");
+        installRuntimeComponent(k, cb);
+    }
+
+    /** 切换/回退内核；返回切换前生效的内核 id。调用方需保证引擎已停止。 */
+    synchronized String switchActiveKernel(String id) throws IOException {
+        if (isRunning()) throw new IOException("请先停止本机引擎再切换内核");
+        if (!isRootfsReady()) throw new IOException("基础系统尚未安装完成");
+        String target = RuntimeStore.safeId(id);
+        if (RuntimeStore.EMBEDDED_ID.equals(id)) {
+            if (!isLegacyEmbeddedRuntime()) throw new IOException("内置旧内核不可用");
+            target = RuntimeStore.EMBEDDED_ID;
+        } else if (!runtimeStore.isRuntimeReady(target)
+                || !new File(runtimeStore.runtimeDir(target), POLICY_COMPAT_DIR + "/index.js").isFile()) {
+            throw new IOException("目标内核未安装或不完整：" + id);
+        }
+        String old = resolveActiveRuntimeId();
+        if (old.isEmpty()) old = target;
+        runtimeStore.setActiveId(target, old.equals(target) ? runtimeStore.getPreviousId() : old);
+        String active = runtimeStore.getActiveId();
+        runtimeStore.prune(active, runtimeStore.getPreviousId());
+        log("已切换内核：" + target + "（上一版：" + runtimeStore.getPreviousId() + "）");
+        return old;
+    }
+
+    /** 修复历史遗留的 broken 调用（旧 extractRuntime 已由 rootfs + 独立内核安装取代）。 */
 
     /**
      * 补全 DSHA 定制版 DSH 运行时缺失的 dsha-destructive-policy 模块（纯 JS，无原生依赖）。
@@ -858,7 +1174,7 @@ final class LocalEngine {
                 + "  \"type\": \"module\",\n"
                 + "  \"main\": \"index.js\",\n"
                 + "  \"exports\": \"./index.js\",\n"
-                + "  \"license\": \"UNLICENSED\"\n"
+                + "  \"license\": \"MIT\"\n"
                 + "}\n");
         writeText(new File(dir, "index.js"),
                 "// KK Go compatibility shim for DSHA's dsha-destructive-policy import.\n"
@@ -1352,6 +1668,7 @@ final class LocalEngine {
         argv.add("--rootfs=" + rootfs);
         argv.add("--cwd=/root");
         addBind(argv, rootfs, rootfs);
+        addRuntimeBinds(argv);
         addBind(argv, "/dev", "/dev");
         if (new File("/dev/urandom").exists()) addBind(argv, "/dev/urandom", "/dev/random");
         addBind(argv, "/proc", "/proc");
@@ -1423,6 +1740,25 @@ final class LocalEngine {
     private static void addBind(List<String> argv, String host, String guest) {
         argv.add("-b");
         argv.add(host.equals(guest) ? host : host + ":" + guest);
+    }
+
+    /**
+     * 独立内核目录通过 proot bind 覆盖到 rootfs 的 Node/DSH 路径：
+     * rootfs 提供 Python/pnpm/系统库，runtimes/<id> 提供 Node + 全局 node_modules；
+     * 切换内核只需换 active 指针并重启引擎，无需复制/重解 1GB rootfs。
+     */
+    private void addRuntimeBinds(List<String> argv) {
+        File rt = getActiveRuntimeDir();
+        if (rt == null) return; // 旧版内置内核直接位于 rootfs
+        String[] subs = new String[]{"usr/local/bin", "usr/local/lib/node_modules", "usr/local/include"};
+        for (String sub : subs) {
+            File host = new File(rt, sub);
+            if (!host.exists()) continue;
+            File target = new File(rootfsDir, sub);
+            if (!target.isDirectory()) target.mkdirs();
+            addBind(argv, canonical(host), "/" + sub);
+            log("内核覆盖挂载: " + sub + " ← " + rt.getName());
+        }
     }
 
     /** 启动超时保护：进程活着但长时间没有输出访问地址时，给用户明确错误而不是无限转圈。 */
@@ -1553,6 +1889,13 @@ final class LocalEngine {
     }
 
     private void emitPhase(final String text, final boolean indeterminate, final int percent) {
+        lastPhaseText = text == null ? "" : text;
+        lastPhaseIndeterminate = indeterminate;
+        lastPhasePercent = Math.max(0, Math.min(100, percent));
+        try {
+            LocalEngineService.onEngineProgressFromEngine(lastPhaseText, lastPhaseIndeterminate, lastPhasePercent);
+        } catch (Throwable ignored) {
+        }
         synchronized (lock) {
             if (listener != null) listener.onPhase(text, indeterminate, percent);
         }
@@ -1712,6 +2055,10 @@ final class LocalEngine {
         String m = t.getMessage();
         if (m == null || m.isEmpty()) m = t.getClass().getSimpleName();
         return m.length() > 500 ? m.substring(0, 500) : m;
+    }
+
+    static String describeErrorPublic(Throwable t) {
+        return describeError(t);
     }
 
     /** 面向用户的根因描述：保留异常类名、完整 message 与 cause 链，不再截断到 160 字符把真正原因藏起来。 */

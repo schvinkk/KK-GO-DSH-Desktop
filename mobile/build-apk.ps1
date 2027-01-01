@@ -4,8 +4,10 @@
 #         从 APK 资产名解析手机版版本，显示更新说明，DownloadManager 下载 + SHA-256 校验 + 调起系统安装器，
 #         支持后台下载恢复/断点续传式进度、安装权限引导；v2.2.0: 参考 dsh-Go 强化安卓本机运行时。
 param(
-    [string]$Version = '2.8.0',
-    [int]$VersionCode = 14
+    [string]$Version = '2.9.0',
+    [int]$VersionCode = 15,
+    [string]$ReleaseTag = 'v3.18.0',
+    [switch]$BundleRuntime
 )
 $ErrorActionPreference = 'Stop'
 $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -36,7 +38,7 @@ if (-not $btDir) { throw 'Android build-tools not found' }
 $bt = $btDir.FullName
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-New-Item -ItemType Directory -Force -Path "$out\gen", "$out\classes", "$out\dex", "$out\libstage\lib\arm64-v8a" | Out-Null
+New-Item -ItemType Directory -Force -Path "$out\gen", "$out\classes", "$out\dex", "$out\libstage\lib\arm64-v8a", "$out\assets" | Out-Null
 
 $mainDir = Join-Path $proj 'app\src\main'
 $resDir = Join-Path $mainDir 'res'
@@ -45,15 +47,101 @@ $javaDir = Join-Path $mainDir 'java\com\schvinkk\kkgo\mobile'
 $assetsDir = Join-Path $mainDir 'assets'
 $jniDir = Join-Path $mainDir 'jniLibs\arm64-v8a'
 
+# 2.9.0 轻量 APK：offline-rootfs.bin / dsh-runtime.bin 不再打进 APK，单独作为 Release 资产按需下载，
+# APK 从约 526MB 降到约 35MB；只有 -BundleRuntime 时才保留旧的全量离线打包方式。
+$bigAssets = @('offline-rootfs.bin', 'offline-rootfs-slim.bin', 'dsh-runtime.bin')
+if (-not (Test-Path $dist)) { New-Item -ItemType Directory -Path $dist | Out-Null }
+$rootfsFullSrc = Join-Path $assetsDir 'offline-rootfs.bin'
+$rootfsSlimSrc = Join-Path $assetsDir 'offline-rootfs-slim.bin'
+# 轻量包使用瘦身 rootfs（移除与独立内核重复的 Node/DSH/node_modules/头文件，压缩包约 304MB → 124MB，
+# 解压条目从 7.6 万降到 1.1 万，首装更快更省空间）；旧全量离线打包仍用完整 rootfs。
+$rootfsSrc = if (-not $BundleRuntime -and (Test-Path $rootfsSlimSrc)) { $rootfsSlimSrc } else { $rootfsFullSrc }
+$runtimeSrc = Join-Path $assetsDir 'dsh-runtime.bin'
+$cfg = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $mobileDir) 'build.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$dshVer = if ($cfg.dshVer) { [string]$cfg.dshVer } else { '0.2.2-rc.5' }
+$nodeVer = if ($cfg.nodeVer) { [string]$cfg.nodeVer } else { 'v24.22.1' }
+$kernelId = "dsh-$dshVer-node-$nodeVer"
+$rootfsName = 'kkgo-rootfs-arm64.tar.gz'
+$runtimeName = "kkgo-runtime-$kernelId.tar.gz"
+
+function Ensure-PayloadCopy([string]$src, [string]$dst) {
+    if (-not (Test-Path -LiteralPath $src)) { return }
+    $needs = $true
+    if (Test-Path -LiteralPath $dst) {
+        if ((Get-Item -LiteralPath $dst).Length -eq (Get-Item -LiteralPath $src).Length) { $needs = $false }
+    }
+    if ($needs) {
+        try { New-Item -ItemType HardLink -Path $dst -Target $src -Force | Out-Null }
+        catch { Copy-Item -LiteralPath $src -Destination $dst -Force }
+    }
+}
+
+if (-not $BundleRuntime) {
+    foreach ($f in Get-ChildItem -LiteralPath $assetsDir -File) {
+        if ($bigAssets -contains $f.Name) { continue }
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path "$out\assets" $f.Name) -Force
+    }
+    if ((Test-Path $rootfsSrc) -and (Test-Path $runtimeSrc)) {
+        $rootfsDst = Join-Path $dist $rootfsName
+        $runtimeDst = Join-Path $dist $runtimeName
+        if (Test-Path -LiteralPath $rootfsDst) { Remove-Item -LiteralPath $rootfsDst -Force }
+        if (Test-Path -LiteralPath ($rootfsDst + '.sha256')) { Remove-Item -LiteralPath ($rootfsDst + '.sha256') -Force }
+        Ensure-PayloadCopy $rootfsSrc $rootfsDst
+        Ensure-PayloadCopy $runtimeSrc $runtimeDst
+        $rHash = (Get-FileHash -LiteralPath $rootfsSrc -Algorithm SHA256).Hash.ToLower()
+        $kHash = (Get-FileHash -LiteralPath $runtimeSrc -Algorithm SHA256).Hash.ToLower()
+        $rSize = [long](Get-Item -LiteralPath $rootfsSrc).Length
+        $kSize = [long](Get-Item -LiteralPath $runtimeSrc).Length
+        $baseUrl = "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/$ReleaseTag"
+        $bundle = [ordered]@{
+            schema = 1
+            release = $ReleaseTag
+            rootfs = [ordered]@{
+                id = 'rootfs-ubuntu2404-v5'
+                name = '基础系统 Ubuntu 24.04 arm64'
+                fileName = $rootfsName
+                sha256 = $rHash
+                size = $rSize
+                url = "$baseUrl/$rootfsName"
+            }
+            kernels = @(
+                [ordered]@{
+                    id = $kernelId
+                    name = "DSH $dshVer / Node $nodeVer"
+                    dshVersion = $dshVer
+                    nodeVersion = $nodeVer
+                    fileName = $runtimeName
+                    sha256 = $kHash
+                    size = $kSize
+                    url = "$baseUrl/$runtimeName"
+                    published = '2027-01-01'
+                    notes = 'DSH 与桌面端内核同步；Web 界面强制浅色主题；dsha 兼容模块；独立内核目录，支持切换与回退。'
+                }
+            )
+        }
+        $json = $bundle | ConvertTo-Json -Depth 6
+        [IO.File]::WriteAllText((Join-Path "$out\assets" 'runtime-bundle.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+        Set-Content -LiteralPath ($rootfsDst + '.sha256') -Value "$rHash  $rootfsName" -Encoding ASCII
+        Set-Content -LiteralPath ($runtimeDst + '.sha256') -Value "$kHash  $runtimeName" -Encoding ASCII
+        Write-Host "LIGHTWEIGHT APK: excluding 490MB engine payload; independent assets staged in dist:"
+        Write-Host "  rootfs  $rootfsName  $rSize B  SHA256 $rHash"
+        Write-Host "  kernel  $runtimeName  $kSize B  SHA256 $kHash"
+    } else {
+        Write-Warning 'offline-rootfs.bin or dsh-runtime.bin not found in assets; runtime-bundle.json NOT generated'
+    }
+}
+
 & (Join-Path $bt 'aapt2.exe') compile --dir $resDir -o "$out\res.zip"
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile failed' }
 
+$stageAssets = if ($BundleRuntime) { $assetsDir } else { "$out\assets" }
 $linkArgs = @('link', '-I', $androidJar, '--manifest', $manifest, '--java', "$out\gen",
     '-o', "$out\base.apk", "$out\res.zip", '--min-sdk-version', '29', '--target-sdk-version', '34',
     '--version-code', "$VersionCode", '--version-name', $Version, '--auto-add-overlay')
-if (Test-Path $assetsDir) {
-    $linkArgs += @('-A', $assetsDir, '-0', 'bin', '-0', 'crt')
-    Write-Host 'Bundling local engine assets (offline-rootfs.bin + dsh-runtime.bin)...'
+if (Test-Path $stageAssets) {
+    $linkArgs += @('-A', $stageAssets, '-0', 'bin', '-0', 'crt')
+    if ($BundleRuntime) { Write-Host 'Bundling full engine assets (legacy offline mode)...' }
+    else { Write-Host 'Bundling lightweight assets (mobile-inject.js, theme, python/pnpm helper)...' }
 }
 & (Join-Path $bt 'aapt2.exe') @linkArgs
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed' }

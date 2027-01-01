@@ -964,7 +964,7 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
   }
   [class*="hHd-Xa_brand"] { height: 44px !important; padding: 0 4px !important; }
   [class*="hHd-Xa_iconButton"] { min-width: 40px !important; min-height: 40px !important; border-radius: 12px !important; }
-  [class*="hHd-Xa_newSession"] {
+  .hHd-Xa_newSession {
     height: 46px !important; border-radius: 14px !important; font-size: 14.5px !important;
   }
   [class*="hHd-Xa_panelList"] {
@@ -1071,4 +1071,169 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
   }
   [class*="bhn1Oq_searchInput"] { display: none !important; }
 
+}
+
+/* —— 2.9.0 移动端自然化精修：去大框/大圆角/重阴影，目录选择器单列全屏化 —— */
+@media (max-width: 760px) {
+  /* 侧栏抽屉：贴边全高，去掉巨大圆角白卡与厚阴影 */
+  .pI_x6G_sidebarCol {
+    width: 86vw !important;
+    max-width: 332px !important;
+    background: #FFFFFF !important;
+    border-radius: 0 !important;
+    box-shadow: 6px 0 22px rgba(15, 23, 42, .10) !important;
+    border-right: .5px solid #EDF0F5 !important;
+  }
+  [class*="pI_x6G_drawerMask"] { background: rgba(15, 23, 42, .28) !important; }
+  [class*="hHd-Xa_root"] { padding: 10px 8px 8px 10px !important; gap: 4px !important; }
+  [class*="hHd-Xa_logoRow"] { height: 44px !important; min-height: 44px !important; flex: 0 0 44px !important; margin-bottom: 2px !important; }
+  [class*="hHd-Xa_brand"] { height: 38px !important; }
+  .hHd-Xa_newSession {
+    height: 42px !important; border-radius: 11px !important; font-size: 14px !important;
+    border: .5px solid #D7E4FA !important; background: #F0F6FF !important; color: #1D5FD6 !important;
+    box-shadow: none !important;
+  }
+  [class*="hHd-Xa_panelList"] { gap: 1px !important; padding: 0 !important; }
+  [class*="hHd-Xa_panelList"]::before { padding: 8px 8px 3px 8px !important; font-size: 11px !important; }
+  [class*="hHd-Xa_panelRow"] {
+    height: 39px !important; border-radius: 9px !important; padding: 0 8px !important;
+    font-size: 13.5px !important; gap: 8px !important; background: transparent !important;
+    border: none !important; box-shadow: none !important;
+  }
+  [class*="hHd-Xa_panelGlyph"], [class*="hHd-Xa_panelGlyph"] svg { width: 16px !important; height: 16px !important; }
+  [class*="bhn1Oq_sectionHeader"] { height: 36px !important; min-height: 36px !important; padding: 2px 0 2px 6px !important; }
+  [class*="YDXeBa_projectRow"], [class*="YDXeBa_sessionRow"] { height: 40px !important; border-radius: 9px !important; font-size: 13.5px !important; }
+  [class*="yHnPSG_trigger"] { height: 42px !important; border-radius: 10px !important; border: none !important; background: #F5F7FB !important; }
+
+  /* 通用浮层：更轻的描边/圆角，避免“大盒子套小盒子” */
+  [role="dialog"] {
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 36px) !important;
+    border-radius: 18px !important;
+    border: .5px solid #E8EDF5 !important;
+    box-shadow: 0 12px 36px rgba(15, 23, 42, .14) !important;
+  }
+  .bt-ui-dialog, .bt-ui-dialog.bt-settings {
+    width: calc(100vw - 16px) !important;
+    max-width: none !important;
+    border-radius: 18px !important;
+    border: .5px solid #E8EDF5 !important;
+  }
+  [class*="uV2eYG_card"] {
+    border: 1px solid #E8EDF5 !important;
+    border-radius: 18px !important;
+    box-shadow: 0 3px 14px rgba(30, 45, 80, .05) !important;
+  }
+  button.pXSMma_workspace, button.cubgiG_seat {
+    border: 1px solid transparent !important; background: #F4F6FA !important; box-shadow: none !important;
+  }
+  .wSkVaW_heroWorkspaceRow { border: none !important; background: transparent !important; box-shadow: none !important; }
+
+  /* —— DSH 工作区目录选择器：全屏底部抽屉 + 单列逐级进入 —— */
+  .ZuhsRW_dialog.ZuhsRW_dialog {
+    position: fixed !important;
+    left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important;
+    width: 100vw !important; max-width: 100vw !important;
+    height: calc(100vh - 30px) !important; height: calc(100dvh - 30px) !important;
+    max-height: calc(100vh - 30px) !important; max-height: calc(100dvh - 30px) !important;
+    margin: 0 !important;
+    border-radius: 18px 18px 0 0 !important;
+    border: none !important;
+    box-shadow: 0 -10px 32px rgba(15, 23, 42, .18) !important;
+    background: #FFFFFF !important;
+    display: flex !important; flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  .ZuhsRW_header {
+    padding: 12px 14px 8px 14px !important;
+    gap: 6px !important;
+    flex: none !important;
+    border-bottom: none !important;
+  }
+  .ZuhsRW_title { font-size: 17px !important; font-weight: 700 !important; min-height: 24px !important; }
+  .ZuhsRW_crumbBar {
+    margin-left: 0 !important; min-height: 34px !important; padding: 3px 8px !important;
+    border-radius: 10px !important; background: #F5F7FB !important; border: none !important;
+  }
+  .ZuhsRW_crumb { font-size: 12.5px !important; max-width: 112px !important; }
+  .ZuhsRW_content { padding: 4px 8px 2px 8px !important; flex: 1 1 auto !important; min-height: 0 !important; }
+  .ZuhsRW_millerRow {
+    flex-direction: column !important; gap: 0 !important; overflow: hidden !important; min-height: 0 !important;
+  }
+  .ZuhsRW_column {
+    min-width: 0 !important; width: 100% !important; padding-right: 0 !important;
+    gap: 1px !important; overflow-y: auto !important; overflow-x: hidden !important; flex: 1 1 auto !important;
+  }
+  /* 两栏时只显示当前进入的那一列，返回用上方路径面包屑，彻底消除水平双栏挤压 */
+  .kkgo-dir-two .ZuhsRW_column:first-child { display: none !important; }
+  .kkgo-dir-two .ZuhsRW_column:last-child { display: flex !important; }
+  .kkgo-dir-two .ZuhsRW_divider { display: none !important; }
+  .ZuhsRW_row {
+    height: 46px !important; border-radius: 10px !important; padding: 0 10px !important; gap: 8px !important;
+    background: transparent !important;
+  }
+  .ZuhsRW_row:active { background: #F0F5FF !important; }
+  .ZuhsRW_rowSelected { background: #EEF5FF !important; }
+  .ZuhsRW_rowName { font-size: 15px !important; font-weight: 500 !important; }
+  .ZuhsRW_rowIcon { width: 18px !important; height: 18px !important; }
+  .ZuhsRW_rowChevron { width: 14px !important; height: 14px !important; opacity: .55 !important; }
+  .ZuhsRW_footerBar {
+    flex-wrap: wrap !important; gap: 8px !important; padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px)) 12px !important;
+    border-top: .5px solid #EEF1F6 !important; background: #FFFFFF !important;
+  }
+  .ZuhsRW_footerBar > button { min-height: 40px !important; }
+  .ZuhsRW_footerAction { min-width: 72px !important; height: 40px !important; border-radius: 11px !important; }
+  .ZuhsRW_showHiddenToggle { font-size: 12px !important; }
+  .ZuhsRW_footerGap { display: none !important; }
+  .ZuhsRW_status, .ZuhsRW_error { padding: 4px 6px !important; }
+
+  /* 原生“从手机存储选择任意文件夹”按钮 */
+  .kkgo-native-folder-btn {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    width: 100% !important; height: 42px !important; margin: 2px 0 0 0 !important; padding: 0 12px !important;
+    border: none !important; border-radius: 12px !important;
+    background: linear-gradient(135deg, #2D7DFF 0%, #1D63E8 100%) !important;
+    color: #FFFFFF !important; font-size: 14px !important; font-weight: 600 !important;
+    letter-spacing: .1px !important; box-shadow: 0 4px 12px rgba(45, 125, 255, .22) !important;
+    cursor: pointer !important; -webkit-tap-highlight-color: transparent !important;
+  }
+  .kkgo-native-folder-btn:active { transform: scale(.985); opacity: .92; }
+  .kkgo-native-folder-btn .kkgo-nfb-ico { margin-right: 6px; font-size: 15px; }
+  .kkgo-native-folder-tip {
+    width: 100%; box-sizing: border-box; padding: 0 4px; white-space: normal !important; word-break: break-word;
+    text-align: center; font-size: 11px; line-height: 16px; color: #8A94A6;
+    margin-top: 2px;
+  }
+  .ZuhsRW_createDialog.ZuhsRW_createDialog {
+    position: fixed !important; left: 50% !important; top: 50% !important; bottom: auto !important;
+    transform: translate(-50%, -50%) !important;
+    width: calc(100vw - 28px) !important; height: auto !important; max-height: none !important;
+    border-radius: 16px !important;
+  }
+}
+
+/* —— newSession 精确化：避免类名前缀选择器误伤内部 label/content，修复“新会话”巨框与图标换行 —— */
+@media (max-width: 760px) {
+  .hHd-Xa_newSessionRow {
+    height: auto !important; min-height: 44px !important; padding: 0 2px 4px 2px !important; gap: 0 !important;
+  }
+  .hHd-Xa_newSession {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    width: 100% !important; height: 42px !important; min-height: 42px !important; padding: 0 12px !important;
+    border-radius: 11px !important; border: .5px solid #D7E4FA !important;
+    background: #F0F6FF !important; box-shadow: none !important;
+  }
+  .hHd-Xa_newSessionLabelMask {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    width: 100% !important; height: 100% !important; padding: 0 !important; margin: 0 !important;
+    background: transparent !important; border: none !important; box-shadow: none !important;
+  }
+  .hHd-Xa_newSessionContent {
+    display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: center !important;
+    flex-wrap: nowrap !important; white-space: nowrap !important; width: auto !important; height: auto !important;
+    padding: 0 !important; margin: 0 !important; gap: 6px !important; line-height: 20px !important;
+    background: transparent !important; border: none !important; box-shadow: none !important;
+  }
+  .hHd-Xa_newSession svg { width: 16px !important; height: 16px !important; flex: 0 0 16px !important; }
+  [class*="hHd-Xa_newSessionShortcut"] { display: none !important; }
 }
