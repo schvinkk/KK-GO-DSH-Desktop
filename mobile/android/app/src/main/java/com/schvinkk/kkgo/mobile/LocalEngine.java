@@ -858,7 +858,7 @@ final class LocalEngine {
                 + "  \"type\": \"module\",\n"
                 + "  \"main\": \"index.js\",\n"
                 + "  \"exports\": \"./index.js\",\n"
-                + "  \"license\": \"MIT\"\n"
+                + "  \"license\": \"UNLICENSED\"\n"
                 + "}\n");
         writeText(new File(dir, "index.js"),
                 "// KK Go compatibility shim for DSHA's dsha-destructive-policy import.\n"
