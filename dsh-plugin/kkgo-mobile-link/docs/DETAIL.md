@@ -11,14 +11,27 @@
 
 ## Install
 
-Download the `kkgo-dsh-mobile-link-1.0.0.tgz` Release asset:
+Install from the standalone repository `schvinkk/kkgo-dsh-mobile-link`:
 
 ```bash
-dsh plugin --profile web add /path/to/kkgo-dsh-mobile-link-1.0.0.tgz
+# directly from GitHub (recommended)
+dsh plugin --profile web add github:schvinkk/kkgo-dsh-mobile-link#v1.1.1
+# or download the kkgo-dsh-mobile-link-1.1.1.tgz Release asset and install locally
+dsh plugin --profile web add /path/to/kkgo-dsh-mobile-link-1.1.1.tgz
 dsh web
 ```
 
 Open the sidebar entry and scan the QR code from KK Go Mobile's “连接电脑” page, or paste the URL.
+
+## Cross-version compatibility
+
+`engines.dsh` declares only a lower bound (`>=0.2.0-0`) with no upper ceiling. At runtime the plugin probes, in order:
+
+- token: `connection.authenticatedUrl()` (0.2.x) → `webserver/entry-url` event (0.3+) → `remoteConnection.loginUrl()`;
+- routes: `connection.fetch.register()` (0.2.x–0.4.x) → `webServer.register()` fallback;
+- web origin: `webServer.getOrigin()` → `webServer.origin` → `protocol + host + port`.
+
+Verified end-to-end with the sidebar panel on DSH `0.2.2-rc.5` (token source `connection.authenticatedUrl`) and `0.4.0-rc.2` (token source `webserver/entry-url`). The status API exposes the active source in `compat.tokenSource`.
 
 ## Security
 

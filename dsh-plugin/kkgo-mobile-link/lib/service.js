@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { MobileBridge, DEFAULT_PORT } from './bridge.js';
 import { classifyInterface, collectInterfaces } from './network.js';
 import { makeQrSvg } from './qr.js';
+import { entryUrls, resolveAuthToken, resolveWebOrigin, serviceOf, tokenDiagnostic, tokenFromUrl } from './compat.js';
 
 const CONFIG_VERSION = 1;
 
@@ -75,6 +76,9 @@ export class MobileLinkService {
     });
     this.target = null;
     this.targetError = '';
+    this._lastTargetError = '';
+    this._capturedAuth = null;
+    this._routeMode = options.routeMode || 'connection.fetch';
     this.disposed = false;
     this._bootPromise = null;
     this._timers = new Set();
@@ -154,39 +158,37 @@ export class MobileLinkService {
     await this._startBridge(target);
   }
 
+  /**
+   * Remember an authenticated URL observed from a real `webserver/entry-url`
+   * emission. It is only a fallback for kernels where an on-demand emit does
+   * not reach the Token listener.
+   */
+  observeEntryUrls(entries) {
+    for (const url of entryUrls(entries)) {
+      const token = tokenFromUrl(url);
+      if (token) {
+        this._capturedAuth = { token, source: 'webserver/entry-url (observed)' };
+        return;
+      }
+    }
+  }
+
   _tryResolveTarget() {
     try {
       this.targetError = '';
       this._lastTargetError = '';
-      const webServer = this.ctx?.webServer;
-      const connection = this.ctx?.connection;
-      if (!webServer || typeof webServer.getOrigin !== 'function') {
-        throw new Error('DSH Web 服务尚未就绪');
-      }
-      const origin = webServer.getOrigin();
+      const webServer = serviceOf(this.ctx, 'webServer');
+      const connection = serviceOf(this.ctx, 'connection');
+      const origin = resolveWebOrigin(webServer);
       if (!origin) throw new Error('DSH Web 服务尚未就绪');
-      let authUrl = '';
-      if (connection && typeof connection.authenticatedUrl === 'function') {
-        authUrl = connection.authenticatedUrl(origin.replace(/\/+$/, '') + '/');
+      const resolved = resolveAuthToken({ ctx: this.ctx, connection, webServer, origin });
+      let token = resolved.token;
+      let source = resolved.source;
+      if (!token && this._capturedAuth) {
+        token = this._capturedAuth.token;
+        source = this._capturedAuth.source;
       }
-      let token = '';
-      if (authUrl) {
-        try {
-          const u = new URL(authUrl);
-          token = u.searchParams.get('token') || '';
-          if (!token) {
-            for (const value of u.searchParams.values()) {
-              if (value) {
-                token = value;
-                break;
-              }
-            }
-          }
-        } catch {
-          token = '';
-        }
-      }
-      if (!token) throw new Error('无法从 DSH 连接服务获取访问 token');
+      if (!token) throw new Error(tokenDiagnostic(resolved.errors));
       const u = new URL(origin);
       return {
         origin: u.origin,
@@ -194,6 +196,7 @@ export class MobileLinkService {
         port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)),
         secure: u.protocol === 'https:',
         token,
+        authSource: source,
       };
     } catch (err) {
       this._lastTargetError = err?.message || String(err);
@@ -310,6 +313,11 @@ export class MobileLinkService {
       needsRefresh,
       targetPort: this.target?.port || null,
       targetOrigin: this.target?.origin || null,
+      compat: {
+        mode: 'adaptive',
+        route: this._routeMode,
+        tokenSource: this.target?.authSource || '',
+      },
       config: {
         enabled: this.config.enabled,
         port: this.config.port,

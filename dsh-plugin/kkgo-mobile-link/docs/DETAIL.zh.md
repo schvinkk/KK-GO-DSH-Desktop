@@ -11,10 +11,13 @@
 
 ## 安装
 
-下载 Release 资产 `kkgo-dsh-mobile-link-1.0.0.tgz`，然后执行：
+从独立仓库 `schvinkk/kkgo-dsh-mobile-link` 安装：
 
 ```bash
-dsh plugin --profile web add /path/to/kkgo-dsh-mobile-link-1.0.0.tgz
+# 直接从 GitHub（推荐）
+dsh plugin --profile web add github:schvinkk/kkgo-dsh-mobile-link#v1.1.1
+# 或下载 Release 资产 kkgo-dsh-mobile-link-1.1.1.tgz 后本地安装
+dsh plugin --profile web add /path/to/kkgo-dsh-mobile-link-1.1.1.tgz
 dsh web
 ```
 
@@ -27,6 +30,16 @@ dsh web
 - DSH 进程级 token 鉴权保持不变，管理接口仅限本机 owner 访问；
 - 关闭 DSH 或停用插件后桥接立即停止，不常驻后台服务。
 
+## 跨版本兼容
+
+`engines.dsh` 只设下界 `>=0.2.0-0`，不设上限。运行时依次自动探测：
+
+- token：`connection.authenticatedUrl()`（0.2.x）→ `webserver/entry-url` 事件（0.3+）→ `remoteConnection.loginUrl()`；
+- 路由：`connection.fetch.register()`（0.2.x–0.4.x）→ `webServer.register()` 回退；
+- Web 源站：`webServer.getOrigin()` → `webServer.origin` → `protocol + host + port`。
+
+已在 DSH `0.2.2-rc.5`（token 来源 `connection.authenticatedUrl`）与 `0.4.0-rc.2`（token 来源 `webserver/entry-url`）完成真实端到端与侧栏面板验证。状态接口的 `compat.tokenSource` 会标明当前实际生效的来源。
+
 ## 源码与测试
 
-源码位于仓库 `dsh-plugin/kkgo-mobile-link/`，包含完整单元测试（`npm test`）、真实 DSH 端到端验证脚本和打包脚本。
+源码即独立仓库 `schvinkk/kkgo-dsh-mobile-link` 根目录，包含 21 项单元测试（`npm test`）、真实 DSH 端到端验证脚本和打包脚本。
