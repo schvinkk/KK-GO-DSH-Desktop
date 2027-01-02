@@ -118,8 +118,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    static final String APP_VERSION = "2.10.0";
-    private static final int APP_VERSION_CODE = 16;
+    static final String APP_VERSION = "2.11.0";
+    private static final int APP_VERSION_CODE = 17;
     private static final int REQ_PICK_FOLDER = 1009;
     private boolean kernelUpdateBusy = false;
     private String kernelPhaseText = "";
@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
     private boolean kernelIndeterminate = true;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private static final String KEY_WEB_THEME = "web_theme_enabled";
+    private static final String KEY_RECENT_URLS = "recent_remote_urls";
     private static final int TAB_CHAT = 0;
     private static final int TAB_ENGINE = 1;
     private static final int TAB_FILES = 2;
@@ -161,6 +162,8 @@ public class MainActivity extends Activity {
     private EditText urlInput;
     private EditText tokenInput;
     private TextView connectStatus;
+    private LinearLayout remoteRecentWrap;
+    private LinearLayout remoteRecentRow;
     private LinearLayout localCard;
     private LinearLayout remoteCard;
     private LinearLayout localModeTab;
@@ -242,6 +245,10 @@ public class MainActivity extends Activity {
     private final ArrayList<File> filesStack = new ArrayList<>();
     private int filesRootKind = 0;
     private boolean filesLoading = false;
+    private EditText filesSearchInput;
+    private TextView filesSortBtn;
+    private String filesQuery = "";
+    private int filesSortMode = 0;
 
     // 设置页
     private ScrollView settingsScroll;
@@ -578,68 +585,68 @@ public class MainActivity extends Activity {
         sv.setVerticalScrollBarEnabled(false);
 
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(20), dp(16), dp(20), dp(30));
+        col.setPadding(dp(12), dp(10), dp(12), dp(22));
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 顶部品牌栏：图标 + KK Go PRO + 版本/更新胶囊
+        // 顶部品牌栏：图标 + KK Go PRO + 版本（紧凑，无边框）
         LinearLayout header = KkUi.row(this);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        logoLp.rightMargin = dp(10);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        logoLp.rightMargin = dp(8);
         header.addView(logo, logoLp);
 
         LinearLayout brandCol = KkUi.column(this);
         brandCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout brandRow = KkUi.row(this);
-        TextView brandName = KkUi.text(this, "KK Go", 21, KkUi.TEXT, true);
+        TextView brandName = KkUi.text(this, "KK Go", 18, KkUi.TEXT, true);
         brandRow.addView(brandName);
         TextView pro = KkUi.pill(this, "PRO", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
-        pro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        pro.setPadding(dp(7), dp(2), dp(7), dp(2));
+        pro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        pro.setPadding(dp(6), dp(2), dp(6), dp(2));
         LinearLayout.LayoutParams proLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        proLp.leftMargin = dp(7);
+        proLp.leftMargin = dp(5);
         brandRow.addView(pro, proLp);
         brandCol.addView(brandRow);
-        TextView brandSub = KkUi.text(this, "DeepSeek Harness 手机版", 11.5f, KkUi.TEXT_DIM, false);
+        TextView brandSub = KkUi.text(this, "DeepSeek Harness 手机版", 10.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams bsLp = KkUi.lpMatchWrap();
-        bsLp.topMargin = dp(3);
+        bsLp.topMargin = dp(2);
         brandCol.addView(brandSub, bsLp);
         header.addView(brandCol);
 
         updateTopBtn = KkUi.pill(this, "v" + APP_VERSION, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
-        updateTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        updateTopBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        updateTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        updateTopBtn.setPadding(dp(9), dp(4), dp(9), dp(4));
         updateTopBtn.setOnClickListener(v -> checkForUpdates(true));
         header.addView(updateTopBtn);
         col.addView(header, KkUi.lpMatchWrap());
 
-        // 模式切换：浅灰分段 + 白色选中滑块
+        // 模式切换：浅灰分段 + 白色选中滑块（紧凑 38dp）
         LinearLayout modeBox = KkUi.row(this);
-        modeBox.setBackground(KkUi.round(this, 0xFFEAEEF5, 15));
-        modeBox.setPadding(dp(4), dp(4), dp(4), dp(4));
+        modeBox.setBackground(KkUi.round(this, 0xFFEAEEF5, 12));
+        modeBox.setPadding(dp(3), dp(3), dp(3), dp(3));
         localModeTab = buildLocalModeTab();
-        modeBox.addView(localModeTab, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        modeBox.addView(localModeTab, new LinearLayout.LayoutParams(0, dp(38), 1f));
         remoteModeTab = buildRemoteModeTab();
-        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        rmlp.leftMargin = dp(4);
+        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        rmlp.leftMargin = dp(3);
         modeBox.addView(remoteModeTab, rmlp);
-        col.addView(modeBox, KkUi.lpWithTop(this, 18));
+        col.addView(modeBox, KkUi.lpWithTop(this, 10));
 
         localCard = buildLocalCard();
-        col.addView(localCard, KkUi.lpWithTop(this, 16));
+        col.addView(localCard, KkUi.lpWithTop(this, 10));
 
         remoteCard = buildRemoteCard();
-        col.addView(remoteCard, KkUi.lpWithTop(this, 16));
+        col.addView(remoteCard, KkUi.lpWithTop(this, 10));
 
-        // 快捷入口（本机模式）
+        // 快捷入口：4 列 × 2 行紧凑磁贴，小屏也不用翻很久
         homeQuickSection = KkUi.column(this);
         TextView quickLabel = KkUi.sectionLabel(this, "快捷入口");
         LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
-        qlp.topMargin = dp(22);
-        qlp.bottomMargin = dp(9);
+        qlp.topMargin = dp(14);
+        qlp.bottomMargin = dp(6);
         homeQuickSection.addView(quickLabel, qlp);
 
         LinearLayout quickRow1 = KkUi.row(this);
@@ -648,40 +655,30 @@ public class MainActivity extends Activity {
                 "引擎中心", "内核、运行时与自检", () -> selectTab(TAB_ENGINE));
         addQuickTile(quickRow1, KkIconView.FOLDER, KkUi.OK_SOFT, KkUi.OK,
                 "文件管理", "工作区与手机存储", () -> selectTab(TAB_FILES));
-        homeQuickSection.addView(quickRow1);
+        addQuickTile(quickRow1, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
+                "破甲工坊", "提示词工作台与收藏", () -> openArmorPage());
+        addQuickTile(quickRow1, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "Shizuku", "以 ADB shell 身份执行", () -> openShizukuPage());
+        homeQuickSection.addView(quickRow1, KkUi.lpMatchWrap());
 
         LinearLayout quickRow2 = KkUi.row(this);
         LinearLayout.LayoutParams q2lp = KkUi.lpMatchWrap();
-        q2lp.topMargin = dp(10);
+        q2lp.topMargin = dp(7);
         homeQuickSection.addView(quickRow2, q2lp);
-        addQuickTile(quickRow2, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
-                "破甲工坊", "提示词工作台与收藏", () -> openArmorPage());
-        addQuickTile(quickRow2, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
-                "Shizuku 权限", "以 ADB shell 身份执行", () -> openShizukuPage());
-
-        LinearLayout quickRow3 = KkUi.row(this);
-        LinearLayout.LayoutParams q3lp = KkUi.lpMatchWrap();
-        q3lp.topMargin = dp(10);
-        homeQuickSection.addView(quickRow3, q3lp);
-        addQuickTile(quickRow3, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
+        addQuickTile(quickRow2, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
                 "数据备份", "会话与工作区备份恢复", () -> openBackupPage());
-        addQuickTile(quickRow3, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+        addQuickTile(quickRow2, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "快捷终端", "在手机运行时执行命令", () -> openTerminalPage());
-
-        LinearLayout quickRow4 = KkUi.row(this);
-        LinearLayout.LayoutParams q4lp = KkUi.lpMatchWrap();
-        q4lp.topMargin = dp(10);
-        homeQuickSection.addView(quickRow4, q4lp);
-        addQuickTile(quickRow4, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
+        addQuickTile(quickRow2, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "引擎日志", "启动与运行完整输出", () -> showEngineLogDialog());
-        addQuickTile(quickRow4, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+        addQuickTile(quickRow2, KkIconView.BATTERY, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
                 "后台保活", "锁屏后保持引擎运行", () -> showBatteryKeepAliveDialog());
         col.addView(homeQuickSection, KkUi.lpMatchWrap());
 
-        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build " + APP_VERSION_CODE, 11, KkUi.TEXT_DIM, false);
+        TextView foot = KkUi.text(this, "KK Go Mobile v" + APP_VERSION + " · Build " + APP_VERSION_CODE, 10.5f, KkUi.TEXT_DIM, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
-        flp.topMargin = dp(22);
+        flp.topMargin = dp(12);
         col.addView(foot, flp);
 
         return sv;
@@ -691,10 +688,11 @@ public class MainActivity extends Activity {
 
     private void addQuickTile(LinearLayout row, int icon, int iconBg, int iconFg,
                               String title, String sub, Runnable onClick) {
-        LinearLayout tile = KkUi.iconAction(this, icon, iconBg, iconFg, title, sub);
+        LinearLayout tile = KkUi.compactQuickTile(this, icon, iconBg, iconFg, title);
+        if (!TextUtils.isEmpty(sub)) tile.setContentDescription(title + "：" + sub);
         tile.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (row.getChildCount() > 0) lp.leftMargin = dp(10);
+        if (row.getChildCount() > 0) lp.leftMargin = dp(7);
         row.addView(tile, lp);
     }
 
@@ -704,16 +702,16 @@ public class MainActivity extends Activity {
         tab.setClickable(true);
         tab.setFocusable(true);
         localModeIcon = new KkIconView(this, KkIconView.DEVICE, KkUi.TEXT_SUB);
-        tab.addView(localModeIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        tab.addView(localModeIcon, new LinearLayout.LayoutParams(dp(16), dp(16)));
         LinearLayout texts = KkUi.column(this);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.leftMargin = dp(7);
-        localModeTitle = KkUi.text(this, "本机运行", 13.5f, KkUi.TEXT_SUB, true);
+        tlp.leftMargin = dp(6);
+        localModeTitle = KkUi.text(this, "本机运行", 12.5f, KkUi.TEXT_SUB, true);
         texts.addView(localModeTitle);
-        localModeSub = KkUi.text(this, "手机内置引擎", 10.5f, KkUi.TEXT_DIM, false);
+        localModeSub = KkUi.text(this, "手机内置引擎", 9.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(2);
+        slp.topMargin = dp(1);
         texts.addView(localModeSub, slp);
         tab.addView(texts, tlp);
         tab.setOnClickListener(v -> switchMode(MODE_LOCAL));
@@ -726,16 +724,16 @@ public class MainActivity extends Activity {
         tab.setClickable(true);
         tab.setFocusable(true);
         remoteModeIcon = new KkIconView(this, KkIconView.CPU, KkUi.TEXT_SUB);
-        tab.addView(remoteModeIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        tab.addView(remoteModeIcon, new LinearLayout.LayoutParams(dp(16), dp(16)));
         LinearLayout texts = KkUi.column(this);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.leftMargin = dp(7);
-        remoteModeTitle = KkUi.text(this, "连接电脑", 13.5f, KkUi.TEXT_SUB, true);
+        tlp.leftMargin = dp(6);
+        remoteModeTitle = KkUi.text(this, "连接电脑", 12.5f, KkUi.TEXT_SUB, true);
         texts.addView(remoteModeTitle);
-        remoteModeSub = KkUi.text(this, "局域网 / 组网", 10.5f, KkUi.TEXT_DIM, false);
+        remoteModeSub = KkUi.text(this, "局域网 / 组网", 9.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(2);
+        slp.topMargin = dp(1);
         texts.addView(remoteModeSub, slp);
         tab.addView(texts, tlp);
         tab.setOnClickListener(v -> switchMode(MODE_REMOTE));
@@ -746,17 +744,18 @@ public class MainActivity extends Activity {
         LinearLayout card = KkUi.card(this);
 
         LinearLayout head = KkUi.row(this);
-        TextView title = KkUi.text(this, "本机引擎", 17, KkUi.TEXT, true);
+        TextView title = KkUi.text(this, "本机引擎", 15.5f, KkUi.TEXT, true);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        homeStatusPill = KkUi.pill(this, "准备中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        homeStatusPill = KkUi.text(this, "● 准备中", 11f, KkUi.ACCENT_DEEP, true);
+        homeStatusPill.setSingleLine(true);
         head.addView(homeStatusPill);
         card.addView(head, KkUi.lpMatchWrap());
 
         TextView desc = KkUi.text(this, "DeepSeek Harness 直接运行在手机本地，离线也能用，无需电脑或局域网。",
-                12.5f, KkUi.TEXT_DIM, false);
-        desc.setLineSpacing(dp(2), 1.08f);
+                11.8f, KkUi.TEXT_DIM, false);
+        desc.setLineSpacing(dp(1.5f), 1.05f);
         LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
-        dlp.topMargin = dp(8);
+        dlp.topMargin = dp(5);
         card.addView(desc, dlp);
 
         localProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -766,31 +765,33 @@ public class MainActivity extends Activity {
         localProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE6EEFB));
         localProgress.setBackground(KkUi.round(this, 0xFFE6EEFB, 99));
         localProgress.setVisibility(View.GONE);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
-        plp.topMargin = dp(15);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        plp.topMargin = dp(9);
         card.addView(localProgress, plp);
 
-        localStatus = KkUi.text(this, "尚未启动 · 点击下方按钮在本机启动 KK Go", 13.5f, KkUi.TEXT_SUB, false);
-        localStatus.setLineSpacing(dp(3), 1.08f);
+        localStatus = KkUi.text(this, "尚未启动 · 点击下方按钮在本机启动 KK Go", 12, KkUi.TEXT_SUB, false);
+        localStatus.setLineSpacing(dp(2), 1.05f);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(12);
+        slp.topMargin = dp(7);
         card.addView(localStatus, slp);
 
         localBtn = KkUi.primaryButton(this, "启动本机 KK Go");
         localBtn.setOnClickListener(v -> startLocalMode(true));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        blp.topMargin = dp(15);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        blp.topMargin = dp(10);
         card.addView(localBtn, blp);
 
         LinearLayout tipRow = KkUi.row(this);
         LinearLayout.LayoutParams trlp = KkUi.lpMatchWrap();
-        trlp.topMargin = dp(12);
+        trlp.topMargin = dp(8);
         KkIconView info = new KkIconView(this, KkIconView.INFO, KkUi.TEXT_DIM);
-        tipRow.addView(info, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        tipRow.addView(info, new LinearLayout.LayoutParams(dp(12), dp(12)));
         TextView tip = KkUi.text(this, "未授权「所有文件访问」时使用应用专属目录，文件管理器可见",
-                11.5f, KkUi.TEXT_DIM, false);
+                10.5f, KkUi.TEXT_DIM, false);
+        tip.setMaxLines(1);
+        tip.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tipLp.leftMargin = dp(6);
+        tipLp.leftMargin = dp(5);
         tipRow.addView(tip, tipLp);
         card.addView(tipRow, trlp);
 
@@ -802,43 +803,46 @@ public class MainActivity extends Activity {
         input.setHint(hint);
         input.setHintTextColor(0xFFA7B0BF);
         input.setTextColor(KkUi.TEXT);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         input.setSingleLine(true);
         input.setInputType(inputType);
-        input.setBackground(KkUi.round(this, BG_INPUT, 13, KkUi.STROKE_STRONG, 1));
-        input.setPadding(dp(13), dp(12), dp(13), dp(12));
+        input.setBackground(KkUi.round(this, BG_INPUT, 11, KkUi.STROKE_STRONG, 1));
+        input.setPadding(dp(11), dp(9), dp(11), dp(9));
         input.setIncludeFontPadding(false);
         return input;
     }
 
     private LinearLayout buildRemoteCard() {
         LinearLayout card = KkUi.card(this);
-        TextView title = KkUi.text(this, "连接电脑上的 KK Go", 17, KkUi.TEXT, true);
+        TextView title = KkUi.text(this, "连接电脑上的 KK Go", 15.5f, KkUi.TEXT, true);
         card.addView(title);
-        TextView desc = KkUi.text(this, "同一 Wi-Fi 或组网后，填写电脑端显示的访问地址", 12.5f, KkUi.TEXT_DIM, false);
+        TextView desc = KkUi.text(this, "同一 Wi-Fi 或组网后，填写电脑端显示的访问地址", 11.8f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
-        dlp.topMargin = dp(6);
-        dlp.bottomMargin = dp(4);
+        dlp.topMargin = dp(4);
+        dlp.bottomMargin = dp(2);
         card.addView(desc, dlp);
 
-        TextView urlLabel = KkUi.text(this, "电脑端地址", 12.5f, KkUi.TEXT_SUB, true);
+        TextView urlLabel = KkUi.text(this, "电脑端地址", 11.8f, KkUi.TEXT_SUB, true);
         LinearLayout.LayoutParams ulp = KkUi.lpMatchWrap();
-        ulp.topMargin = dp(14);
+        ulp.topMargin = dp(10);
         card.addView(urlLabel, ulp);
 
         urlInput = buildInput("http://192.168.1.8:18632/?token=...",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout.LayoutParams ilp = KkUi.lpMatchWrap();
-        ilp.topMargin = dp(8);
+        ilp.topMargin = dp(6);
         card.addView(urlInput, ilp);
 
         LinearLayout tools = KkUi.row(this);
         LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-        tlp.topMargin = dp(9);
+        tlp.topMargin = dp(7);
         card.addView(tools, tlp);
 
         LinearLayout pasteBtn = KkUi.iconTextButton(this, KkIconView.COPY, "粘贴地址",
-                KkUi.ACCENT_DEEP, KkUi.ACCENT_TINT, 0, 10, 34);
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_TINT, 0, 10, 30);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        tools.addView(pasteBtn, pblp);
         pasteBtn.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
@@ -852,25 +856,38 @@ public class MainActivity extends Activity {
                 toast("剪贴板里没有内容");
             }
         });
-        tools.addView(pasteBtn);
 
         LinearLayout clearBtn = KkUi.iconTextButton(this, KkIconView.CLOSE, "清空",
-                KkUi.TEXT_SUB, KkUi.SURFACE_TINT, 0, 10, 34);
+                KkUi.TEXT_SUB, KkUi.SURFACE_TINT, 0, 10, 30);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        clp.leftMargin = dp(8);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        clp.leftMargin = dp(6);
         clearBtn.setOnClickListener(v -> urlInput.setText(""));
         tools.addView(clearBtn, clp);
 
-        TextView tokenLabel = KkUi.text(this, "访问令牌（地址已带 token 时可留空）", 12.5f, KkUi.TEXT_SUB, true);
+        // 最近连接：快速回填，省得每次翻聊天记录找地址
+        remoteRecentWrap = KkUi.column(this);
+        remoteRecentRow = KkUi.row(this);
+        HorizontalScrollView recentScroll = new HorizontalScrollView(this);
+        recentScroll.setHorizontalScrollBarEnabled(false);
+        recentScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        recentScroll.addView(remoteRecentRow, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        remoteRecentWrap.addView(recentScroll, KkUi.lpMatchWrap());
+        remoteRecentWrap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rrlp = KkUi.lpMatchWrap();
+        rrlp.topMargin = dp(7);
+        card.addView(remoteRecentWrap, rrlp);
+
+        TextView tokenLabel = KkUi.text(this, "访问令牌（地址已带 token 时可留空）", 11.8f, KkUi.TEXT_SUB, true);
         LinearLayout.LayoutParams tokLp = KkUi.lpMatchWrap();
-        tokLp.topMargin = dp(14);
+        tokLp.topMargin = dp(10);
         card.addView(tokenLabel, tokLp);
 
         tokenInput = buildInput("仅填 token 值，例如 MrIFZ5-...",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         LinearLayout.LayoutParams tilp = KkUi.lpMatchWrap();
-        tilp.topMargin = dp(8);
+        tilp.topMargin = dp(6);
         card.addView(tokenInput, tilp);
 
         TextView connectBtn = KkUi.primaryButton(this, "连接并进入 KK Go");
@@ -884,37 +901,130 @@ public class MainActivity extends Activity {
             // 本地地址是临时 token，不能当远端地址持久化；只记住非本机地址
             if (!finalUrl.contains("127.0.0.1") && !finalUrl.contains("localhost")) {
                 prefs.edit().putString(KEY_URL, finalUrl).apply();
+                rememberRecentUrl(finalUrl);
             }
             openWeb(finalUrl);
         });
-        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        cblp.topMargin = dp(16);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        cblp.topMargin = dp(12);
         card.addView(connectBtn, cblp);
 
         LinearLayout subRow = KkUi.row(this);
         LinearLayout.LayoutParams srlp = KkUi.lpMatchWrap();
-        srlp.topMargin = dp(10);
+        srlp.topMargin = dp(8);
         card.addView(subRow, srlp);
 
         TextView testBtn = KkUi.softButton(this, "测试连接");
         testBtn.setOnClickListener(v -> testConnection());
-        subRow.addView(testBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        subRow.addView(testBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         TextView helpBtn = KkUi.softButton(this, "如何连接电脑");
         helpBtn.setOnClickListener(v -> showHelpDialog());
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        hlp.leftMargin = dp(10);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        hlp.leftMargin = dp(8);
         subRow.addView(helpBtn, hlp);
 
-        connectStatus = KkUi.text(this, "", 12.5f, KkUi.TEXT_SUB, false);
-        connectStatus.setLineSpacing(dp(2), 1.06f);
-        connectStatus.setPadding(dp(10), dp(9), dp(10), dp(9));
+        connectStatus = KkUi.text(this, "", 11.8f, KkUi.TEXT_SUB, false);
+        connectStatus.setLineSpacing(dp(2), 1.05f);
+        connectStatus.setPadding(dp(8), dp(7), dp(8), dp(7));
         connectStatus.setVisibility(View.GONE);
         LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
-        cslp.topMargin = dp(10);
+        cslp.topMargin = dp(8);
         card.addView(connectStatus, cslp);
 
+        refreshRecentConnections();
         return card;
+    }
+
+    /** 记录最近连接成功的电脑端完整地址（含当次 token，仅存应用私有 SharedPreferences，最多 4 条；点击即可回填重连，长按删除）。 */
+    private void rememberRecentUrl(String url) {
+        if (TextUtils.isEmpty(url)) return;
+        String clean = url.trim();
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        if (clean.isEmpty() || clean.contains("127.0.0.1") || clean.contains("localhost")) return;
+        List<String> list = loadRecentUrlList();
+        list.remove(clean);
+        list.add(0, clean);
+        while (list.size() > 4) list.remove(list.size() - 1);
+        prefs.edit().putString(KEY_RECENT_URLS, TextUtils.join("\n", list)).apply();
+        refreshRecentConnections();
+    }
+
+    private List<String> loadRecentUrlList() {
+        List<String> list = new ArrayList<>();
+        try {
+            String raw = prefs.getString(KEY_RECENT_URLS, "");
+            if (!TextUtils.isEmpty(raw)) {
+                for (String line : raw.split("\n")) {
+                    String u = line == null ? "" : line.trim();
+                    if (!u.isEmpty() && !list.contains(u)) list.add(u);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private void refreshRecentConnections() {
+        if (remoteRecentWrap == null || remoteRecentRow == null) return;
+        remoteRecentRow.removeAllViews();
+        final List<String> list = loadRecentUrlList();
+        // 当前输入框里的地址不重复展示
+        String current = urlInput == null || urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
+        if (!TextUtils.isEmpty(current)) list.remove(current);
+        if (list.isEmpty()) {
+            remoteRecentWrap.setVisibility(View.GONE);
+            return;
+        }
+        TextView label = KkUi.text(this, "最近", 10.5f, KkUi.TEXT_DIM, true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.rightMargin = dp(5);
+        remoteRecentRow.addView(label, llp);
+        for (int i = 0; i < list.size(); i++) {
+            final String u = list.get(i);
+            String shown = shortUrlLabel(u);
+            TextView chip = KkUi.text(this, shown, 10.5f, KkUi.TEXT_SUB, false);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
+            chip.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE_TINT, 99), 0x14000000));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> {
+                if (urlInput != null) {
+                    urlInput.setText(u);
+                    urlInput.setSelection(urlInput.getText().length());
+                }
+                refreshRecentConnections();
+                toast("已填入最近连接地址，点「连接并进入 KK Go」即可");
+            });
+            chip.setOnLongClickListener(v -> {
+                List<String> latest = loadRecentUrlList();
+                latest.remove(u);
+                prefs.edit().putString(KEY_RECENT_URLS, TextUtils.join("\n", latest)).apply();
+                refreshRecentConnections();
+                toast("已移除这条最近连接");
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(5);
+            remoteRecentRow.addView(chip, lp);
+        }
+        remoteRecentWrap.setVisibility(View.VISIBLE);
+    }
+
+    private static String shortUrlLabel(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            int port = u.getPort();
+            if (TextUtils.isEmpty(host)) return "连接地址";
+            return host + (port > 0 ? ":" + port : "");
+        } catch (Exception e) {
+            return "连接地址";
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -927,14 +1037,14 @@ public class MainActivity extends Activity {
     private LinearLayout buildBottomNav() {
         LinearLayout wrapper = KkUi.column(this);
         wrapper.setBackgroundColor(KkUi.SURFACE);
-        wrapper.setElevation(dp(10));
+        wrapper.setElevation(dp(5));
 
         View line = new View(this);
-        line.setBackgroundColor(0xFFE9EDF4);
-        wrapper.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+        line.setBackgroundColor(0xFFEDF1F6);
+        wrapper.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f))));
 
         LinearLayout row = KkUi.row(this);
-        row.setPadding(dp(8), dp(7), dp(8), dp(7));
+        row.setPadding(dp(8), dp(4), dp(8), dp(4));
         wrapper.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -944,21 +1054,21 @@ public class MainActivity extends Activity {
             item.setGravity(Gravity.CENTER);
             item.setClickable(true);
             item.setFocusable(true);
-            item.setPadding(0, dp(2), 0, dp(2));
+            item.setPadding(0, dp(1), 0, dp(1));
 
             FrameLayout iconBox = new FrameLayout(this);
             iconBox.setBackground(KkUi.round(this, 0x00000000, 99));
             KkIconView icon = new KkIconView(this, NAV_ICONS[i], KkUi.TEXT_DIM);
-            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(21), dp(21));
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(18), dp(18));
             ilp.gravity = Gravity.CENTER;
             iconBox.addView(icon, ilp);
-            LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(54), dp(28));
+            LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(46), dp(24));
             item.addView(iconBox, iblp);
 
-            TextView label = KkUi.text(this, NAV_LABELS[i], 11, KkUi.TEXT_DIM, true);
+            TextView label = KkUi.text(this, NAV_LABELS[i], 10, KkUi.TEXT_DIM, true);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            llp.topMargin = dp(2);
+            llp.topMargin = dp(1);
             item.addView(label, llp);
 
             item.setOnClickListener(v -> {
@@ -1948,7 +2058,7 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        col.setPadding(dp(12), dp(10), dp(12), dp(22));
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1956,26 +2066,29 @@ public class MainActivity extends Activity {
 
         // 状态总览卡
         LinearLayout statusCard = KkUi.card(this);
-        LinearLayout.LayoutParams sclp = KkUi.lpWithTop(this, 16);
+        LinearLayout.LayoutParams sclp = KkUi.lpWithTop(this, 12);
 
         LinearLayout head = KkUi.row(this);
-        engStatusPill = KkUi.pill(this, "准备中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
+        engStatusPill = KkUi.text(this, "● 准备中", 11f, KkUi.ACCENT_DEEP, true);
+        engStatusPill.setSingleLine(true);
         head.addView(engStatusPill);
         View spacer = new View(this);
         head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        engPortText = KkUi.text(this, "127.0.0.1:18632", 12, KkUi.TEXT_DIM, false);
+        engPortText = KkUi.text(this, "127.0.0.1:18632", 10.5f, KkUi.TEXT_DIM, false);
+        engPortText.setSingleLine(true);
+        engPortText.setEllipsize(TextUtils.TruncateAt.START);
         head.addView(engPortText);
         statusCard.addView(head, KkUi.lpMatchWrap());
 
-        engHeadline = KkUi.text(this, "本机引擎", 20, KkUi.TEXT, true);
+        engHeadline = KkUi.text(this, "本机引擎", 17, KkUi.TEXT, true);
         LinearLayout.LayoutParams hlp = KkUi.lpMatchWrap();
-        hlp.topMargin = dp(12);
+        hlp.topMargin = dp(7);
         statusCard.addView(engHeadline, hlp);
 
-        engSubline = KkUi.text(this, "DSH · Node.js · Python 离线运行时", 12.5f, KkUi.TEXT_DIM, false);
-        engSubline.setLineSpacing(dp(2), 1.05f);
+        engSubline = KkUi.text(this, "DSH · Node.js · Python 离线运行时", 11.8f, KkUi.TEXT_DIM, false);
+        engSubline.setLineSpacing(dp(1.5f), 1.05f);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(5);
+        slp.topMargin = dp(4);
         statusCard.addView(engSubline, slp);
 
         engProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -1985,49 +2098,49 @@ public class MainActivity extends Activity {
         engProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFE6EEFB));
         engProgress.setBackground(KkUi.round(this, 0xFFE6EEFB, 99));
         engProgress.setVisibility(View.GONE);
-        LinearLayout.LayoutParams pgLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
-        pgLp.topMargin = dp(15);
+        LinearLayout.LayoutParams pgLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        pgLp.topMargin = dp(10);
         statusCard.addView(engProgress, pgLp);
 
-        engProgressText = KkUi.text(this, "正在读取引擎状态…", 13, KkUi.TEXT_SUB, false);
-        engProgressText.setLineSpacing(dp(3), 1.08f);
+        engProgressText = KkUi.text(this, "正在读取引擎状态…", 12.3f, KkUi.TEXT_SUB, false);
+        engProgressText.setLineSpacing(dp(2), 1.06f);
         LinearLayout.LayoutParams ptLp = KkUi.lpMatchWrap();
-        ptLp.topMargin = dp(10);
+        ptLp.topMargin = dp(8);
         statusCard.addView(engProgressText, ptLp);
 
         LinearLayout btnRow = KkUi.row(this);
         LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
-        brlp.topMargin = dp(15);
+        brlp.topMargin = dp(11);
         statusCard.addView(btnRow, brlp);
         engPrimaryBtn = KkUi.primaryButton(this, "启动本机引擎");
         engPrimaryBtn.setOnClickListener(v -> onEnginePrimaryClicked());
-        btnRow.addView(engPrimaryBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        btnRow.addView(engPrimaryBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
 
         engStopBtn = KkUi.softButton(this, "停止引擎");
         engStopBtn.setOnClickListener(v -> stopLocalEngine());
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(96), dp(46));
-        sblp.leftMargin = dp(10);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(78), dp(40));
+        sblp.leftMargin = dp(8);
         btnRow.addView(engStopBtn, sblp);
         col.addView(statusCard, sclp);
 
         // 内核与运行时
-        addSectionLabel(col, "内核与运行时", 22);
+        addSectionLabel(col, "内核与运行时", 14);
         LinearLayout runtimeCard = KkUi.card(this);
         LinearLayout grid1 = KkUi.row(this);
         engKernelVal = addRuntimeTile(grid1, "DSH 内核", 0, "—");
-        engNodeVal = addRuntimeTile(grid1, "Node.js", 10, "—");
+        engNodeVal = addRuntimeTile(grid1, "Node.js", 8, "—");
         runtimeCard.addView(grid1, KkUi.lpMatchWrap());
         LinearLayout grid2 = KkUi.row(this);
         LinearLayout.LayoutParams g2lp = KkUi.lpMatchWrap();
-        g2lp.topMargin = dp(10);
+        g2lp.topMargin = dp(7);
         runtimeCard.addView(grid2, g2lp);
         engPythonVal = addRuntimeTile(grid2, "Python", 0, "—");
-        engPnpmVal = addRuntimeTile(grid2, "pnpm", 10, "—");
+        engPnpmVal = addRuntimeTile(grid2, "pnpm", 8, "—");
 
         LinearLayout compatRow = KkUi.infoRow(this, "dsha 兼容模块",
                 engCompatVal = KkUi.valueText(this, "—"));
         LinearLayout.LayoutParams crlp = KkUi.lpMatchWrap();
-        crlp.topMargin = dp(6);
+        crlp.topMargin = dp(4);
         runtimeCard.addView(compatRow, crlp);
         LinearLayout envRow = KkUi.infoRow(this, "运行环境",
                 engEnvVal = KkUi.valueText(this, "Ubuntu 24.04 · arm64-v8a"));
@@ -2035,81 +2148,81 @@ public class MainActivity extends Activity {
         col.addView(runtimeCard, KkUi.lpMatchWrap());
 
         // 内核独立更新（轻量 APK 架构：内核与基础系统分离，可单独检查更新、下载、切换与回退）
-        addSectionLabel(col, "内核独立升级", 22);
+        addSectionLabel(col, "内核独立升级", 14);
         LinearLayout kernelCard = KkUi.card(this);
-        TextView kernelHint = KkUi.text(this, "基础系统与 DSH 内核分开安装：以后升级内核只需下载约 200 MB 内核包，无需重装 APK，也不用重解约 1 GB 的系统环境；更新与回退随时可切换。", 12.5f, KkUi.TEXT_SUB, false);
-        kernelHint.setLineSpacing(dp(2), 1.08f);
+        TextView kernelHint = KkUi.text(this, "基础系统与 DSH 内核分开安装：升级只需下载内核包，随时可切换或回退，无需重装 APK。", 11.8f, KkUi.TEXT_SUB, false);
+        kernelHint.setLineSpacing(dp(1.5f), 1.05f);
         kernelCard.addView(kernelHint, KkUi.lpMatchWrap());
         LinearLayout kernelBtnRow = KkUi.row(this);
         LinearLayout.LayoutParams kbrlp = KkUi.lpMatchWrap();
-        kbrlp.topMargin = dp(12);
+        kbrlp.topMargin = dp(9);
         kernelCard.addView(kernelBtnRow, kbrlp);
         TextView checkKernelBtn = KkUi.softButton(this, "检查内核更新");
         checkKernelBtn.setOnClickListener(v -> checkKernelUpdate());
-        kernelBtnRow.addView(checkKernelBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        kernelBtnRow.addView(checkKernelBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
         TextView switchKernelBtn = KkUi.softButton(this, "切换 / 回退内核");
         switchKernelBtn.setOnClickListener(v -> showKernelSwitchDialog());
-        LinearLayout.LayoutParams sklp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        sklp.leftMargin = dp(10);
+        LinearLayout.LayoutParams sklp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        sklp.leftMargin = dp(8);
         kernelBtnRow.addView(switchKernelBtn, sklp);
         col.addView(kernelCard, KkUi.lpMatchWrap());
 
         // 引擎操作
-        addSectionLabel(col, "引擎操作", 22);
+        addSectionLabel(col, "引擎操作", 14);
         LinearLayout opCard = KkUi.plainCard(this);
         LinearLayout restartRow = KkUi.actionRow(this, KkIconView.REFRESH, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "重启引擎", "重新拉起本机 DSH 服务", "", true, false);
         restartRow.setOnClickListener(v -> confirmRestartEngine());
         opCard.addView(restartRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout logRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "查看引擎日志", "解包器 · proot · DSH 完整输出", "", true, false);
         logRow.setOnClickListener(v -> showEngineLogDialog());
         opCard.addView(logRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout healthRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.OK_SOFT, KkUi.OK,
                 "运行时自检", "检查组件、兼容模块与目录完整性", "", true, false);
         healthRow.setOnClickListener(v -> runRuntimeHealthCheck());
         opCard.addView(healthRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout armorRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "破甲工坊", "提示词工作台：内置 / 自定义 / 一键填入对话", "", true, false);
         armorRow.setOnClickListener(v -> openArmorPage());
         opCard.addView(armorRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout shizukuRow = KkUi.actionRow(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
                 "Shizuku 高级权限", "以 ADB shell 身份执行手机宿主命令", "", true, false);
         shizukuRow.setOnClickListener(v -> openShizukuPage());
         opCard.addView(shizukuRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout termRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "快捷终端", "在手机运行时里执行诊断与常用命令", "", true, false);
         termRow.setOnClickListener(v -> openTerminalPage());
         opCard.addView(termRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout diagRow = KkUi.actionRow(this, KkIconView.DIAG, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "启动诊断记录", "最近 5 次启动失败 / 异常退出记录", "", true, false);
         diagRow.setOnClickListener(v -> openDiagnosticsPage());
         opCard.addView(diagRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout backupRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
                 "数据与备份", "备份 / 恢复会话、配置与工作区", "", true, false);
         backupRow.setOnClickListener(v -> openBackupPage());
         opCard.addView(backupRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout cleanRow = KkUi.actionRow(this, KkIconView.TRASH, KkUi.WARN_SOFT, KkUi.WARN,
                 "清理临时文件", "清理 /tmp 与解包残留，不删除工作区", "", true, false);
         cleanRow.setOnClickListener(v -> confirmCleanupTemp());
         opCard.addView(cleanRow);
-        KkUi.addDivider(this, opCard, 64);
+        KkUi.addDivider(this, opCard, 54);
 
         LinearLayout repairRow = KkUi.actionRow(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
                 "轻量自修复", "重装原生库、证书与辅助脚本，保留数据", "", true, false);
@@ -2118,26 +2231,26 @@ public class MainActivity extends Activity {
         col.addView(opCard, KkUi.lpMatchWrap());
 
         // 存储与设备
-        addSectionLabel(col, "存储与设备", 22);
+        addSectionLabel(col, "存储与设备", 14);
         LinearLayout storageCard = KkUi.plainCard(this);
 
         LinearLayout storageRow = engineInfoRow(KkIconView.STORAGE, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "运行时占用", "本机 Ubuntu + DSH + Python/pnpm",
                 engStorageVal = KkUi.valueText(this, "计算中…"));
         storageCard.addView(storageRow);
-        KkUi.addDivider(this, storageCard, 64);
+        KkUi.addDivider(this, storageCard, 54);
 
         TextView freeValRef = engFreeVal = KkUi.valueText(this, "计算中…");
         LinearLayout freeRow = engineInfoRow(KkIconView.STORAGE, KkUi.OK_SOFT, KkUi.OK,
                 "可用存储", "首次启动建议预留 2 GB 以上", freeValRef);
         storageCard.addView(freeRow);
-        KkUi.addDivider(this, storageCard, 64);
+        KkUi.addDivider(this, storageCard, 54);
 
         LinearLayout accessRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "文件访问权限", "未授权时使用应用专属目录", "去授权", false, false);
         // 副标题与右侧状态使用动态引用：重新构建可更新的行
         storageCard.addView(rebuildStorageAccessRow(accessRow));
-        KkUi.addDivider(this, storageCard, 64);
+        KkUi.addDivider(this, storageCard, 54);
 
         LinearLayout batteryRow = KkUi.actionRow(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK,
                 "后台保活", "建议设为无限制以保持后台运行", "去设置", false, false);
@@ -2145,11 +2258,11 @@ public class MainActivity extends Activity {
         col.addView(storageCard, KkUi.lpMatchWrap());
 
         // 最近日志
-        addSectionLabel(col, "最近日志", 22);
+        addSectionLabel(col, "最近日志", 14);
         LinearLayout logCard = KkUi.card(this);
         FrameLayout logBox = new FrameLayout(this);
-        logBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 13));
-        int lpad = dp(12);
+        logBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 10));
+        int lpad = dp(9);
         engLogPreview = KkUi.text(this, "暂无日志 · 启动引擎后这里会显示最近输出", 10.5f, 0xFF3A475E, false);
         engLogPreview.setTypeface(Typeface.MONOSPACE);
         engLogPreview.setLineSpacing(dp(2), 1.06f);
@@ -2160,8 +2273,8 @@ public class MainActivity extends Activity {
 
         TextView allLogBtn = KkUi.tonalButton(this, "查看完整日志");
         allLogBtn.setOnClickListener(v -> showEngineLogDialog());
-        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        allLp.topMargin = dp(12);
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        allLp.topMargin = dp(8);
         logCard.addView(allLogBtn, allLp);
         col.addView(logCard, KkUi.lpMatchWrap());
 
@@ -2172,21 +2285,21 @@ public class MainActivity extends Activity {
         TextView tv = KkUi.sectionLabel(this, label);
         LinearLayout.LayoutParams lp = KkUi.lpMatchWrap();
         lp.topMargin = dp(topMarginDp);
-        lp.bottomMargin = dp(9);
+        lp.bottomMargin = dp(6);
         col.addView(tv, lp);
     }
 
     private TextView addRuntimeTile(LinearLayout row, String label, int leftMarginDp, String value) {
         LinearLayout tile = KkUi.column(this);
-        tile.setBackground(KkUi.round(this, KkUi.SURFACE_SOFT, 14, KkUi.STROKE, 1));
-        tile.setPadding(dp(12), dp(10), dp(12), dp(10));
-        TextView l = KkUi.text(this, label, 11.5f, KkUi.TEXT_DIM, true);
+        tile.setBackground(KkUi.round(this, KkUi.SURFACE_SOFT, 10, KkUi.STROKE, 1));
+        tile.setPadding(dp(9), dp(8), dp(9), dp(8));
+        TextView l = KkUi.text(this, label, 10.5f, KkUi.TEXT_DIM, true);
         tile.addView(l);
-        TextView v = KkUi.text(this, value, 15.5f, KkUi.TEXT, true);
+        TextView v = KkUi.text(this, value, 13.5f, KkUi.TEXT, true);
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams vlp = KkUi.lpMatchWrap();
-        vlp.topMargin = dp(5);
+        vlp.topMargin = dp(3);
         tile.addView(v, vlp);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         if (leftMarginDp > 0) lp.leftMargin = dp(leftMarginDp);
@@ -2197,23 +2310,26 @@ public class MainActivity extends Activity {
     private LinearLayout engineInfoRow(int iconType, int iconBg, int iconFg,
                                        String title, String subtitle, TextView trailing) {
         LinearLayout r = KkUi.row(this);
-        r.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout badge = KkUi.iconBadge(this, iconType, iconBg, iconFg, 36, 12);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        blp.rightMargin = dp(12);
+        r.setPadding(dp(12), dp(8), dp(12), dp(8));
+        FrameLayout badge = KkUi.iconBadge(this, iconType, iconBg, iconFg, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        blp.rightMargin = dp(10);
         r.addView(badge, blp);
         LinearLayout texts = KkUi.column(this);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texts.addView(KkUi.text(this, title, 14.5f, KkUi.TEXT, true));
-        TextView sub = KkUi.text(this, subtitle, 12, KkUi.TEXT_DIM, false);
+        texts.addView(KkUi.text(this, title, 13.5f, KkUi.TEXT, true));
+        TextView sub = KkUi.text(this, subtitle, 11.5f, KkUi.TEXT_DIM, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(3);
+        slp.topMargin = dp(2);
         texts.addView(sub, slp);
         r.addView(texts);
         if (trailing != null) {
+            trailing.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.leftMargin = dp(8);
+            tlp.leftMargin = dp(6);
             r.addView(trailing, tlp);
         }
         return r;
@@ -2225,23 +2341,25 @@ public class MainActivity extends Activity {
         r.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         r.setClickable(true);
         r.setFocusable(true);
-        r.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout badge = KkUi.iconBadge(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        blp.rightMargin = dp(12);
+        r.setPadding(dp(12), dp(8), dp(12), dp(8));
+        FrameLayout badge = KkUi.iconBadge(this, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        blp.rightMargin = dp(10);
         r.addView(badge, blp);
         LinearLayout texts = KkUi.column(this);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texts.addView(KkUi.text(this, "文件访问权限", 14.5f, KkUi.TEXT, true));
-        engAccessState = KkUi.text(this, "未授权时使用应用专属目录", 12, KkUi.TEXT_DIM, false);
+        texts.addView(KkUi.text(this, "文件访问权限", 13.5f, KkUi.TEXT, true));
+        engAccessState = KkUi.text(this, "未授权时使用应用专属目录", 11.5f, KkUi.TEXT_DIM, false);
+        engAccessState.setSingleLine(true);
+        engAccessState.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(3);
+        slp.topMargin = dp(2);
         texts.addView(engAccessState, slp);
         r.addView(texts);
-        engAccessTrail = KkUi.text(this, "去授权", 12.5f, KkUi.ACCENT_DEEP, true);
+        engAccessTrail = KkUi.text(this, "去授权", 11.5f, KkUi.ACCENT_DEEP, true);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.leftMargin = dp(8);
+        tlp.leftMargin = dp(6);
         r.addView(engAccessTrail, tlp);
         r.setOnClickListener(v -> requestAllFilesAccess());
         return r;
@@ -2252,23 +2370,25 @@ public class MainActivity extends Activity {
         r.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         r.setClickable(true);
         r.setFocusable(true);
-        r.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout badge = KkUi.iconBadge(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK, 36, 12);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        blp.rightMargin = dp(12);
+        r.setPadding(dp(12), dp(8), dp(12), dp(8));
+        FrameLayout badge = KkUi.iconBadge(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        blp.rightMargin = dp(10);
         r.addView(badge, blp);
         LinearLayout texts = KkUi.column(this);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texts.addView(KkUi.text(this, "后台保活", 14.5f, KkUi.TEXT, true));
-        engKeepAliveState = KkUi.text(this, "建议设为无限制以保持后台运行", 12, KkUi.TEXT_DIM, false);
+        texts.addView(KkUi.text(this, "后台保活", 13.5f, KkUi.TEXT, true));
+        engKeepAliveState = KkUi.text(this, "建议设为无限制以保持后台运行", 11.5f, KkUi.TEXT_DIM, false);
+        engKeepAliveState.setSingleLine(true);
+        engKeepAliveState.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(3);
+        slp.topMargin = dp(2);
         texts.addView(engKeepAliveState, slp);
         r.addView(texts);
-        engKeepAliveTrail = KkUi.text(this, "去设置", 12.5f, KkUi.ACCENT_DEEP, true);
+        engKeepAliveTrail = KkUi.text(this, "去设置", 11.5f, KkUi.ACCENT_DEEP, true);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.leftMargin = dp(8);
+        tlp.leftMargin = dp(6);
         r.addView(engKeepAliveTrail, tlp);
         r.setOnClickListener(v -> showBatteryKeepAliveDialog());
         return r;
@@ -2328,13 +2448,18 @@ public class MainActivity extends Activity {
             else statusDot.setBackground(KkUi.round(this, dotColor, 99));
         }
 
-        engStatusPill.setText(pillText);
+        // 状态改成「圆点 + 文字」：不再用占地方的胶囊底框
+        engStatusPill.setText("● " + pillText);
         engStatusPill.setTextColor(pillFg);
-        engStatusPill.setBackground(KkUi.round(this, pillBg, 99));
+        engStatusPill.setBackground(null);
+        engStatusPill.setPadding(0, 0, 0, 0);
+        engStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         if (homeStatusPill != null) {
-            homeStatusPill.setText(pillText);
+            homeStatusPill.setText("● " + pillText);
             homeStatusPill.setTextColor(pillFg);
-            homeStatusPill.setBackground(KkUi.round(this, pillBg, 99));
+            homeStatusPill.setBackground(null);
+            homeStatusPill.setPadding(0, 0, 0, 0);
+            homeStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         }
 
         int port = eng.getPort();
@@ -2383,7 +2508,7 @@ public class MainActivity extends Activity {
             engPrimaryBtn.setText("正在启动…");
             engPrimaryBtn.setEnabled(false);
             engPrimaryBtn.setAlpha(0.62f);
-            engPrimaryBtn.setBackground(KkUi.round(this, KkUi.ACCENT, 14));
+            engPrimaryBtn.setBackground(KkUi.round(this, KkUi.ACCENT, 12));
             engStopBtn.setVisibility(View.GONE);
 
             if (localProgress != null) {
@@ -2402,14 +2527,14 @@ public class MainActivity extends Activity {
             }
         } else if (running) {
             engHeadline.setText("本机引擎运行中");
-            engSubline.setText("DSH " + kernel + " · Node.js " + eng.getNodeVersion() + " · 本地服务 127.0.0.1:" + port);
+            engSubline.setText("DSH " + kernel + " · Node.js " + eng.getNodeVersion() + " · 本地服务已就绪");
             engProgress.setVisibility(View.GONE);
             engProgressText.setText("服务已就绪，可随时进入 KK Go 对话");
             engProgressText.setTextColor(KkUi.OK);
             engPrimaryBtn.setText("进入 KK Go 对话");
             engPrimaryBtn.setEnabled(true);
             engPrimaryBtn.setAlpha(1f);
-            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 14), 0x33FFFFFF));
+            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 12), 0x33FFFFFF));
             engStopBtn.setVisibility(View.VISIBLE);
             engStopBtn.setAlpha(1f);
             engStopBtn.setText("停止引擎");
@@ -2453,7 +2578,7 @@ public class MainActivity extends Activity {
             engPrimaryBtn.setText(hasError || hasExit ? "重试启动" : (installed ? "启动本机引擎" : "安装并启动引擎"));
             engPrimaryBtn.setEnabled(true);
             engPrimaryBtn.setAlpha(1f);
-            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 14), 0x33FFFFFF));
+            engPrimaryBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 12), 0x33FFFFFF));
             engStopBtn.setVisibility(View.GONE);
             if (localProgress != null) localProgress.setVisibility(View.GONE);
             if (localStatus != null) {
@@ -2693,14 +2818,14 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        col.setPadding(dp(12), dp(10), dp(12), dp(22));
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        col.addView(KkUi.pageHeader(this, "文件", "浏览工作区与手机存储，导出或预览 AI 生成的文件"), KkUi.lpMatchWrap());
+        col.addView(KkUi.pageHeader(this, "文件", "浏览工作区与手机存储，导出、预览或管理文件"), KkUi.lpMatchWrap());
 
         LinearLayout rootsRow = KkUi.row(this);
-        LinearLayout.LayoutParams rrlp = KkUi.lpWithTop(this, 16);
+        LinearLayout.LayoutParams rrlp = KkUi.lpWithTop(this, 10);
         col.addView(rootsRow, rrlp);
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -2708,11 +2833,12 @@ public class MainActivity extends Activity {
             tab.setGravity(Gravity.CENTER);
             tab.setClickable(true);
             tab.setFocusable(true);
-            TextView label = KkUi.text(this, FILES_ROOT_LABELS[i], 12.5f, KkUi.TEXT_SUB, true);
+            TextView label = KkUi.text(this, FILES_ROOT_LABELS[i], 11.5f, KkUi.TEXT_SUB, true);
+            label.setSingleLine(true);
             tab.addView(label);
             tab.setOnClickListener(v -> selectFilesRoot(idx));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-            if (i > 0) lp.leftMargin = dp(6);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+            if (i > 0) lp.leftMargin = dp(4);
             rootsRow.addView(tab, lp);
             filesRootTabs[i] = tab;
             filesRootLabels[i] = label;
@@ -2721,65 +2847,106 @@ public class MainActivity extends Activity {
 
         // 路径与返回栏
         LinearLayout pathRow = KkUi.row(this);
-        LinearLayout.LayoutParams prlp = KkUi.lpWithTop(this, 14);
+        LinearLayout.LayoutParams prlp = KkUi.lpWithTop(this, 8);
         col.addView(pathRow, prlp);
         filesBackBtn = new FrameLayout(this);
-        filesBackBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 10, KkUi.STROKE, 1), 0x0F000000));
+        filesBackBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 9, KkUi.STROKE, 1), 0x0F000000));
         filesBackBtn.setClickable(true);
         filesBackBtn.setFocusable(true);
         filesBackBtn.setContentDescription("返回上一级");
         filesBackIcon = new KkIconView(this, KkIconView.CHEVRON_LEFT, KkUi.TEXT_SUB);
-        FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(dp(17), dp(17));
         fblp.gravity = Gravity.CENTER;
         filesBackBtn.addView(filesBackIcon, fblp);
         filesBackBtn.setOnClickListener(v -> filesGoUp());
-        pathRow.addView(filesBackBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        pathRow.addView(filesBackBtn, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
-        filesPathText = KkUi.text(this, "工作区", 13.5f, KkUi.TEXT, true);
+        filesPathText = KkUi.text(this, "工作区", 12.5f, KkUi.TEXT, true);
         filesPathText.setSingleLine(true);
         filesPathText.setEllipsize(TextUtils.TruncateAt.START);
         LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ptlp.leftMargin = dp(10);
-        ptlp.rightMargin = dp(6);
+        ptlp.leftMargin = dp(8);
+        ptlp.rightMargin = dp(5);
         pathRow.addView(filesPathText, ptlp);
 
         FrameLayout refreshBtn = new FrameLayout(this);
-        refreshBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 10, KkUi.STROKE, 1), 0x0F000000));
+        refreshBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 9, KkUi.STROKE, 1), 0x0F000000));
         refreshBtn.setClickable(true);
         refreshBtn.setFocusable(true);
         refreshBtn.setContentDescription("刷新文件列表");
         KkIconView refreshIcon = new KkIconView(this, KkIconView.REFRESH, KkUi.TEXT_SUB);
-        FrameLayout.LayoutParams rflp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        FrameLayout.LayoutParams rflp = new FrameLayout.LayoutParams(dp(17), dp(17));
         rflp.gravity = Gravity.CENTER;
         refreshBtn.addView(refreshIcon, rflp);
         refreshBtn.setOnClickListener(v -> loadFiles());
-        pathRow.addView(refreshBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        pathRow.addView(refreshBtn, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
         // 统计与新建文件夹
         LinearLayout summaryRow = KkUi.row(this);
-        LinearLayout.LayoutParams srlp = KkUi.lpWithTop(this, 12);
+        LinearLayout.LayoutParams srlp = KkUi.lpWithTop(this, 8);
         col.addView(summaryRow, srlp);
-        filesSummary = KkUi.text(this, "0 项", 12, KkUi.TEXT_DIM, false);
+        filesSummary = KkUi.text(this, "0 项", 11.5f, KkUi.TEXT_DIM, false);
         summaryRow.addView(filesSummary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         filesNewBtn = KkUi.iconTextButton(this, KkIconView.FOLDER_PLUS, "新建文件夹",
-                KkUi.ACCENT_DEEP, KkUi.ACCENT_SOFT, 0, 10, 34);
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_SOFT, 0, 9, 30);
         filesNewBtn.setOnClickListener(v -> promptNewFolder());
         summaryRow.addView(filesNewBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+
+        // 当前目录搜索 + 排序切换（名称 / 时间 / 大小）
+        LinearLayout filterRow = KkUi.row(this);
+        LinearLayout.LayoutParams frlp = KkUi.lpWithTop(this, 7);
+        col.addView(filterRow, frlp);
+        filesSearchInput = new EditText(this);
+        filesSearchInput.setHint("搜索当前目录");
+        filesSearchInput.setHintTextColor(0xFFA7B0BF);
+        filesSearchInput.setTextColor(KkUi.TEXT);
+        filesSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        filesSearchInput.setSingleLine(true);
+        filesSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        filesSearchInput.setBackground(KkUi.round(this, BG_INPUT, 10, KkUi.STROKE, 1));
+        filesSearchInput.setPadding(dp(10), dp(7), dp(10), dp(7));
+        filesSearchInput.setIncludeFontPadding(false);
+        filesSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) {
+                filesQuery = s == null ? "" : s.toString().trim().toLowerCase(Locale.ROOT);
+                loadFiles();
+            }
+        });
+        filterRow.addView(filesSearchInput, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        filesSortBtn = KkUi.softButton(this, "名称");
+        filesSortBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        filesSortBtn.setOnClickListener(v -> {
+            filesSortMode = (filesSortMode + 1) % 3;
+            updateFilesSortLabel();
+            loadFiles();
+        });
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(58), dp(34));
+        sblp.leftMargin = dp(6);
+        filterRow.addView(filesSortBtn, sblp);
+        updateFilesSortLabel();
 
         filesList = KkUi.column(this);
-        LinearLayout.LayoutParams fllp = KkUi.lpWithTop(this, 10);
+        LinearLayout.LayoutParams fllp = KkUi.lpWithTop(this, 7);
         col.addView(filesList, fllp);
 
         return sv;
+    }
+
+    private void updateFilesSortLabel() {
+        if (filesSortBtn == null) return;
+        filesSortBtn.setText(filesSortMode == 0 ? "名称" : (filesSortMode == 1 ? "时间↓" : "大小↓"));
+        filesSortBtn.setContentDescription("当前按" + (filesSortMode == 0 ? "名称" : (filesSortMode == 1 ? "时间倒序" : "大小倒序")) + "排序，点击切换");
     }
 
     private void styleFilesRootTabs() {
         for (int i = 0; i < 4; i++) {
             if (filesRootTabs[i] == null) continue;
             boolean active = i == filesRootKind;
-            filesRootTabs[i].setBackground(KkUi.round(this, active ? KkUi.ACCENT : KkUi.SURFACE_TINT, 11));
+            filesRootTabs[i].setBackground(KkUi.round(this, active ? KkUi.ACCENT : KkUi.SURFACE_TINT, 9));
             filesRootLabels[i].setTextColor(active ? KkUi.WHITE : KkUi.TEXT_SUB);
         }
     }
@@ -2820,15 +2987,25 @@ public class MainActivity extends Activity {
     private void selectFilesRoot(int kind) {
         filesRootKind = kind;
         filesStack.clear();
+        clearFilesQuery();
         File root = filesRootDir(kind);
         if (root != null && root.isDirectory()) filesStack.add(root);
         styleFilesRootTabs();
         loadFiles();
     }
 
+    private void clearFilesQuery() {
+        filesQuery = "";
+        if (filesSearchInput != null) {
+            String cur = filesSearchInput.getText() == null ? "" : filesSearchInput.getText().toString();
+            if (!cur.isEmpty()) filesSearchInput.setText("");
+        }
+    }
+
     private void filesGoUp() {
         if (filesStack.size() > 1) {
             filesStack.remove(filesStack.size() - 1);
+            clearFilesQuery();
             loadFiles();
         } else {
             toast("已在根目录");
@@ -2871,25 +3048,25 @@ public class MainActivity extends Activity {
         if (dir == null || !dir.isDirectory()) {
             filesSummary.setText("0 项");
             LinearLayout card = KkUi.plainCard(this);
-            card.setPadding(dp(20), dp(28), dp(20), dp(28));
+            card.setPadding(dp(14), dp(20), dp(14), dp(20));
             card.setGravity(Gravity.CENTER_HORIZONTAL);
             LinearLayout inner = KkUi.column(this);
             inner.setGravity(Gravity.CENTER_HORIZONTAL);
-            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 54, 18);
-            inner.addView(badge, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 42, 13);
+            inner.addView(badge, new LinearLayout.LayoutParams(dp(42), dp(42)));
             TextView title = KkUi.text(this,
                     (filesRootKind == 0 || filesRootKind == 1) && !installed ? "工作区尚未创建" : "目录暂不存在",
-                    15, KkUi.TEXT, true);
+                    14, KkUi.TEXT, true);
             LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-            tlp.topMargin = dp(14);
+            tlp.topMargin = dp(9);
             title.setGravity(Gravity.CENTER_HORIZONTAL);
             inner.addView(title, tlp);
             TextView sub = KkUi.text(this,
                     (filesRootKind == 0 || filesRootKind == 1) && !installed
                             ? "首次启动本机引擎后，会自动创建 /root/workspace 与 /root/Documents 目录" : "请返回上一级或刷新重试",
-                    12.5f, KkUi.TEXT_DIM, false);
+                    11.8f, KkUi.TEXT_DIM, false);
             LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-            slp.topMargin = dp(6);
+            slp.topMargin = dp(4);
             sub.setGravity(Gravity.CENTER_HORIZONTAL);
             inner.addView(sub, slp);
             card.addView(inner, KkUi.lpMatchWrap());
@@ -2898,48 +3075,82 @@ public class MainActivity extends Activity {
         }
 
         File[] raw = dir.listFiles();
-        List<File> entries = new ArrayList<>();
+        List<File> allEntries = new ArrayList<>();
         if (raw != null) {
             for (File f : raw) {
                 if (f == null) continue;
                 String n = f.getName();
                 if (n.startsWith(".")) continue;
+                allEntries.add(f);
+            }
+        }
+        List<File> entries = new ArrayList<>();
+        for (File f : allEntries) {
+            if (filesQuery.isEmpty() || f.getName().toLowerCase(Locale.ROOT).contains(filesQuery)) {
                 entries.add(f);
             }
         }
+        final int sortMode = filesSortMode;
         Collections.sort(entries, new Comparator<File>() {
             @Override
             public int compare(File a, File b) {
                 boolean da = a.isDirectory(), db = b.isDirectory();
                 if (da != db) return da ? -1 : 1;
+                if (sortMode == 1) {
+                    int c = Long.compare(b.lastModified(), a.lastModified());
+                    return c != 0 ? c : a.getName().compareToIgnoreCase(b.getName());
+                }
+                if (sortMode == 2) {
+                    int c = Long.compare(b.length(), a.length());
+                    return c != 0 ? c : a.getName().compareToIgnoreCase(b.getName());
+                }
                 return a.getName().compareToIgnoreCase(b.getName());
             }
         });
 
         long total = 0;
         for (File f : entries) {
-            if (f.isFile()) {
-                long len = f.length();
-                total += len;
-            }
+            if (f.isFile()) total += f.length();
         }
-        filesSummary.setText(entries.size() + " 项 · " + formatBytes(total));
+        if (filesQuery.isEmpty()) {
+            filesSummary.setText(entries.size() + " 项 · " + formatBytes(total));
+        } else {
+            filesSummary.setText("匹配 " + entries.size() + " / " + allEntries.size() + " 项 · " + formatBytes(total));
+        }
+
+        if (allEntries.isEmpty()) {
+            LinearLayout card = KkUi.plainCard(this);
+            card.setPadding(dp(14), dp(20), dp(14), dp(20));
+            LinearLayout inner = KkUi.column(this);
+            inner.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 42, 13);
+            inner.addView(badge, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            TextView title = KkUi.text(this, "这里还没有文件", 14, KkUi.TEXT, true);
+            LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
+            tlp.topMargin = dp(9);
+            title.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(title, tlp);
+            TextView sub = KkUi.text(this, "在对话中让 AI 生成文件，或点上方「新建文件夹」整理工作区", 11.8f, KkUi.TEXT_DIM, false);
+            LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
+            slp.topMargin = dp(4);
+            sub.setGravity(Gravity.CENTER_HORIZONTAL);
+            inner.addView(sub, slp);
+            card.addView(inner, KkUi.lpMatchWrap());
+            filesList.addView(card);
+            return;
+        }
 
         if (entries.isEmpty()) {
             LinearLayout card = KkUi.plainCard(this);
-            card.setPadding(dp(20), dp(30), dp(20), dp(30));
+            card.setPadding(dp(12), dp(14), dp(12), dp(14));
             LinearLayout inner = KkUi.column(this);
             inner.setGravity(Gravity.CENTER_HORIZONTAL);
-            FrameLayout badge = KkUi.iconBadge(this, KkIconView.FOLDER, KkUi.ACCENT_SOFT, KkUi.ACCENT, 54, 18);
-            inner.addView(badge, new LinearLayout.LayoutParams(dp(54), dp(54)));
-            TextView title = KkUi.text(this, "这里还没有文件", 15, KkUi.TEXT, true);
-            LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-            tlp.topMargin = dp(14);
+            TextView title = KkUi.text(this, "没有匹配「" + filesQuery + "」的文件", 13.2f, KkUi.TEXT, true);
             title.setGravity(Gravity.CENTER_HORIZONTAL);
-            inner.addView(title, tlp);
-            TextView sub = KkUi.text(this, "在对话中让 AI 生成文件，或点上方「新建文件夹」整理工作区", 12.5f, KkUi.TEXT_DIM, false);
+            inner.addView(title);
+            TextView sub = KkUi.text(this, "可清空搜索词，或切换上方目录继续查找", 11.8f, KkUi.TEXT_DIM, false);
             LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-            slp.topMargin = dp(6);
+            slp.topMargin = dp(4);
             sub.setGravity(Gravity.CENTER_HORIZONTAL);
             inner.addView(sub, slp);
             card.addView(inner, KkUi.lpMatchWrap());
@@ -2955,13 +3166,18 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> {
                 if (f.isDirectory()) {
                     filesStack.add(f);
+                    clearFilesQuery();
                     loadFiles();
                 } else {
                     showFileDialog(f);
                 }
             });
+            row.setOnLongClickListener(v -> {
+                showFileManageDialog(f);
+                return true;
+            });
             card.addView(row);
-            if (i < entries.size() - 1) KkUi.addDivider(this, card, 62);
+            if (i < entries.size() - 1) KkUi.addDivider(this, card, 54);
         }
         filesList.addView(card);
     }
@@ -2971,7 +3187,7 @@ public class MainActivity extends Activity {
         row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        row.setPadding(dp(12), dp(7.5f), dp(12), dp(7.5f));
 
         int icon, bg, fg;
         if (f.isDirectory()) {
@@ -2990,30 +3206,30 @@ public class MainActivity extends Activity {
                 icon = KkIconView.FILE; bg = KkUi.SURFACE_TINT; fg = KkUi.TEXT_SUB;
             }
         }
-        FrameLayout badge = KkUi.iconBadge(this, icon, bg, fg, 36, 11);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        blp.rightMargin = dp(12);
+        FrameLayout badge = KkUi.iconBadge(this, icon, bg, fg, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        blp.rightMargin = dp(10);
         row.addView(badge, blp);
 
         LinearLayout texts = KkUi.column(this);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView name = KkUi.text(this, f.getName(), 14, KkUi.TEXT, true);
+        TextView name = KkUi.text(this, f.getName(), 13, KkUi.TEXT, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         texts.addView(name);
         String sub = f.isDirectory()
                 ? "文件夹 · " + formatDateShort(f.lastModified())
                 : formatBytes(f.length()) + " · " + formatDateShort(f.lastModified());
-        TextView subTv = KkUi.text(this, sub, 11.5f, KkUi.TEXT_DIM, false);
+        TextView subTv = KkUi.text(this, sub, 10.8f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(3);
+        slp.topMargin = dp(2);
         texts.addView(subTv, slp);
         row.addView(texts);
 
         if (f.isDirectory()) {
             KkIconView chev = new KkIconView(this, KkIconView.CHEVRON_RIGHT, 0xFFB2BAC8);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(18), dp(18));
-            clp.leftMargin = dp(4);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(16), dp(16));
+            clp.leftMargin = dp(2);
             row.addView(chev, clp);
         }
         return row;
@@ -3096,21 +3312,156 @@ public class MainActivity extends Activity {
     }
 
     private void showFileDialog(final File f) {
+        showFileManageDialog(f);
+    }
+
+    /** 文件/文件夹管理菜单：预览、导出、复制路径、重命名、删除（长按或点按文件均进入）。 */
+    private void showFileManageDialog(final File f) {
         if (f == null || !f.exists()) return;
-        final boolean text = isTextExt(fileExt(f.getName())) && f.length() <= 256 * 1024;
-        boolean previewable = text && f.length() <= 64 * 1024;
-        String info = "大小：" + formatBytes(f.length()) + "\n修改时间：" + formatDateShort(f.lastModified())
-                + "\n路径：" + f.getAbsolutePath();
-        if (previewable) {
-            KkDialog.show(this, f.getName(), info,
-                    "预览文本", () -> previewTextFile(f),
-                    "导出到下载", () -> exportFileToDownloads(f),
-                    "复制路径", () -> copyPlainText("文件路径", f.getAbsolutePath()));
-        } else {
-            KkDialog.show(this, f.getName(), info,
-                    "导出到下载/KKGo", () -> exportFileToDownloads(f),
-                    "复制路径", () -> copyPlainText("文件路径", f.getAbsolutePath()),
-                    "关闭", null);
+        final boolean isDir = f.isDirectory();
+        String ext = fileExt(f.getName());
+        final boolean textPreview = !isDir && isTextExt(ext) && f.length() <= 64 * 1024;
+        final boolean imagePreview = !isDir && isRasterImageExt(ext) && f.length() <= 24L * 1024 * 1024;
+        String info = (isDir ? "文件夹" : "大小：" + formatBytes(f.length()))
+                + " · 修改于 " + formatDateShort(f.lastModified())
+                + "\n路径：" + f.getAbsolutePath()
+                + (isDir ? "\n点击可打开此文件夹，长按可重命名或删除" : "\n点击可打开文件菜单，长按也可呼出");
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        if (isDir) {
+            labels.add("打开文件夹");
+            actions.add(() -> {
+                filesStack.add(f);
+                clearFilesQuery();
+                loadFiles();
+            });
+        } else if (textPreview) {
+            labels.add("预览文本");
+            actions.add(() -> previewTextFile(f));
+        } else if (imagePreview) {
+            labels.add("预览图片");
+            actions.add(() -> previewImageFile(f));
+        }
+        if (!isDir) {
+            labels.add("导出到 下载/KKGo");
+            actions.add(() -> exportFileToDownloads(f));
+        }
+        labels.add("复制路径");
+        actions.add(() -> copyPlainText("文件路径", f.getAbsolutePath()));
+        labels.add("重命名");
+        actions.add(() -> promptRenameFile(f));
+        labels.add("删除");
+        actions.add(() -> confirmDeleteFile(f));
+        KkDialog.showMenu(this, f.getName(), info,
+                labels.toArray(new String[0]), actions.toArray(new Runnable[0]), labels.size() - 1);
+    }
+
+    private static boolean isRasterImageExt(String ext) {
+        return ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg")
+                || ext.equals("webp") || ext.equals("bmp") || ext.equals("gif");
+    }
+
+    private void previewImageFile(final File f) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                toast("无法识别这张图片的格式");
+                return;
+            }
+            int sample = 1;
+            while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            if (bmp == null) {
+                toast("图片解码失败，可能文件已损坏");
+                return;
+            }
+            KkDialog.showImage(this, f.getName(),
+                    bounds.outWidth + " × " + bounds.outHeight + " · " + formatBytes(f.length()), bmp);
+        } catch (Exception e) {
+            toast("无法预览图片：" + shortErr(e));
+        }
+    }
+
+    private void promptRenameFile(final File f) {
+        if (f == null || !f.exists()) return;
+        String oldName = f.getName();
+        KkDialog.prompt(this, "重命名", "重命名「" + oldName + "」", oldName, "新名称", "保存", input -> {
+            String n = input == null ? "" : input.trim();
+            if (n.isEmpty()) {
+                toast("名称不能为空");
+                return;
+            }
+            if (n.equals(oldName)) return;
+            if (n.contains("/") || n.contains("\\") || n.equals(".") || n.equals("..") || n.startsWith(".")) {
+                toast("名称不能包含 / 或 \\，也不能以 . 开头");
+                return;
+            }
+            File parent = f.getParentFile();
+            if (parent == null) {
+                toast("无法获取上级目录");
+                return;
+            }
+            File target = new File(parent, n);
+            if (target.exists()) {
+                toast("同目录下已存在同名文件或文件夹");
+                return;
+            }
+            try {
+                File root = filesStack.isEmpty() ? null : filesStack.get(filesStack.size() - 1);
+                if (root != null && !f.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator)) {
+                    toast("只能重命名当前目录内的项目");
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+            if (f.renameTo(target)) {
+                toast("已重命名为 " + n);
+                loadFiles();
+            } else {
+                toast("重命名失败，请检查文件是否被占用或存储权限");
+            }
+        });
+    }
+
+    private void confirmDeleteFile(final File f) {
+        if (f == null || !f.exists()) return;
+        final boolean isDir = f.isDirectory();
+        KkDialog.show(this, "删除「" + f.getName() + "」？",
+                isDir ? "将递归删除该文件夹及内部所有内容，删除后无法恢复。"
+                        : "将删除该文件，删除后无法恢复。",
+                "删除", () -> {
+                    File root = filesStack.isEmpty() ? null : filesStack.get(filesStack.size() - 1);
+                    boolean ok = deleteRecursivelyGuarded(f, root);
+                    toast(ok ? "已删除" : "删除失败：文件可能被占用或没有权限");
+                    loadFiles();
+                },
+                "取消", null, null, null);
+    }
+
+    /** 只允许删除当前浏览根目录内部的项目，避免符号链接或异常路径误删外部数据。 */
+    private boolean deleteRecursivelyGuarded(File f, File root) {
+        if (f == null || !f.exists()) return false;
+        try {
+            if (root != null) {
+                String rootPath = root.getCanonicalPath();
+                String targetPath = f.getCanonicalPath();
+                if (!targetPath.startsWith(rootPath + File.separator)) return false;
+            }
+            if (f.isDirectory()) {
+                File[] children = f.listFiles();
+                if (children != null) {
+                    for (File c : children) {
+                        if (!deleteRecursivelyGuarded(c, root)) return false;
+                    }
+                }
+            }
+            return f.delete();
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -3174,25 +3525,25 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(20), dp(18), dp(20), dp(30));
+        col.setPadding(dp(12), dp(10), dp(12), dp(22));
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         col.addView(KkUi.pageHeader(this, "设置", "运行模式、软件更新与界面偏好"), KkUi.lpMatchWrap());
 
         // 运行模式
-        addSectionLabel(col, "运行模式", 16);
+        addSectionLabel(col, "运行模式", 11);
         LinearLayout modeRow = KkUi.row(this);
         settingsModeLocal = buildSettingsModeCard(true);
         modeRow.addView(settingsModeLocal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         settingsModeRemote = buildSettingsModeCard(false);
         LinearLayout.LayoutParams smlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        smlp.leftMargin = dp(10);
+        smlp.leftMargin = dp(8);
         modeRow.addView(settingsModeRemote, smlp);
         col.addView(modeRow, KkUi.lpMatchWrap());
 
         // 界面
-        addSectionLabel(col, "界面与体验", 22);
+        addSectionLabel(col, "界面与体验", 14);
         LinearLayout uiCard = KkUi.plainCard(this);
         uiCard.setClipToOutline(true);
 
@@ -3200,17 +3551,19 @@ public class MainActivity extends Activity {
         themeRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         themeRow.setClickable(true);
         themeRow.setFocusable(true);
-        themeRow.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout themeBadge = KkUi.iconBadge(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
-        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        tblp.rightMargin = dp(12);
+        themeRow.setPadding(dp(12), dp(8.5f), dp(12), dp(8.5f));
+        FrameLayout themeBadge = KkUi.iconBadge(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT, 30, 10);
+        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        tblp.rightMargin = dp(10);
         themeRow.addView(themeBadge, tblp);
         LinearLayout themeTexts = KkUi.column(this);
         themeTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        themeTexts.addView(KkUi.text(this, "KK Go 浅色主题", 14.5f, KkUi.TEXT, true));
-        TextView themeSub = KkUi.text(this, "强制浅色统一：与原生界面一致并阻挡 DSH 深色回流，关闭后交还 DSH 原始主题", 12, KkUi.TEXT_DIM, false);
+        themeTexts.addView(KkUi.text(this, "KK Go 浅色主题", 13.5f, KkUi.TEXT, true));
+        TextView themeSub = KkUi.text(this, "保持与原生界面一致的浅色外观，关闭后交还 DSH 原始主题", 11.5f, KkUi.TEXT_DIM, false);
+        themeSub.setMaxLines(1);
+        themeSub.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tslp = KkUi.lpMatchWrap();
-        tslp.topMargin = dp(3);
+        tslp.topMargin = dp(2);
         themeTexts.addView(themeSub, tslp);
         themeRow.addView(themeTexts);
 
@@ -3228,7 +3581,7 @@ public class MainActivity extends Activity {
         themeRow.setOnClickListener(v -> toggleWebTheme());
         uiCard.addView(themeRow);
 
-        KkUi.addDivider(this, uiCard, 64);
+        KkUi.addDivider(this, uiCard, 54);
         LinearLayout refreshUiRow = KkUi.actionRow(this, KkIconView.REFRESH, KkUi.OK_SOFT, KkUi.OK,
                 "刷新网页界面", "重新加载 DSH 页面并重新应用主题", "", true, false);
         refreshUiRow.setOnClickListener(v -> {
@@ -3245,24 +3598,24 @@ public class MainActivity extends Activity {
         col.addView(uiCard, KkUi.lpMatchWrap());
 
         // 数据与工具（2.5.0 特色功能）
-        addSectionLabel(col, "数据与工具", 22);
+        addSectionLabel(col, "数据与工具", 14);
         LinearLayout toolsCard = KkUi.plainCard(this);
         toolsCard.setClipToOutline(true);
         LinearLayout armorRow = KkUi.actionRow(this, KkIconView.SHIELD, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "破甲工坊", "14 条内置提示词 · 自定义 / 收藏 / 一键填入对话", "", true, false);
         armorRow.setOnClickListener(v -> openArmorPage());
         toolsCard.addView(armorRow);
-        KkUi.addDivider(this, toolsCard, 64);
+        KkUi.addDivider(this, toolsCard, 54);
         LinearLayout backupRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.OK_SOFT, KkUi.OK,
                 "数据与备份", "会话 / 配置 / 工作区备份与恢复 · 每日自动备份", "", true, false);
         backupRow.setOnClickListener(v -> openBackupPage());
         toolsCard.addView(backupRow);
-        KkUi.addDivider(this, toolsCard, 64);
+        KkUi.addDivider(this, toolsCard, 54);
         LinearLayout termRow = KkUi.actionRow(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "快捷终端", "在手机运行时里执行诊断与常用命令", "", true, false);
         termRow.setOnClickListener(v -> openTerminalPage());
         toolsCard.addView(termRow);
-        KkUi.addDivider(this, toolsCard, 64);
+        KkUi.addDivider(this, toolsCard, 54);
         LinearLayout diagRow = KkUi.actionRow(this, KkIconView.DIAG, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "启动诊断记录", "保留最近 5 次启动失败 / 异常退出记录", "", true, false);
         diagRow.setOnClickListener(v -> openDiagnosticsPage());
@@ -3270,7 +3623,7 @@ public class MainActivity extends Activity {
         col.addView(toolsCard, KkUi.lpMatchWrap());
 
         // 高级权限（Shizuku，自愿安装）
-        addSectionLabel(col, "高级权限", 22);
+        addSectionLabel(col, "高级权限", 14);
         LinearLayout shizukuCard = KkUi.plainCard(this);
         shizukuCard.setClipToOutline(true);
         LinearLayout shizukuRow = KkUi.actionRow(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
@@ -3282,7 +3635,7 @@ public class MainActivity extends Activity {
         col.addView(shizukuCard, KkUi.lpMatchWrap());
 
         // 局域网共享（借鉴 DSHA 的局域网访问能力）
-        addSectionLabel(col, "互联与共享", 22);
+        addSectionLabel(col, "互联与共享", 14);
         LinearLayout lanCard = KkUi.plainCard(this);
         lanCard.setClipToOutline(true);
 
@@ -3290,17 +3643,19 @@ public class MainActivity extends Activity {
         lanRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         lanRow.setClickable(true);
         lanRow.setFocusable(true);
-        lanRow.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout lanBadge = KkUi.iconBadge(this, KkIconView.LAN, KkUi.ACCENT_SOFT, KkUi.ACCENT, 36, 12);
-        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        lblp.rightMargin = dp(12);
+        lanRow.setPadding(dp(12), dp(8.5f), dp(12), dp(8.5f));
+        FrameLayout lanBadge = KkUi.iconBadge(this, KkIconView.LAN, KkUi.ACCENT_SOFT, KkUi.ACCENT, 30, 10);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        lblp.rightMargin = dp(10);
         lanRow.addView(lanBadge, lblp);
         LinearLayout lanTexts = KkUi.column(this);
         lanTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        lanTexts.addView(KkUi.text(this, "局域网共享", 14.5f, KkUi.TEXT, true));
-        settingsLanState = KkUi.text(this, "已关闭 · 仅手机本机可访问", 12, KkUi.TEXT_DIM, false);
+        lanTexts.addView(KkUi.text(this, "局域网共享", 13.5f, KkUi.TEXT, true));
+        settingsLanState = KkUi.text(this, "已关闭 · 仅手机本机可访问", 11.5f, KkUi.TEXT_DIM, false);
+        settingsLanState.setMaxLines(1);
+        settingsLanState.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lslp = KkUi.lpMatchWrap();
-        lslp.topMargin = dp(3);
+        lslp.topMargin = dp(2);
         lanTexts.addView(settingsLanState, lslp);
         lanRow.addView(lanTexts);
 
@@ -3317,7 +3672,7 @@ public class MainActivity extends Activity {
         lanRow.addView(settingsLanSwitch, lswlp);
         lanRow.setOnClickListener(v -> toggleLanShare(!LocalEngine.get(this).isLanShareEnabled()));
         lanCard.addView(lanRow);
-        KkUi.addDivider(this, lanCard, 64);
+        KkUi.addDivider(this, lanCard, 54);
 
         LinearLayout lanCopyRow = KkUi.actionRow(this, KkIconView.GLOBE, KkUi.OK_SOFT, KkUi.OK,
                 "查看局域网地址", "电脑浏览器打开，手机与电脑需在同一 Wi-Fi", "查看", true, false);
@@ -3326,7 +3681,7 @@ public class MainActivity extends Activity {
         col.addView(lanCard, KkUi.lpMatchWrap());
 
         // 软件更新
-        addSectionLabel(col, "软件更新", 22);
+        addSectionLabel(col, "软件更新", 14);
         LinearLayout updateCard = KkUi.card(this);
         LinearLayout uhead = KkUi.row(this);
         uhead.addView(KkUi.text(this, "KK Go 手机版", 15.5f, KkUi.TEXT, true),
@@ -3336,36 +3691,36 @@ public class MainActivity extends Activity {
         updateCard.addView(uhead, KkUi.lpMatchWrap());
 
         updateStatus = KkUi.text(this, "点击「检查更新」从 GitHub Release 获取最新手机版安装包；下载完成后自动校验 SHA-256 并调起系统安装器，覆盖安装不丢数据。",
-                12.5f, KkUi.TEXT_DIM, false);
-        updateStatus.setLineSpacing(dp(2), 1.08f);
+                11.8f, KkUi.TEXT_DIM, false);
+        updateStatus.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams uslp = KkUi.lpMatchWrap();
-        uslp.topMargin = dp(10);
+        uslp.topMargin = dp(8);
         updateCard.addView(updateStatus, uslp);
 
         LinearLayout urow = KkUi.row(this);
         LinearLayout.LayoutParams urlp = KkUi.lpMatchWrap();
-        urlp.topMargin = dp(13);
+        urlp.topMargin = dp(10);
         updateCard.addView(urow, urlp);
         updateCheckBtn = KkUi.softButton(this, "检查更新");
         updateCheckBtn.setOnClickListener(v -> checkForUpdates(true));
-        urow.addView(updateCheckBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        urow.addView(updateCheckBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         updateInstallBtn = KkUi.primaryButton(this, "下载并安装");
         updateInstallBtn.setEnabled(false);
         updateInstallBtn.setAlpha(0.45f);
         updateInstallBtn.setOnClickListener(v -> startUpdateFlow());
-        LinearLayout.LayoutParams uilp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        uilp.leftMargin = dp(10);
+        LinearLayout.LayoutParams uilp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        uilp.leftMargin = dp(8);
         urow.addView(updateInstallBtn, uilp);
 
-        TextView updateFoot = KkUi.text(this, "更新通道：GitHub Release · 自动 SHA-256 校验 · 覆盖安装不丢数据", 11.5f, KkUi.TEXT_DIM, false);
+        TextView updateFoot = KkUi.text(this, "更新通道：GitHub Release · 自动 SHA-256 校验 · 覆盖安装不丢数据", 10.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams uflp = KkUi.lpMatchWrap();
-        uflp.topMargin = dp(10);
+        uflp.topMargin = dp(8);
         updateCard.addView(updateFoot, uflp);
         col.addView(updateCard, KkUi.lpMatchWrap());
 
         // 权限与存储
-        addSectionLabel(col, "权限与存储", 22);
+        addSectionLabel(col, "权限与存储", 14);
         LinearLayout permCard = KkUi.plainCard(this);
         permCard.setClipToOutline(true);
 
@@ -3373,60 +3728,62 @@ public class MainActivity extends Activity {
                 "所有文件访问", "授权后可直接读写手机共享存储", "去授权", false, false);
         accessRow.setOnClickListener(v -> requestAllFilesAccess());
         permCard.addView(accessRow);
-        KkUi.addDivider(this, permCard, 64);
+        KkUi.addDivider(this, permCard, 54);
 
         LinearLayout batteryRow = KkUi.actionRow(this, KkIconView.BATTERY, KkUi.OK_SOFT, KkUi.OK,
                 "后台保活", "设为无限制，锁屏后引擎不被冻结", "去设置", false, false);
         batteryRow.setOnClickListener(v -> showBatteryKeepAliveDialog());
         permCard.addView(batteryRow);
-        KkUi.addDivider(this, permCard, 64);
+        KkUi.addDivider(this, permCard, 54);
 
         LinearLayout storageRow = KkUi.row(this);
-        storageRow.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout storageBadge = KkUi.iconBadge(this, KkIconView.STORAGE, KkUi.AMBER_SOFT, KkUi.AMBER, 36, 12);
-        LinearLayout.LayoutParams sbBlp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        sbBlp.rightMargin = dp(12);
+        storageRow.setPadding(dp(12), dp(8.5f), dp(12), dp(8.5f));
+        FrameLayout storageBadge = KkUi.iconBadge(this, KkIconView.STORAGE, KkUi.AMBER_SOFT, KkUi.AMBER, 30, 10);
+        LinearLayout.LayoutParams sbBlp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        sbBlp.rightMargin = dp(10);
         storageRow.addView(storageBadge, sbBlp);
         LinearLayout storageTexts = KkUi.column(this);
         storageTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        storageTexts.addView(KkUi.text(this, "存储占用", 14.5f, KkUi.TEXT, true));
-        settingsStorageSummary = KkUi.text(this, "正在统计运行时占用与可用空间…", 12, KkUi.TEXT_DIM, false);
+        storageTexts.addView(KkUi.text(this, "存储占用", 13.5f, KkUi.TEXT, true));
+        settingsStorageSummary = KkUi.text(this, "正在统计运行时占用与可用空间…", 11.5f, KkUi.TEXT_DIM, false);
+        settingsStorageSummary.setSingleLine(true);
+        settingsStorageSummary.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sslp = KkUi.lpMatchWrap();
-        sslp.topMargin = dp(3);
+        sslp.topMargin = dp(2);
         storageTexts.addView(settingsStorageSummary, sslp);
         storageRow.addView(storageTexts);
         permCard.addView(storageRow);
         col.addView(permCard, KkUi.lpMatchWrap());
 
         // 关于
-        addSectionLabel(col, "关于 KK Go", 22);
+        addSectionLabel(col, "关于 KK Go", 14);
         LinearLayout aboutCard = KkUi.card(this);
         LinearLayout brandRow = KkUi.row(this);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        logoLp.rightMargin = dp(12);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        logoLp.rightMargin = dp(10);
         brandRow.addView(logo, logoLp);
         LinearLayout aboutTexts = KkUi.column(this);
         aboutTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        aboutTexts.addView(KkUi.text(this, "KK Go 手机版", 16, KkUi.TEXT, true));
-        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build " + APP_VERSION_CODE + " · schvinkk", 11.5f, KkUi.TEXT_DIM, false);
+        aboutTexts.addView(KkUi.text(this, "KK Go 手机版", 15, KkUi.TEXT, true));
+        TextView verSub = KkUi.text(this, "v" + APP_VERSION + " · Build " + APP_VERSION_CODE + " · schvinkk", 10.8f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams vslp = KkUi.lpMatchWrap();
-        vslp.topMargin = dp(3);
+        vslp.topMargin = dp(2);
         aboutTexts.addView(verSub, vslp);
         brandRow.addView(aboutTexts);
         aboutCard.addView(brandRow);
 
         TextView aboutDesc = KkUi.text(this, "把完整的 DeepSeek Harness 放进手机：内置 Ubuntu 24.04、Node.js 24 与 DSH 内核，离线也能直接运行；也可以连接电脑端 KK Go 共享算力与插件。",
-                12.5f, KkUi.TEXT_SUB, false);
-        aboutDesc.setLineSpacing(dp(2), 1.08f);
+                11.8f, KkUi.TEXT_SUB, false);
+        aboutDesc.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams adlp = KkUi.lpMatchWrap();
-        adlp.topMargin = dp(12);
+        adlp.topMargin = dp(9);
         aboutCard.addView(aboutDesc, adlp);
 
         LinearLayout kv1 = KkUi.infoRow(this, "DSH 内核", KkUi.valueText(this, LocalEngine.get(this).getDshVersion()));
         LinearLayout.LayoutParams kv1lp = KkUi.lpMatchWrap();
-        kv1lp.topMargin = dp(8);
+        kv1lp.topMargin = dp(5);
         aboutCard.addView(kv1, kv1lp);
         aboutCard.addView(KkUi.infoRow(this, "Node.js / Python",
                 KkUi.valueText(this, LocalEngine.NODE_VERSION + " / 3.12")));
@@ -3434,22 +3791,22 @@ public class MainActivity extends Activity {
 
         LinearLayout aboutBtns = KkUi.row(this);
         LinearLayout.LayoutParams ablp = KkUi.lpMatchWrap();
-        ablp.topMargin = dp(13);
+        ablp.topMargin = dp(10);
         aboutCard.addView(aboutBtns, ablp);
         TextView releaseBtn = KkUi.outlineButton(this, "打开发布页");
         releaseBtn.setOnClickListener(v -> openReleasePage());
-        aboutBtns.addView(releaseBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        aboutBtns.addView(releaseBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
         TextView diagBtn = KkUi.tonalButton(this, "复制诊断信息");
         diagBtn.setOnClickListener(v -> copyDiagnostics());
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        dlp.leftMargin = dp(10);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        dlp.leftMargin = dp(8);
         aboutBtns.addView(diagBtn, dlp);
         col.addView(aboutCard, KkUi.lpMatchWrap());
 
-        TextView foot = KkUi.text(this, "KK Go，为你开工 · schvinkk", 11, KkUi.TEXT_DIM, false);
+        TextView foot = KkUi.text(this, "KK Go，为你开工 · schvinkk", 10.5f, KkUi.TEXT_DIM, false);
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams flp = KkUi.lpMatchWrap();
-        flp.topMargin = dp(20);
+        flp.topMargin = dp(14);
         col.addView(foot, flp);
 
         applyThemeSwitchUi();
@@ -3460,19 +3817,19 @@ public class MainActivity extends Activity {
         LinearLayout card = KkUi.column(this);
         card.setClickable(true);
         card.setFocusable(true);
-        card.setMinimumHeight(dp(94));
-        card.setPadding(dp(13), dp(13), dp(13), dp(13));
+        card.setMinimumHeight(dp(68));
+        card.setPadding(dp(10), dp(9), dp(10), dp(9));
         LinearLayout top = KkUi.row(this);
         KkIconView icon = new KkIconView(this, local ? KkIconView.DEVICE : KkIconView.CPU, KkUi.TEXT_DIM);
-        top.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        top.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
         card.addView(top);
-        TextView title = KkUi.text(this, local ? "本机运行" : "连接电脑", 14.5f, KkUi.TEXT_SUB, true);
+        TextView title = KkUi.text(this, local ? "本机运行" : "连接电脑", 13, KkUi.TEXT_SUB, true);
         LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-        tlp.topMargin = dp(9);
+        tlp.topMargin = dp(5);
         card.addView(title, tlp);
-        TextView sub = KkUi.text(this, local ? "手机内置引擎 · 离线可用" : "局域网 / 组网连接电脑", 11, KkUi.TEXT_DIM, false);
+        TextView sub = KkUi.text(this, local ? "手机内置引擎 · 离线可用" : "局域网 / 组网连接电脑", 10.3f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
-        slp.topMargin = dp(3);
+        slp.topMargin = dp(2);
         card.addView(sub, slp);
         card.setOnClickListener(v -> switchMode(local ? MODE_LOCAL : MODE_REMOTE));
         if (local) {
@@ -3496,9 +3853,9 @@ public class MainActivity extends Activity {
 
     private void styleSettingsModeCard(LinearLayout card, KkIconView icon, TextView title, TextView sub, boolean active) {
         if (card == null) return;
-        card.setBackground(KkUi.round(this, active ? KkUi.SURFACE : KkUi.SURFACE_SOFT, 16,
-                active ? KkUi.ACCENT : KkUi.STROKE, active ? 1.5f : 1));
-        card.setElevation(active ? dp(1) : 0);
+        card.setBackground(KkUi.round(this, active ? KkUi.SURFACE : KkUi.SURFACE_SOFT, 12,
+                active ? KkUi.ACCENT : KkUi.STROKE, 1));
+        card.setElevation(active ? dp(0.5f) : 0);
         if (icon != null) icon.setIconColor(active ? KkUi.ACCENT : KkUi.TEXT_DIM);
         if (title != null) title.setTextColor(active ? KkUi.ACCENT_DEEP : KkUi.TEXT_SUB);
         if (sub != null) sub.setTextColor(active ? KkUi.TEXT_SUB : KkUi.TEXT_DIM);
@@ -3645,20 +4002,20 @@ public class MainActivity extends Activity {
 
         LinearLayout header = KkUi.row(this);
         header.setBackgroundColor(KkUi.SURFACE);
-        header.setPadding(dp(10), 0, dp(14), 0);
+        header.setPadding(dp(8), 0, dp(12), 0);
         FrameLayout back = barIconButton(KkIconView.CHEVRON_LEFT, "返回", this::closeSubPage);
-        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        subPageTitle = KkUi.text(this, "", 17, KkUi.TEXT, true);
+        header.addView(back, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        subPageTitle = KkUi.text(this, "", 15, KkUi.TEXT, true);
         subPageTitle.setSingleLine(true);
         subPageTitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(4);
+        tlp.leftMargin = dp(3);
         header.addView(subPageTitle, tlp);
-        col.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        col.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
 
         View line = new View(this);
         line.setBackgroundColor(0xFFEEF1F6);
-        col.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
+        col.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f))));
 
         subPageScroll = new ScrollView(this);
         subPageScroll.setBackgroundColor(BG);
@@ -3669,7 +4026,7 @@ public class MainActivity extends Activity {
 
         subPageBottom = new FrameLayout(this);
         subPageBottom.setBackgroundColor(KkUi.SURFACE);
-        subPageBottom.setElevation(dp(8));
+        subPageBottom.setElevation(dp(5));
         subPageBottom.setVisibility(View.GONE);
         col.addView(subPageBottom, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -3753,7 +4110,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout pageColumn() {
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(20), dp(16), dp(20), dp(30));
+        col.setPadding(dp(12), dp(10), dp(12), dp(22));
         return col;
     }
 
@@ -3764,48 +4121,48 @@ public class MainActivity extends Activity {
     private void openBackupPage() {
         LinearLayout col = pageColumn();
 
-        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
-        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
-        hero.addView(KkUi.text(this, "留一份随时可退的底", 15.5f, KkUi.TEXT, true));
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 12);
+        hero.setPadding(dp(12), dp(10), dp(12), dp(10));
+        hero.addView(KkUi.text(this, "留一份随时可退的底", 15, KkUi.TEXT, true));
         TextView heroSub = KkUi.text(this,
                 "备份为无密码 .tar.gz，自动排除 API Key、登录凭据、缓存、node_modules 与符号链接。\n会话数据建议停止引擎后备份，一致性最好；文件保存在应用内，卸载会清除，重要备份请导出到「下载/KKGo」。",
-                12.3f, KkUi.TEXT_SUB, false);
-        heroSub.setLineSpacing(dp(2), 1.08f);
+                11.6f, KkUi.TEXT_SUB, false);
+        heroSub.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
-        hslp.topMargin = dp(6);
+        hslp.topMargin = dp(4);
         hero.addView(heroSub, hslp);
         col.addView(hero, KkUi.lpMatchWrap());
 
-        backupProgressPanel = KkUi.softPanel(this, KkUi.ACCENT_SOFT, 14);
-        backupProgressPanel.setPadding(dp(14), dp(12), dp(14), dp(12));
+        backupProgressPanel = KkUi.softPanel(this, KkUi.ACCENT_SOFT, 10);
+        backupProgressPanel.setPadding(dp(11), dp(9), dp(11), dp(9));
         backupProgressPanel.setVisibility(View.GONE);
         backupProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         backupProgressBar.setIndeterminate(true);
         backupProgressBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(KkUi.ACCENT));
         backupProgressBar.setBackground(KkUi.round(this, 0xFFDCE9FF, 99));
         backupProgressPanel.addView(backupProgressBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(5)));
-        backupProgressText = KkUi.text(this, "正在备份…", 12.5f, KkUi.ACCENT_DEEP, true);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
+        backupProgressText = KkUi.text(this, "正在备份…", 11.8f, KkUi.ACCENT_DEEP, true);
         LinearLayout.LayoutParams bptlp = KkUi.lpMatchWrap();
-        bptlp.topMargin = dp(9);
+        bptlp.topMargin = dp(7);
         backupProgressPanel.addView(backupProgressText, bptlp);
         LinearLayout.LayoutParams bpplp = KkUi.lpMatchWrap();
-        bpplp.topMargin = dp(12);
+        bpplp.topMargin = dp(8);
         col.addView(backupProgressPanel, bpplp);
 
-        addSectionLabel(col, "新建备份", 20);
+        addSectionLabel(col, "新建备份", 14);
         LinearLayout createCard = KkUi.plainCard(this);
         createCard.setClipToOutline(true);
         LinearLayout fullRow = KkUi.actionRow(this, KkIconView.BACKUP, KkUi.ACCENT_SOFT, KkUi.ACCENT,
                 "完整备份", "会话与配置 + 工作区与文档", "", true, false);
         fullRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_FULL));
         createCard.addView(fullRow);
-        KkUi.addDivider(this, createCard, 64);
+        KkUi.addDivider(this, createCard, 54);
         LinearLayout dshRow = KkUi.actionRow(this, KkIconView.CHAT, KkUi.OK_SOFT, KkUi.OK,
                 "仅会话与配置", "DSH 会话、设置与插件配置（自动备份同款）", "", true, false);
         dshRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_DSH));
         createCard.addView(dshRow);
-        KkUi.addDivider(this, createCard, 64);
+        KkUi.addDivider(this, createCard, 54);
         LinearLayout workRow = KkUi.actionRow(this, KkIconView.FOLDER, KkUi.AMBER_SOFT, KkUi.AMBER,
                 "仅工作区与文档", "workspace 与 Documents 目录", "", true, false);
         workRow.setOnClickListener(v -> startCreateBackup(BackupManager.SCOPE_WORKSPACE));
@@ -3814,8 +4171,8 @@ public class MainActivity extends Activity {
 
         LinearLayout listHead = KkUi.row(this);
         LinearLayout.LayoutParams lhlp = KkUi.lpMatchWrap();
-        lhlp.topMargin = dp(20);
-        lhlp.bottomMargin = dp(9);
+        lhlp.topMargin = dp(14);
+        lhlp.bottomMargin = dp(6);
         TextView listLabel = KkUi.sectionLabel(this, "已有备份");
         listLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         listHead.addView(listLabel);
@@ -3829,22 +4186,22 @@ public class MainActivity extends Activity {
         backupListCard = KkUi.column(this);
         col.addView(backupListCard, KkUi.lpMatchWrap());
 
-        addSectionLabel(col, "自动备份", 20);
+        addSectionLabel(col, "自动备份", 14);
         LinearLayout autoCard = KkUi.plainCard(this);
         autoCard.setClipToOutline(true);
         LinearLayout autoRow = KkUi.row(this);
         autoRow.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 0), 0x0F000000));
         autoRow.setClickable(true);
         autoRow.setFocusable(true);
-        autoRow.setPadding(dp(16), dp(13), dp(16), dp(13));
-        FrameLayout autoBadge = KkUi.iconBadge(this, KkIconView.CLOCK, KkUi.OK_SOFT, KkUi.OK, 36, 12);
-        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        ablp.rightMargin = dp(12);
+        autoRow.setPadding(dp(12), dp(8.5f), dp(12), dp(8.5f));
+        FrameLayout autoBadge = KkUi.iconBadge(this, KkIconView.CLOCK, KkUi.OK_SOFT, KkUi.OK, 30, 10);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        ablp.rightMargin = dp(10);
         autoRow.addView(autoBadge, ablp);
         LinearLayout autoTexts = KkUi.column(this);
         autoTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        autoTexts.addView(KkUi.text(this, "每日自动备份", 14.5f, KkUi.TEXT, true));
-        autoTexts.addView(KkUi.text(this, "每日自动备份会话与配置，保留最近 3 份", 12, KkUi.TEXT_DIM, false));
+        autoTexts.addView(KkUi.text(this, "每日自动备份", 13.5f, KkUi.TEXT, true));
+        autoTexts.addView(KkUi.text(this, "每日自动备份会话与配置，保留最近 3 份", 11.5f, KkUi.TEXT_DIM, false));
         autoRow.addView(autoTexts);
 
         backupAutoSwitch = new FrameLayout(this);
@@ -3860,12 +4217,13 @@ public class MainActivity extends Activity {
         autoRow.addView(backupAutoSwitch, baslp);
         autoRow.setOnClickListener(v -> toggleAutoBackup(!BackupManager.isAutoEnabled(this)));
         autoCard.addView(autoRow);
-        KkUi.addDivider(this, autoCard, 64);
+        KkUi.addDivider(this, autoCard, 54);
         TextView autoNote = KkUi.text(this,
                 "自动备份在引擎停止后的空闲时间于后台执行，不打断对话；每天最多一次。空间不足或引擎正在安装时会自动跳过，下次再补上。",
                 11.8f, KkUi.TEXT_DIM, false);
-        autoNote.setLineSpacing(dp(2), 1.08f);
-        autoNote.setPadding(dp(16), dp(10), dp(16), dp(13));
+        autoNote.setLineSpacing(dp(1.5f), 1.06f);
+        autoNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.3f);
+        autoNote.setPadding(dp(12), dp(8), dp(12), dp(10));
         autoCard.addView(autoNote);
         col.addView(autoCard, KkUi.lpMatchWrap());
 
@@ -3884,12 +4242,12 @@ public class MainActivity extends Activity {
             list = new ArrayList<>();
         }
         if (list.isEmpty()) {
-            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 18);
-            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1));
-            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
-            empty.addView(KkUi.text(this, "还没有备份", 14, KkUi.TEXT_SUB, true));
+            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 12);
+            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 12, KkUi.STROKE, 1));
+            empty.setPadding(dp(12), dp(14), dp(12), dp(14));
+            empty.addView(KkUi.text(this, "还没有备份", 13.5f, KkUi.TEXT_SUB, true));
             TextView es = KkUi.text(this, "点上方任意范围即可创建第一份备份；重要数据建议同时导出到下载目录长期保存。",
-                    12, KkUi.TEXT_DIM, false);
+                    11.8f, KkUi.TEXT_DIM, false);
             es.setLineSpacing(dp(2), 1.08f);
             LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
             eslp.topMargin = dp(5);
@@ -3907,10 +4265,10 @@ public class MainActivity extends Activity {
                     b.auto ? KkUi.OK_SOFT : KkUi.ACCENT_SOFT,
                     b.auto ? KkUi.OK : KkUi.ACCENT,
                     title, sub, "", true, false);
-            row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 16, KkUi.STROKE, 1), 0x0F000000));
+            row.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 12, KkUi.STROKE, 1), 0x0F000000));
             row.setOnClickListener(v -> showBackupActions(b));
             LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
-            if (i > 0) rlp.topMargin = dp(8);
+            if (i > 0) rlp.topMargin = dp(6);
             backupListCard.addView(row, rlp);
         }
     }
@@ -4210,33 +4568,35 @@ public class MainActivity extends Activity {
 
         LinearLayout envCard = KkUi.card(this);
         LinearLayout envRow = KkUi.row(this);
-        FrameLayout envBadge = KkUi.iconBadge(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER, 38, 12);
-        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        eblp.rightMargin = dp(12);
+        FrameLayout envBadge = KkUi.iconBadge(this, KkIconView.TERMINAL, KkUi.AMBER_SOFT, KkUi.AMBER, 30, 10);
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        eblp.rightMargin = dp(10);
         envRow.addView(envBadge, eblp);
         LinearLayout envTexts = KkUi.column(this);
         envTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        envTexts.addView(KkUi.text(this, "手机内置运行时", 14.5f, KkUi.TEXT, true));
+        envTexts.addView(KkUi.text(this, "手机内置运行时", 13.5f, KkUi.TEXT, true));
         TextView envSub = KkUi.text(this,
                 "DSH " + eng.getDshVersion() + " · Node " + LocalEngine.NODE_VERSION
                         + " · Python " + eng.getPythonVersion() + " · " + (eng.isExtracted() ? "已安装" : "未安装"),
-                11.8f, eng.isExtracted() ? KkUi.TEXT_DIM : KkUi.AMBER, false);
+                11.2f, eng.isExtracted() ? KkUi.TEXT_DIM : KkUi.AMBER, false);
+        envSub.setSingleLine(true);
+        envSub.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
-        eslp.topMargin = dp(3);
+        eslp.topMargin = dp(2);
         envTexts.addView(envSub, eslp);
         envRow.addView(envTexts);
         envCard.addView(envRow);
         if (!eng.isExtracted()) {
             TextView warn = KkUi.text(this, "运行时尚未安装：请先到「引擎」页启动一次本机引擎，完成约 1.6 GB 的解压后再使用终端。",
-                    12, KkUi.AMBER, false);
-            warn.setLineSpacing(dp(2), 1.06f);
+                    11.5f, KkUi.AMBER, false);
+            warn.setLineSpacing(dp(1.5f), 1.05f);
             LinearLayout.LayoutParams wlp = KkUi.lpMatchWrap();
-            wlp.topMargin = dp(10);
+            wlp.topMargin = dp(7);
             envCard.addView(warn, wlp);
         }
         col.addView(envCard, KkUi.lpMatchWrap());
 
-        addSectionLabel(col, "快捷命令", 18);
+        addSectionLabel(col, "快捷命令", 14);
         final String[][] quick = new String[][]{
                 {"系统信息", "cat /etc/os-release | head -n 4; echo; uname -a", String.valueOf(KkIconView.INFO)},
                 {"版本组件", "node -v; python3 --version; pnpm -v 2>/dev/null || true", String.valueOf(KkIconView.CPU)},
@@ -4250,24 +4610,24 @@ public class MainActivity extends Activity {
             for (int c = 0; c < 2; c++) {
                 final String[] item = quick[r * 2 + c];
                 LinearLayout btn = KkUi.iconTextButton(this, Integer.parseInt(item[2]), item[0],
-                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 13, 42);
+                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 10, 36);
                 btn.setOnClickListener(v -> {
                     if (terminalInput != null) terminalInput.setText(item[1]);
                     runTerminalCommand(item[1]);
                 });
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-                if (c == 1) blp.leftMargin = dp(8);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+                if (c == 1) blp.leftMargin = dp(7);
                 qrow.addView(btn, blp);
             }
             LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
-            if (r > 0) qlp.topMargin = dp(8);
+            if (r > 0) qlp.topMargin = dp(6);
             col.addView(qrow, qlp);
         }
 
         LinearLayout outHead = KkUi.row(this);
         LinearLayout.LayoutParams ohlp = KkUi.lpMatchWrap();
-        ohlp.topMargin = dp(20);
-        ohlp.bottomMargin = dp(9);
+        ohlp.topMargin = dp(14);
+        ohlp.bottomMargin = dp(6);
         TextView outLabel = KkUi.sectionLabel(this, "命令输出");
         outLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         outHead.addView(outLabel);
@@ -4287,18 +4647,18 @@ public class MainActivity extends Activity {
         col.addView(outHead, ohlp);
 
         FrameLayout outBox = new FrameLayout(this);
-        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 16, KkUi.STROKE, 1));
-        terminalOutput = KkUi.text(this, terminalBuffer.toString(), 11.5f, 0xFF2B3648, false);
+        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 10, KkUi.STROKE, 1));
+        terminalOutput = KkUi.text(this, terminalBuffer.toString(), 11.2f, 0xFF2B3648, false);
         terminalOutput.setTypeface(Typeface.MONOSPACE);
-        terminalOutput.setLineSpacing(dp(2), 1.06f);
-        terminalOutput.setPadding(dp(13), dp(13), dp(13), dp(13));
+        terminalOutput.setLineSpacing(dp(1.5f), 1.05f);
+        terminalOutput.setPadding(dp(10), dp(10), dp(10), dp(10));
         outBox.addView(terminalOutput, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(outBox, KkUi.lpMatchWrap());
 
-        terminalRunningText = KkUi.text(this, "就绪 · 命令在 proot 运行时中执行", 11.5f, KkUi.TEXT_DIM, false);
+        terminalRunningText = KkUi.text(this, "就绪 · 命令在 proot 运行时中执行", 11.2f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams trlp = KkUi.lpMatchWrap();
-        trlp.topMargin = dp(8);
+        trlp.topMargin = dp(6);
         col.addView(terminalRunningText, trlp);
 
         // 底部固定输入栏
@@ -4307,15 +4667,15 @@ public class MainActivity extends Activity {
         bline.setBackgroundColor(0xFFEEF1F6);
         bottom.addView(bline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
         LinearLayout inputRow = KkUi.row(this);
-        inputRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        inputRow.setPadding(dp(10), dp(7), dp(10), dp(7));
         terminalInput = new EditText(this);
         terminalInput.setHint("输入命令，如 ls /root/workspace");
-        terminalInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        terminalInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         terminalInput.setTextColor(KkUi.TEXT);
         terminalInput.setHintTextColor(KkUi.TEXT_DIM);
         terminalInput.setSingleLine(true);
-        terminalInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 13, KkUi.STROKE, 1));
-        terminalInput.setPadding(dp(13), dp(10), dp(13), dp(10));
+        terminalInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 10, KkUi.STROKE, 1));
+        terminalInput.setPadding(dp(11), dp(8), dp(11), dp(8));
         terminalInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         terminalInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
@@ -4331,8 +4691,8 @@ public class MainActivity extends Activity {
         terminalRunBtn.setOnClickListener(v -> {
             if (terminalInput != null) runTerminalCommand(terminalInput.getText().toString());
         });
-        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(74), dp(44));
-        rblp.leftMargin = dp(8);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(68), dp(38));
+        rblp.leftMargin = dp(7);
         inputRow.addView(terminalRunBtn, rblp);
         bottom.addView(inputRow, KkUi.lpMatchWrap());
 
@@ -4432,34 +4792,34 @@ public class MainActivity extends Activity {
         armorCategory = ArmorWorkshop.CAT_ALL;
         LinearLayout col = pageColumn();
 
-        LinearLayout hero = KkUi.softPanel(this, KkUi.AMBER_SOFT, 18);
-        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
-        hero.addView(KkUi.text(this, "提示词工作台", 15.5f, KkUi.TEXT, true));
+        LinearLayout hero = KkUi.softPanel(this, KkUi.AMBER_SOFT, 12);
+        hero.setPadding(dp(12), dp(10), dp(12), dp(10));
+        hero.addView(KkUi.text(this, "提示词工作台", 15, KkUi.TEXT, true));
         TextView hs = KkUi.text(this,
                 "与电脑端破甲工坊同源：人格覆盖、规则重写、开发者模式、逻辑引导、编码特化、角色扮演、创意写作、安全研究、极简。可查看全文、复制或一键填入当前会话；自定义与收藏只保存在本机。",
-                12, KkUi.TEXT_SUB, false);
-        hs.setLineSpacing(dp(2), 1.08f);
+                11.5f, KkUi.TEXT_SUB, false);
+        hs.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
-        hslp.topMargin = dp(6);
+        hslp.topMargin = dp(4);
         hero.addView(hs, hslp);
-        armorCountText = KkUi.text(this, "", 11.5f, KkUi.AMBER, true);
+        armorCountText = KkUi.text(this, "", 11.2f, KkUi.AMBER, true);
         LinearLayout.LayoutParams aclp = KkUi.lpMatchWrap();
-        aclp.topMargin = dp(8);
+        aclp.topMargin = dp(6);
         hero.addView(armorCountText, aclp);
         col.addView(hero, KkUi.lpMatchWrap());
 
         // 搜索框
         FrameLayout searchWrap = new FrameLayout(this);
-        searchWrap.setBackground(KkUi.round(this, KkUi.SURFACE, 14, KkUi.STROKE, 1));
+        searchWrap.setBackground(KkUi.round(this, KkUi.SURFACE, 10, KkUi.STROKE, 1));
         armorSearchInput = new EditText(this);
         armorSearchInput.setHint("搜索标题、标签或提示词内容");
         armorSearchInput.setHintTextColor(0xFFA7B0BF);
         armorSearchInput.setTextColor(KkUi.TEXT);
-        armorSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        armorSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         armorSearchInput.setSingleLine(true);
         armorSearchInput.setInputType(InputType.TYPE_CLASS_TEXT);
         armorSearchInput.setBackground(null);
-        armorSearchInput.setPadding(dp(14), dp(11), dp(14), dp(11));
+        armorSearchInput.setPadding(dp(11), dp(8), dp(11), dp(8));
         armorSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         armorSearchInput.addTextChangedListener(new TextWatcher() {
             @Override
@@ -4479,7 +4839,7 @@ public class MainActivity extends Activity {
         searchWrap.addView(armorSearchInput, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams swlp = KkUi.lpMatchWrap();
-        swlp.topMargin = dp(14);
+        swlp.topMargin = dp(10);
         col.addView(searchWrap, swlp);
 
         // 分类横向滚动条
@@ -4490,26 +4850,26 @@ public class MainActivity extends Activity {
         catsScroll.addView(armorCatsHost, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
-        cslp.topMargin = dp(10);
+        cslp.topMargin = dp(7);
         col.addView(catsScroll, cslp);
 
         // 新建 / 导入 / 导出
         LinearLayout actions = KkUi.row(this);
         TextView newBtn = KkUi.primaryButton(this, "新建提示词");
         newBtn.setOnClickListener(v -> showArmorEditorDialog(null));
-        actions.addView(newBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        actions.addView(newBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
         TextView importBtn = KkUi.tonalButton(this, "导入");
         importBtn.setOnClickListener(v -> showArmorImportDialog());
-        LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(70), dp(42));
-        iblp.leftMargin = dp(8);
+        LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(60), dp(36));
+        iblp.leftMargin = dp(6);
         actions.addView(importBtn, iblp);
         TextView exportBtn = KkUi.outlineButton(this, "导出");
         exportBtn.setOnClickListener(v -> exportArmorJson());
-        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(70), dp(42));
-        eblp.leftMargin = dp(8);
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(dp(60), dp(36));
+        eblp.leftMargin = dp(6);
         actions.addView(exportBtn, eblp);
         LinearLayout.LayoutParams actlp = KkUi.lpMatchWrap();
-        actlp.topMargin = dp(12);
+        actlp.topMargin = dp(9);
         col.addView(actions, actlp);
 
         armorListHost = KkUi.column(this);
@@ -4520,9 +4880,9 @@ public class MainActivity extends Activity {
         TextView note = KkUi.text(this,
                 "提示词来自电脑端内置数据与你的本机输入，请自行判断使用场景并遵守所在平台规则。",
                 11.5f, KkUi.TEXT_DIM, false);
-        note.setLineSpacing(dp(2), 1.08f);
+        note.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams nlp = KkUi.lpMatchWrap();
-        nlp.topMargin = dp(18);
+        nlp.topMargin = dp(12);
         col.addView(note, nlp);
 
         openSubPage("armor", "破甲工坊", col, null);
@@ -4549,8 +4909,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < cats.size(); i++) {
             final String cat = cats.get(i);
             boolean sel = cat.equals(armorCategory);
-            TextView chip = KkUi.text(this, cat, 12.5f, sel ? KkUi.WHITE : KkUi.TEXT_SUB, sel);
-            chip.setPadding(dp(13), dp(7), dp(13), dp(7));
+            TextView chip = KkUi.text(this, cat, 11.5f, sel ? KkUi.WHITE : KkUi.TEXT_SUB, sel);
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
             chip.setSingleLine(true);
             chip.setBackground(sel ? KkUi.round(this, KkUi.ACCENT, 99)
                     : KkUi.round(this, KkUi.SURFACE, 99, KkUi.STROKE, 1));
@@ -4558,7 +4918,7 @@ public class MainActivity extends Activity {
             chip.setFocusable(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.leftMargin = dp(7);
+            if (i > 0) lp.leftMargin = dp(5);
             chip.setOnClickListener(v -> {
                 armorCategory = cat;
                 renderArmorCategories();
@@ -4585,9 +4945,9 @@ public class MainActivity extends Activity {
         armorListHost.removeAllViews();
         if (items.isEmpty()) {
             LinearLayout empty = KkUi.plainCard(this);
-            empty.setPadding(dp(18), dp(22), dp(18), dp(22));
+            empty.setPadding(dp(12), dp(16), dp(12), dp(16));
             empty.setGravity(Gravity.CENTER);
-            empty.addView(KkUi.text(this, "没有匹配的提示词", 14.5f, KkUi.TEXT, true));
+            empty.addView(KkUi.text(this, "没有匹配的提示词", 14, KkUi.TEXT, true));
             TextView es = KkUi.text(this, "换个关键词或分类，或者点上方「新建提示词」写下自己的版本。",
                     12, KkUi.TEXT_DIM, false);
             es.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -4600,13 +4960,13 @@ public class MainActivity extends Activity {
             return;
         }
         for (ArmorWorkshop.Prompt p : items) {
-            armorListHost.addView(buildArmorCard(p), KkUi.lpWithTop(this, 12));
+            armorListHost.addView(buildArmorCard(p), KkUi.lpWithTop(this, 8));
         }
     }
 
     private LinearLayout buildArmorCard(final ArmorWorkshop.Prompt p) {
         LinearLayout card = KkUi.plainCard(this);
-        card.setPadding(dp(15), dp(14), dp(15), dp(14));
+        card.setPadding(dp(11), dp(9), dp(11), dp(9));
 
         LinearLayout top = KkUi.row(this);
         top.addView(KkUi.pill(this, p.cat, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP));
@@ -4632,66 +4992,66 @@ public class MainActivity extends Activity {
             toast(now ? "已收藏 · " + p.title : "已取消收藏");
             renderArmorList();
         });
-        top.addView(favBtn, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        top.addView(favBtn, new LinearLayout.LayoutParams(dp(28), dp(28)));
         card.addView(top, KkUi.lpMatchWrap());
 
-        TextView title = KkUi.text(this, p.title, 15.5f, KkUi.TEXT, true);
+        TextView title = KkUi.text(this, p.title, 14.5f, KkUi.TEXT, true);
         LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-        tlp.topMargin = dp(9);
+        tlp.topMargin = dp(6);
         card.addView(title, tlp);
         if (!TextUtils.isEmpty(p.desc)) {
-            TextView desc = KkUi.text(this, p.desc, 12.5f, KkUi.TEXT_SUB, false);
-            desc.setLineSpacing(dp(2), 1.06f);
+            TextView desc = KkUi.text(this, p.desc, 11.8f, KkUi.TEXT_SUB, false);
+            desc.setLineSpacing(dp(1.5f), 1.05f);
             LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
-            dlp.topMargin = dp(4);
+            dlp.topMargin = dp(3);
             card.addView(desc, dlp);
         }
         String tags = p.tagsText();
         if (!tags.isEmpty()) {
-            TextView tvTags = KkUi.text(this, "标签 · " + tags, 11.5f, KkUi.TEXT_DIM, false);
+            TextView tvTags = KkUi.text(this, "标签 · " + tags, 10.8f, KkUi.TEXT_DIM, false);
             tvTags.setSingleLine(true);
             tvTags.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams tglp = KkUi.lpMatchWrap();
-            tglp.topMargin = dp(5);
+            tglp.topMargin = dp(4);
             card.addView(tvTags, tglp);
         }
 
-        LinearLayout preview = KkUi.softPanel(this, 0xFFF7F9FC, 12);
-        preview.setPadding(dp(11), dp(9), dp(11), dp(9));
-        TextView pv = KkUi.text(this, p.prompt, 12.5f, KkUi.TEXT_SUB, false);
-        pv.setLineSpacing(dp(2), 1.08f);
-        pv.setMaxLines(3);
+        LinearLayout preview = KkUi.softPanel(this, 0xFFF7F9FC, 9);
+        preview.setPadding(dp(9), dp(7), dp(9), dp(7));
+        TextView pv = KkUi.text(this, p.prompt, 11.8f, KkUi.TEXT_SUB, false);
+        pv.setLineSpacing(dp(1.5f), 1.06f);
+        pv.setMaxLines(2);
         pv.setEllipsize(TextUtils.TruncateAt.END);
         preview.addView(pv, KkUi.lpMatchWrap());
         LinearLayout.LayoutParams plp = KkUi.lpMatchWrap();
-        plp.topMargin = dp(10);
+        plp.topMargin = dp(7);
         card.addView(preview, plp);
 
         LinearLayout btnRow = KkUi.row(this);
         TextView viewBtn = KkUi.tonalButton(this, "查看全文");
         viewBtn.setOnClickListener(v -> showArmorDetailDialog(p));
-        btnRow.addView(viewBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        btnRow.addView(viewBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
         TextView fillBtn = KkUi.primaryButton(this, "填入对话");
         fillBtn.setOnClickListener(v -> fillArmorPrompt(p));
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        fblp.leftMargin = dp(8);
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        fblp.leftMargin = dp(6);
         btnRow.addView(fillBtn, fblp);
         LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
-        brlp.topMargin = dp(11);
+        brlp.topMargin = dp(8);
         card.addView(btnRow, brlp);
 
         if (!p.builtin) {
             LinearLayout editRow = KkUi.row(this);
             TextView editBtn = KkUi.outlineButton(this, "编辑");
             editBtn.setOnClickListener(v -> showArmorEditorDialog(p));
-            editRow.addView(editBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+            editRow.addView(editBtn, new LinearLayout.LayoutParams(0, dp(33), 1f));
             TextView delBtn = KkUi.dangerButton(this, "删除");
             delBtn.setOnClickListener(v -> confirmDeleteArmor(p));
-            LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-            dblp.leftMargin = dp(8);
+            LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(0, dp(33), 1f);
+            dblp.leftMargin = dp(6);
             editRow.addView(delBtn, dblp);
             LinearLayout.LayoutParams erlp = KkUi.lpMatchWrap();
-            erlp.topMargin = dp(8);
+            erlp.topMargin = dp(6);
             card.addView(editRow, erlp);
         }
         return card;
@@ -4873,20 +5233,20 @@ public class MainActivity extends Activity {
         try {
             final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(this);
-            root.setPadding(dp(20), dp(24), dp(20), dp(24));
+            root.setPadding(dp(14), dp(16), dp(14), dp(16));
             LinearLayout card = KkUi.plainCard(this);
-            card.setBackground(KkUi.round(this, KkUi.SURFACE, 24, KkUi.STROKE, 1));
-            card.setPadding(dp(20), dp(12), dp(20), dp(18));
-            card.setElevation(dp(18));
+            card.setBackground(KkUi.round(this, KkUi.SURFACE, 16, KkUi.STROKE, 1));
+            card.setPadding(dp(16), dp(10), dp(16), dp(14));
+            card.setElevation(dp(10));
 
             View handle = new View(this);
             handle.setBackground(KkUi.round(this, 0xFFDDE3ED, 2));
-            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(36), dp(4));
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(32), dp(4));
             hlp.gravity = Gravity.CENTER_HORIZONTAL;
-            hlp.bottomMargin = dp(14);
+            hlp.bottomMargin = dp(8);
             card.addView(handle, hlp);
 
-            TextView title = KkUi.text(this, existing == null ? "新建提示词" : "编辑提示词", 18, KkUi.TEXT, true);
+            TextView title = KkUi.text(this, existing == null ? "新建提示词" : "编辑提示词", 16.5f, KkUi.TEXT, true);
             card.addView(title);
 
             ScrollView sv = new ScrollView(this);
@@ -4916,13 +5276,13 @@ public class MainActivity extends Activity {
             LinearLayout btnRow = KkUi.row(this);
             TextView cancel = KkUi.softButton(this, "取消");
             cancel.setOnClickListener(v -> dialog.dismiss());
-            btnRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(46), 1f));
+            btnRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(40), 1f));
             TextView save = KkUi.primaryButton(this, "保存");
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-            slp.leftMargin = dp(10);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            slp.leftMargin = dp(8);
             btnRow.addView(save, slp);
             LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
-            brlp.topMargin = dp(14);
+            brlp.topMargin = dp(10);
             card.addView(btnRow, brlp);
 
             save.setOnClickListener(v -> {
@@ -5015,41 +5375,41 @@ public class MainActivity extends Activity {
     private void openShizukuPage() {
         LinearLayout col = pageColumn();
 
-        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
-        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 12);
+        hero.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout hrow = KkUi.row(this);
-        FrameLayout hb = KkUi.iconBadge(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP, 38, 12);
-        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        hblp.rightMargin = dp(11);
+        FrameLayout hb = KkUi.iconBadge(this, KkIconView.BOLT, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP, 30, 10);
+        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        hblp.rightMargin = dp(9);
         hrow.addView(hb, hblp);
-        hrow.addView(KkUi.text(this, "Shizuku 高级权限", 15.5f, KkUi.TEXT, true),
+        hrow.addView(KkUi.text(this, "Shizuku 高级权限", 14.5f, KkUi.TEXT, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         shizukuStatePill = KkUi.pill(this, "检测中", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
         hrow.addView(shizukuStatePill);
         hero.addView(hrow, KkUi.lpMatchWrap());
-        shizukuHeroDesc = KkUi.text(this, "", 12, KkUi.TEXT_SUB, false);
-        shizukuHeroDesc.setLineSpacing(dp(2), 1.08f);
+        shizukuHeroDesc = KkUi.text(this, "", 11.6f, KkUi.TEXT_SUB, false);
+        shizukuHeroDesc.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams hdlp = KkUi.lpMatchWrap();
-        hdlp.topMargin = dp(9);
+        hdlp.topMargin = dp(6);
         hero.addView(shizukuHeroDesc, hdlp);
 
         LinearLayout authRow = KkUi.row(this);
         shizukuAuthBtn = KkUi.primaryButton(this, "检测中…");
         shizukuAuthBtn.setOnClickListener(v -> handleShizukuPrimaryAction());
-        authRow.addView(shizukuAuthBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        authRow.addView(shizukuAuthBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
         TextView refreshBtn = KkUi.tonalButton(this, "刷新");
         refreshBtn.setOnClickListener(v -> refreshShizukuUi());
-        LinearLayout.LayoutParams rflp = new LinearLayout.LayoutParams(dp(70), dp(44));
-        rflp.leftMargin = dp(8);
+        LinearLayout.LayoutParams rflp = new LinearLayout.LayoutParams(dp(62), dp(38));
+        rflp.leftMargin = dp(7);
         authRow.addView(refreshBtn, rflp);
         LinearLayout.LayoutParams arlp = KkUi.lpMatchWrap();
-        arlp.topMargin = dp(12);
+        arlp.topMargin = dp(9);
         hero.addView(authRow, arlp);
         col.addView(hero, KkUi.lpMatchWrap());
 
         // 能力边界说明
         LinearLayout scope = KkUi.card(this);
-        scope.addView(KkUi.text(this, "使用前请了解", 14.5f, KkUi.TEXT, true));
+        scope.addView(KkUi.text(this, "使用前请了解", 14, KkUi.TEXT, true));
         addShizukuScopeRow(scope, KkIconView.CHECK, KkUi.OK_SOFT, KkUi.OK,
                 "可以做什么", "在手机宿主以 ADB shell（uid 2000）身份查看系统、电池、网络、应用、存储等信息，执行你主动输入的命令。");
         addShizukuScopeRow(scope, KkIconView.WARN, KkUi.AMBER_SOFT, KkUi.AMBER,
@@ -5057,11 +5417,11 @@ public class MainActivity extends Activity {
         addShizukuScopeRow(scope, KkIconView.SHIELD, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
                 "隐私与安全", "命令只在本机通过 Shizuku 执行，不经过 KK Go 云端，也不会在后台自动运行；单条最长 30 秒。");
         LinearLayout.LayoutParams sclp = KkUi.lpMatchWrap();
-        sclp.topMargin = dp(14);
+        sclp.topMargin = dp(10);
         col.addView(scope, sclp);
 
         // 快捷命令 2 列 × 4 行
-        addSectionLabel(col, "快捷命令", 18);
+        addSectionLabel(col, "快捷命令", 14);
         final String[][] quick = new String[][]{
                 {"系统信息", "getprop ro.product.manufacturer; getprop ro.product.model; echo \"Android $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk))\"; uname -a; id", String.valueOf(KkIconView.INFO)},
                 {"电池与内存", "dumpsys battery | grep -E 'level:|status:|temperature:|health:'; echo; (free -m 2>/dev/null || head -n 5 /proc/meminfo)", String.valueOf(KkIconView.BATTERY)},
@@ -5077,49 +5437,49 @@ public class MainActivity extends Activity {
             for (int c = 0; c < 2; c++) {
                 final String[] item = quick[r * 2 + c];
                 LinearLayout btn = KkUi.iconTextButton(this, Integer.parseInt(item[2]), item[0],
-                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 13, 42);
+                        KkUi.TEXT_SUB, KkUi.SURFACE, KkUi.STROKE, 10, 36);
                 btn.setOnClickListener(v -> {
                     if (shizukuInput != null) shizukuInput.setText(item[1]);
                     runShizukuCommand(item[1]);
                 });
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-                if (c == 1) blp.leftMargin = dp(8);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+                if (c == 1) blp.leftMargin = dp(7);
                 qrow.addView(btn, blp);
             }
             LinearLayout.LayoutParams qlp = KkUi.lpMatchWrap();
-            if (r > 0) qlp.topMargin = dp(8);
+            if (r > 0) qlp.topMargin = dp(6);
             col.addView(qrow, qlp);
         }
 
         // 输出
         LinearLayout outHead = KkUi.row(this);
         LinearLayout.LayoutParams ohlp = KkUi.lpMatchWrap();
-        ohlp.topMargin = dp(20);
-        ohlp.bottomMargin = dp(8);
+        ohlp.topMargin = dp(14);
+        ohlp.bottomMargin = dp(6);
         TextView outLabel = KkUi.sectionLabel(this, "命令输出");
         outLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         outHead.addView(outLabel);
-        shizukuOutputMeta = KkUi.text(this, "尚未执行", 11.5f, KkUi.TEXT_DIM, false);
+        shizukuOutputMeta = KkUi.text(this, "尚未执行", 11.2f, KkUi.TEXT_DIM, false);
         outHead.addView(shizukuOutputMeta);
         col.addView(outHead, ohlp);
 
-        LinearLayout outBox = KkUi.softPanel(this, 0xFFF6F8FB, 16);
-        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 16, KkUi.STROKE, 1));
+        LinearLayout outBox = KkUi.softPanel(this, 0xFFF6F8FB, 10);
+        outBox.setBackground(KkUi.round(this, 0xFFF6F8FB, 10, KkUi.STROKE, 1));
         shizukuOutput = KkUi.text(this,
                 shizukuBuffer.length() == 0 ? "尚未执行命令。选择上方快捷命令，或在底部输入命令后点「运行」。" : shizukuBuffer.toString(),
-                11.5f, 0xFF2B3648, false);
+                11.2f, 0xFF2B3648, false);
         shizukuOutput.setTypeface(Typeface.MONOSPACE);
-        shizukuOutput.setLineSpacing(dp(2), 1.06f);
+        shizukuOutput.setLineSpacing(dp(1.5f), 1.05f);
         shizukuOutput.setTextIsSelectable(true);
-        shizukuOutput.setPadding(dp(13), dp(13), dp(13), dp(13));
-        shizukuOutput.setMinHeight(dp(130));
+        shizukuOutput.setPadding(dp(10), dp(10), dp(10), dp(10));
+        shizukuOutput.setMinHeight(dp(96));
         outBox.addView(shizukuOutput, KkUi.lpMatchWrap());
         col.addView(outBox, KkUi.lpMatchWrap());
 
         LinearLayout outBtns = KkUi.row(this);
         TextView copyOut = KkUi.tonalButton(this, "复制输出");
         copyOut.setOnClickListener(v -> copyPlainText("Shizuku 命令输出", shizukuBuffer.toString()));
-        outBtns.addView(copyOut, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        outBtns.addView(copyOut, new LinearLayout.LayoutParams(0, dp(36), 1f));
         TextView clearOut = KkUi.softButton(this, "清空输出");
         clearOut.setOnClickListener(v -> {
             shizukuBuffer.setLength(0);
@@ -5129,11 +5489,11 @@ public class MainActivity extends Activity {
                 shizukuOutputMeta.setTextColor(KkUi.TEXT_DIM);
             }
         });
-        LinearLayout.LayoutParams colp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        colp.leftMargin = dp(8);
+        LinearLayout.LayoutParams colp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        colp.leftMargin = dp(7);
         outBtns.addView(clearOut, colp);
         LinearLayout.LayoutParams oblp = KkUi.lpMatchWrap();
-        oblp.topMargin = dp(10);
+        oblp.topMargin = dp(7);
         col.addView(outBtns, oblp);
 
         // 底部固定输入栏
@@ -5142,15 +5502,15 @@ public class MainActivity extends Activity {
         bline.setBackgroundColor(0xFFEEF1F6);
         bottom.addView(bline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f))));
         LinearLayout inputRow = KkUi.row(this);
-        inputRow.setPadding(dp(12), dp(9), dp(12), dp(9));
+        inputRow.setPadding(dp(10), dp(7), dp(10), dp(7));
         shizukuInput = new EditText(this);
         shizukuInput.setHint("输入命令（ADB shell 身份）");
-        shizukuInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        shizukuInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         shizukuInput.setTextColor(KkUi.TEXT);
         shizukuInput.setHintTextColor(KkUi.TEXT_DIM);
         shizukuInput.setSingleLine(true);
-        shizukuInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 13, KkUi.STROKE, 1));
-        shizukuInput.setPadding(dp(13), dp(10), dp(13), dp(10));
+        shizukuInput.setBackground(KkUi.round(this, 0xFFF6F8FB, 10, KkUi.STROKE, 1));
+        shizukuInput.setPadding(dp(11), dp(8), dp(11), dp(8));
         shizukuInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         shizukuInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE
@@ -5166,8 +5526,8 @@ public class MainActivity extends Activity {
         shizukuRunBtn.setOnClickListener(v -> {
             if (shizukuInput != null) runShizukuCommand(shizukuInput.getText().toString());
         });
-        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(74), dp(44));
-        rblp.leftMargin = dp(8);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(dp(68), dp(38));
+        rblp.leftMargin = dp(7);
         inputRow.addView(shizukuRunBtn, rblp);
         bottom.addView(inputRow, KkUi.lpMatchWrap());
 
@@ -5180,17 +5540,17 @@ public class MainActivity extends Activity {
     private void addShizukuScopeRow(LinearLayout parent, int icon, int iconBg, int iconFg, String title, String desc) {
         LinearLayout row = KkUi.row(this);
         LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
-        rlp.topMargin = dp(10);
-        FrameLayout badge = KkUi.iconBadge(this, icon, iconBg, iconFg, 30, 10);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        blp.rightMargin = dp(10);
+        rlp.topMargin = dp(7);
+        FrameLayout badge = KkUi.iconBadge(this, icon, iconBg, iconFg, 28, 9);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        blp.rightMargin = dp(9);
         blp.topMargin = dp(1);
         row.addView(badge, blp);
         LinearLayout texts = KkUi.column(this);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        texts.addView(KkUi.text(this, title, 13f, KkUi.TEXT, true));
-        TextView d = KkUi.text(this, desc, 12f, KkUi.TEXT_SUB, false);
-        d.setLineSpacing(dp(2), 1.06f);
+        texts.addView(KkUi.text(this, title, 12.5f, KkUi.TEXT, true));
+        TextView d = KkUi.text(this, desc, 11.5f, KkUi.TEXT_SUB, false);
+        d.setLineSpacing(dp(1.5f), 1.05f);
         LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
         dlp.topMargin = dp(2);
         texts.addView(d, dlp);
@@ -5244,7 +5604,7 @@ public class MainActivity extends Activity {
             if (st == ShizukuManager.State.READY) {
                 shizukuAuthBtn.setText("Shizuku 已就绪");
                 shizukuAuthBtn.setTextColor(KkUi.OK);
-                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.OK_SOFT, 15), 0x14000000));
+                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.OK_SOFT, 12), 0x14000000));
             } else {
                 if (st == ShizukuManager.State.PERMISSION_DENIED) {
                     shizukuAuthBtn.setText("允许 KK Go 使用 Shizuku");
@@ -5254,7 +5614,7 @@ public class MainActivity extends Activity {
                     shizukuAuthBtn.setText("安装 Shizuku");
                 }
                 shizukuAuthBtn.setTextColor(KkUi.WHITE);
-                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 15), 0x33FFFFFF));
+                shizukuAuthBtn.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT, 12), 0x33FFFFFF));
             }
         }
         updateShizukuRunUi();
@@ -5456,29 +5816,29 @@ public class MainActivity extends Activity {
         LinearLayout col = pageColumn();
         final List<File> files = listDiagnosticFiles();
 
-        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 18);
-        hero.setPadding(dp(15), dp(14), dp(15), dp(14));
-        hero.addView(KkUi.text(this, "启动诊断记录", 15.5f, KkUi.TEXT, true));
+        LinearLayout hero = KkUi.softPanel(this, KkUi.ACCENT_TINT, 12);
+        hero.setPadding(dp(12), dp(10), dp(12), dp(10));
+        hero.addView(KkUi.text(this, "启动诊断记录", 15, KkUi.TEXT, true));
         TextView heroSub = KkUi.text(this,
                 "引擎启动失败、超时或意外退出时自动记录最近日志（token 等敏感信息已脱敏），最多保留 5 份。发给开发者可快速定位原因。",
-                12.3f, KkUi.TEXT_SUB, false);
-        heroSub.setLineSpacing(dp(2), 1.08f);
+                11.6f, KkUi.TEXT_SUB, false);
+        heroSub.setLineSpacing(dp(1.5f), 1.06f);
         LinearLayout.LayoutParams hslp = KkUi.lpMatchWrap();
-        hslp.topMargin = dp(6);
+        hslp.topMargin = dp(4);
         hero.addView(heroSub, hslp);
         col.addView(hero, KkUi.lpMatchWrap());
 
-        addSectionLabel(col, files.isEmpty() ? "诊断记录" : "最近记录（" + files.size() + "）", 20);
+        addSectionLabel(col, files.isEmpty() ? "诊断记录" : "最近记录（" + files.size() + "）", 14);
         if (files.isEmpty()) {
-            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 18);
-            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1));
-            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
-            empty.addView(KkUi.text(this, "暂无诊断记录", 14, KkUi.TEXT_SUB, true));
+            LinearLayout empty = KkUi.softPanel(this, KkUi.SURFACE, 12);
+            empty.setBackground(KkUi.round(this, KkUi.SURFACE, 12, KkUi.STROKE, 1));
+            empty.setPadding(dp(12), dp(14), dp(12), dp(14));
+            empty.addView(KkUi.text(this, "暂无诊断记录", 13.5f, KkUi.TEXT_SUB, true));
             TextView es = KkUi.text(this, "这说明最近没有启动失败或异常退出。若引擎出现问题，可先复现一次再回到这里查看。",
-                    12, KkUi.TEXT_DIM, false);
-            es.setLineSpacing(dp(2), 1.08f);
+                    11.8f, KkUi.TEXT_DIM, false);
+            es.setLineSpacing(dp(1.5f), 1.06f);
             LinearLayout.LayoutParams eslp = KkUi.lpMatchWrap();
-            eslp.topMargin = dp(5);
+            eslp.topMargin = dp(4);
             empty.addView(es, eslp);
             col.addView(empty, KkUi.lpMatchWrap());
         } else {
@@ -5487,12 +5847,12 @@ public class MainActivity extends Activity {
                 final File f = files.get(i);
                 final String content = readTextFileLimited(f, 32 * 1024);
                 LinearLayout card = KkUi.column(this);
-                card.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 18, KkUi.STROKE, 1), 0x0F000000));
-                card.setPadding(dp(14), dp(13), dp(14), dp(13));
+                card.setBackground(KkUi.ripple(KkUi.round(this, KkUi.SURFACE, 12, KkUi.STROKE, 1), 0x0F000000));
+                card.setPadding(dp(11), dp(9), dp(11), dp(9));
                 card.setClickable(true);
                 card.setFocusable(true);
                 LinearLayout top = KkUi.row(this);
-                TextView title = KkUi.text(this, fmt.format(new Date(f.lastModified())), 13.5f, KkUi.TEXT, true);
+                TextView title = KkUi.text(this, fmt.format(new Date(f.lastModified())), 12.8f, KkUi.TEXT, true);
                 title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 top.addView(title);
                 TextView pill = KkUi.pill(this, files.size() > 0 && i == 0 ? "最近" : "诊断", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
@@ -5502,28 +5862,28 @@ public class MainActivity extends Activity {
                 reason.setSingleLine(true);
                 reason.setEllipsize(TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams rlp = KkUi.lpMatchWrap();
-                rlp.topMargin = dp(6);
+                rlp.topMargin = dp(4);
                 card.addView(reason, rlp);
                 String preview = content.replace("\r", "").trim();
                 if (preview.length() > 360) preview = preview.substring(0, 360) + "\n…（点击查看完整记录）";
                 TextView body = KkUi.text(this, preview, 10.5f, 0xFF3A475E, false);
                 body.setTypeface(Typeface.MONOSPACE);
-                body.setLineSpacing(dp(2), 1.06f);
+                body.setLineSpacing(dp(1.5f), 1.05f);
                 LinearLayout.LayoutParams blp = KkUi.lpMatchWrap();
-                blp.topMargin = dp(7);
+                blp.topMargin = dp(5);
                 card.addView(body, blp);
                 card.setOnClickListener(v -> KkDialog.showLog(MainActivity.this,
                         "启动诊断 · " + fmt.format(new Date(f.lastModified())),
                         "启动诊断记录 · 点击「复制全部」可发给开发者", content));
                 LinearLayout.LayoutParams clp = KkUi.lpMatchWrap();
-                if (i > 0) clp.topMargin = dp(9);
+                if (i > 0) clp.topMargin = dp(6);
                 col.addView(card, clp);
             }
         }
 
         LinearLayout btns = KkUi.row(this);
         LinearLayout.LayoutParams blp = KkUi.lpMatchWrap();
-        blp.topMargin = dp(16);
+        blp.topMargin = dp(12);
         col.addView(btns, blp);
         TextView copyAll = KkUi.tonalButton(this, "复制全部记录");
         copyAll.setOnClickListener(v -> {
@@ -5542,7 +5902,7 @@ public class MainActivity extends Activity {
             }
             copyPlainText("KK Go 启动诊断记录", sb.toString());
         });
-        btns.addView(copyAll, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        btns.addView(copyAll, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         TextView clearAll = KkUi.outlineButton(this, "清空记录");
         clearAll.setOnClickListener(v -> {
@@ -5562,12 +5922,12 @@ public class MainActivity extends Activity {
                     },
                     "取消", null, null, null);
         });
-        LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        calp.leftMargin = dp(10);
+        LinearLayout.LayoutParams calp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        calp.leftMargin = dp(8);
         btns.addView(clearAll, calp);
 
         LinearLayout.LayoutParams footLp = KkUi.lpMatchWrap();
-        footLp.topMargin = dp(14);
+        footLp.topMargin = dp(10);
         TextView foot = KkUi.text(this, "诊断记录位置：" + LocalEngine.get(this).getDiagDir().getAbsolutePath() + "（应用私有目录，其他应用不可读取）",
                 11, KkUi.TEXT_DIM, false);
         foot.setLineSpacing(dp(2), 1.05f);
@@ -5638,7 +5998,7 @@ public class MainActivity extends Activity {
         box.setFocusable(true);
         box.setContentDescription(desc);
         KkIconView icon = new KkIconView(this, iconType, KkUi.TEXT_SUB);
-        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(21), dp(21));
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(18), dp(18));
         ilp.gravity = Gravity.CENTER;
         box.addView(icon, ilp);
         box.setOnClickListener(v -> onClick.run());
@@ -5658,34 +6018,37 @@ public class MainActivity extends Activity {
         webContainer.addView(col, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 顶部工具条：白底 + 细线 + 清晰的线性图标
+        // 顶部紧凑工具条：只保留状态点、页面标签和 3 个操作，不再展示地址文字占空间
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(KkUi.SURFACE);
-        bar.setPadding(dp(15), 0, dp(6), 0);
-        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+        bar.setPadding(dp(10), 0, dp(3), 0);
+        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
 
         statusDot = new View(this);
         statusDot.setBackground(KkUi.round(this, OK, 99));
-        bar.addView(statusDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        bar.addView(statusDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
 
-        hostText = KkUi.text(this, "KK Go", 13.5f, KkUi.TEXT_SUB, true);
+        hostText = KkUi.text(this, "KK Go", 11.5f, KkUi.TEXT_SUB, true);
         hostText.setSingleLine(true);
         hostText.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        hlp.leftMargin = dp(8);
-        hlp.rightMargin = dp(6);
+        hostText.setGravity(Gravity.CENTER_VERTICAL);
+        hostText.setPadding(dp(2), dp(6), dp(2), dp(6));
+        hostText.setOnClickListener(v -> showWebStatusDialog());
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        hlp.leftMargin = dp(4);
+        hlp.rightMargin = dp(2);
         bar.addView(hostText, hlp);
 
         updateBadgeBtn = KkUi.pill(this, "", KkUi.ACCENT, KkUi.WHITE);
-        updateBadgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        updateBadgeBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        updateBadgeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        updateBadgeBtn.setPadding(dp(8), dp(3), dp(8), dp(3));
         updateBadgeBtn.setVisibility(View.GONE);
         updateBadgeBtn.setOnClickListener(v -> showUpdateDialog());
         LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ubLp.rightMargin = dp(4);
+        ubLp.rightMargin = dp(2);
         bar.addView(updateBadgeBtn, ubLp);
 
         FrameLayout reload = barIconButton(KkIconView.REFRESH, "刷新", () -> {
@@ -5694,7 +6057,7 @@ public class MainActivity extends Activity {
             if (webView.getUrl() == null) webView.loadUrl(currentUrl);
             else webView.reload();
         });
-        bar.addView(reload, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        bar.addView(reload, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         FrameLayout attach = barIconButton(KkIconView.PAPERCLIP, "选择手机文件", () ->
                 webView.evaluateJavascript(
@@ -5704,10 +6067,10 @@ public class MainActivity extends Activity {
                                 toast("页面上还没找到附件入口，等加载完成后可点输入框左侧回形针");
                             }
                         }));
-        bar.addView(attach, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        bar.addView(attach, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         FrameLayout settings = barIconButton(KkIconView.MORE, "更多", this::showWebMenu);
-        bar.addView(settings, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        bar.addView(settings, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         View barLine = new View(this);
         barLine.setBackgroundColor(0xFFEEF1F6);
@@ -5732,25 +6095,25 @@ public class MainActivity extends Activity {
         overlay.setOrientation(LinearLayout.VERTICAL);
         overlay.setGravity(Gravity.CENTER);
         overlay.setBackgroundColor(KkUi.BG);
-        overlay.setPadding(dp(30), dp(30), dp(30), dp(30));
+        overlay.setPadding(dp(20), dp(20), dp(20), dp(20));
         overlay.setVisibility(View.GONE);
         overlay.setClickable(true);
 
-        FrameLayout errBadge = KkUi.iconBadge(this, KkIconView.WARN, KkUi.WARN_SOFT, KkUi.WARN, 58, 18);
-        overlay.addView(errBadge, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        FrameLayout errBadge = KkUi.iconBadge(this, KkIconView.WARN, KkUi.WARN_SOFT, KkUi.WARN, 44, 13);
+        overlay.addView(errBadge, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
-        TextView errTitle = KkUi.text(this, "无法连接到 KK Go", 20, KkUi.TEXT, true);
+        TextView errTitle = KkUi.text(this, "无法连接到 KK Go", 17, KkUi.TEXT, true);
         errTitle.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams etl = KkUi.lpMatchWrap();
-        etl.topMargin = dp(16);
+        etl.topMargin = dp(10);
         overlay.addView(errTitle, etl);
 
-        errorText = KkUi.text(this, "", 13, KkUi.TEXT_SUB, false);
+        errorText = KkUi.text(this, "", 12, KkUi.TEXT_SUB, false);
         errorText.setGravity(Gravity.CENTER_HORIZONTAL);
-        errorText.setLineSpacing(dp(3), 1.08f);
+        errorText.setLineSpacing(dp(2), 1.06f);
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.topMargin = dp(10);
+        etLp.topMargin = dp(7);
         overlay.addView(errorText, etLp);
 
         TextView retry = KkUi.primaryButton(this, "重新加载");
@@ -5764,8 +6127,8 @@ public class MainActivity extends Activity {
                 webView.loadUrl(currentUrl);
             }
         });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(184), dp(46));
-        rlp.topMargin = dp(20);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(160), dp(40));
+        rlp.topMargin = dp(14);
         overlay.addView(retry, rlp);
 
         TextView backSetup = KkUi.softButton(this, MODE_LOCAL.equals(runMode) ? "返回本机引擎启动页" : "修改地址 / 设置");
@@ -5774,8 +6137,8 @@ public class MainActivity extends Activity {
             showSetup(false);
             if (MODE_REMOTE.equals(runMode)) selectTab(TAB_CHAT);
         });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(184), dp(42));
-        blp.topMargin = dp(10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(160), dp(38));
+        blp.topMargin = dp(8);
         overlay.addView(backSetup, blp);
 
         webContainer.addView(overlay, new FrameLayout.LayoutParams(
@@ -5793,6 +6156,37 @@ public class MainActivity extends Activity {
                     else webView.reload();
                 },
                 "浏览器打开", this::openCurrentInBrowser);
+    }
+
+    /** 顶栏标签点击后的连接状态弹窗：地址收敛到这里，需要时再复制或刷新。 */
+    private void showWebStatusDialog() {
+        LocalEngine eng = LocalEngine.get(this);
+        String url = currentUrl == null ? "" : currentUrl;
+        String safe = LocalEngine.redactSecrets(url);
+        boolean local = url.contains("127.0.0.1") || url.contains("localhost");
+        String state = local
+                ? (eng.isRunning() ? "本机引擎运行中" : "本机引擎未运行")
+                : "远程连接";
+        String msg = "状态：" + state
+                + "\n地址：" + (TextUtils.isEmpty(safe) ? "（尚未连接）" : safe)
+                + "\n内核：" + eng.getDshVersion() + " · Node.js " + eng.getNodeVersion()
+                + "\n\n提示：完整地址包含访问 token，重启引擎后会变化；需要时点下方「复制地址」再粘贴到电脑或另一台设备。";
+        KkDialog.show(this, "连接状态", msg,
+                "复制地址", () -> {
+                    if (TextUtils.isEmpty(url)) toast("当前没有可复制的地址");
+                    else copyPlainText("KK Go 地址", url);
+                },
+                "刷新页面", () -> {
+                    if (webView == null) return;
+                    pageFailed = false;
+                    if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
+                    if (webView.getUrl() == null) webView.loadUrl(currentUrl);
+                    else webView.reload();
+                },
+                "引擎中心", () -> {
+                    showSetup(false);
+                    selectTab(TAB_ENGINE);
+                });
     }
 
     private void openCurrentInBrowser() {
@@ -6187,9 +6581,12 @@ public class MainActivity extends Activity {
             String host = u.getHost();
             int port = u.getPort();
             if ("127.0.0.1".equals(host) || "localhost".equals(host)) {
-                hostText.setText("本机引擎" + (port > 0 ? " · :" + port : ""));
+                // 本机地址不在顶栏常驻展示，点击标签可查看并复制地址，给对话区让出空间
+                hostText.setText("KK Go");
+                hostText.setContentDescription("KK Go 本机对话，点击查看连接状态");
             } else {
                 hostText.setText((host == null ? "KK Go" : host) + (port > 0 ? ":" + port : ""));
+                hostText.setContentDescription("已连接 " + hostText.getText() + "，点击查看连接状态");
             }
         } catch (Exception e) {
             hostText.setText("KK Go");

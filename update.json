@@ -1,33 +1,33 @@
 {
-    "schema":  1,
-    "updated_at":  "2027-01-01T18:02:29Z",
-    "repo":  "schvinkk/KK-GO-DSH-Desktop",
-    "desktop":  {
-                    "version":  "3.18.1",
-                    "tag":  "v3.18.1",
-                    "name":  "KK Go v3.18.1 · 手机 2.10.0 完整离线版点开即解压（首启零下载）+ 真实 DSH 网页 UI 重构 + 桌面 3.18.1",
-                    "published_at":  "2027-01-01T18:02:29Z",
-                    "exe":  "KKGo-Setup-3.18.1.exe",
-                    "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/KKGo-Setup-3.18.1.exe",
-                    "sha256":  "fab235338bf5e99538992c9e8ccecc81c0ff612bb8d7e6e391cb25e4c48bd528",
-                    "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/KKGo-Setup-3.18.1.exe.sha256",
-                    "size":  374485616,
-                    "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.18.1",
-                    "notes":  "1. 桌面 3.18.1 内嵌手机 2.10.0 轻量 APK（KKGo-Mobile-2.10.0-Lite.apk，12,147,066 B，SHA-256 68b540eec04665ef75dd9c28c31a01e9ff7473d4d1dafeb09be6c839f208ecee），安装包 374,485,616 B（约 357.1 MB），已做 Authenticode 签名（CN=KK Go Code Signing，状态 Valid），覆盖安装保留会话/模型/插件配置。\n2. 手机完整离线版 KKGo-Mobile-2.10.0.apk（约 330 MB）请从 Release 或安装包 mobile 目录旁的说明下载：内置基础系统与内核，首启直接从安装包释放解压、无需联网下载；轻量在线版保留按需下载。\n3. 内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1；iOS/鸿蒙目前仅提供调研与架构方案文档，不含可安装包。"
-                },
-    "mobile":  {
-                   "version":  "2.10.0",
-                   "version_code":  16,
-                   "tag":  "v3.18.1",
-                   "name":  "KK Go 手机版 v2.10.0 · 完整离线版点开即解压（首启零下载）+ 轻量双包 + 真实 DSH 网页 UI 逐项重构",
-                   "published_at":  "2027-01-01T17:55:05Z",
-                   "apk":  "KKGo-Mobile-2.10.0.apk",
-                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/KKGo-Mobile-2.10.0.apk",
-                   "sha256":  "0bfc6685fa6f64ce93b103345c03275352b43e1769b75e54e6dc126506ca0f67",
-                   "sha256_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/KKGo-Mobile-2.10.0.apk.sha256",
-                   "size":  345623084,
-                   "page_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.18.1",
-                   "runtime_bundle_url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/runtime.json",
-                   "notes":  "1. 主推完整离线版 KKGo-Mobile-2.10.0.apk（345,623,084 B，约 329.6 MB，SHA-256 0bfc6685fa6f64ce93b103345c03275352b43e1769b75e54e6dc126506ca0f67）：已把 kkgo-rootfs-arm64.tar.gz（123,525,221 B）和 kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz（209,950,725 B）原样打进 APK，装好后首次点启动直接从安装包释放并做 SHA-256 校验，再断点续解到本地，全程零联网下载（对标 dsh-Go 单 APK 内置运行时体验）。\n2. 另提供轻量在线版 KKGo-Mobile-2.10.0-Lite.apk（12,147,066 B，约 11.6 MB，SHA-256 68b540eec04665ef75dd9c28c31a01e9ff7473d4d1dafeb09be6c839f208ecee），保留 .part 断点续传、多镜像与断点续解。\n3. UI 逐项修复并在真实 DSH 0.2.2-rc.5 网页 390×844 视口用真实指针/输入复验：原生鲸鱼/单行标题/预览版徽标、44px 顶栏防溢出、1px 细边输入卡、移除压扁标准模式的宽度限制、侧栏贴边全高且不再被通用弹窗规则误伤、删除误关侧栏的自动收起定时器、目录选择器底部单列抽屉+四按钮单行+空目录提示、插件/自动化页顶部让位、插件说明多行换行、设置四标签 2×2 网格、隐藏窄屏无反馈右侧栏按钮与触屏 tooltip。\n4. 原生侧静态审计四 Tab/引擎中心/文件/备份/终端/破甲工坊/Shizuku/诊断/更新/深链均有真实实现与调用点；无 Android 真机/模拟器，真机首次释放解压与 SAF 映射待最终验收。"
-               }
+    "schema": 1,
+    "updated_at": "2027-01-02T05:48:13Z",
+    "repo": "schvinkk/KK-GO-DSH-Desktop",
+    "desktop": {
+        "version": "3.19.0",
+        "tag": "v3.19.0",
+        "name": "KK Go v3.19.0 · 手机 2.11.0 原生 UI 轻量无框重做 + 文件管理/最近连接 + 桌面 3.19.0",
+        "published_at": "2027-01-02T05:48:13Z",
+        "exe": "KKGo-Setup-3.19.0.exe",
+        "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/KKGo-Setup-3.19.0.exe",
+        "sha256": "dc5936169b2159ffd1194880a5c794edb153eb91af8e45ae93ea3a7b48b24ff3",
+        "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/KKGo-Setup-3.19.0.exe.sha256",
+        "size": 374495528,
+        "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.19.0",
+        "notes": "1. 桌面 3.19.0 内嵌手机 2.11.0 轻量 APK（KKGo-Mobile-2.11.0-Lite.apk，12,155,258 B，SHA-256 67b3d4775de423649d4d0f2e817192e18d20d7f0588515f36717789005e3a67a），安装包 374,495,528 B（约 357.1 MB），已做 Authenticode 签名（CN=KK Go Code Signing，状态 Valid），覆盖安装保留会话/模型/插件配置。\n2. 手机完整离线版 KKGo-Mobile-2.11.0.apk（345,631,276 B，约 330 MB，SHA-256 23a855b97a6e4f171525b27b436713aec78341f6cef0f91afe5464b2fa0c31fa）请从 Release 或安装包 mobile 目录旁的说明下载：内置基础系统与内核，首启直接从安装包释放解压、无需联网下载；轻量在线版保留按需下载。\n3. 手机 2.11.0（versionCode 17）原生 UI「轻量无框」密度重做：页面边距 12dp、卡片圆角 14dp/内边距 12dp、描边更浅；运行状态改为「● 运行中」纯文字，127.0.0.1:18632 缩为引擎卡右上角 10.5sp 辅助文字；对话页原生顶栏 34dp、底栏约 46dp、快捷入口 4×2 紧凑磁贴；所有子页与弹窗收紧。新增文件搜索/排序/重命名/删除/图片预览/导出菜单与最近连接地址胶囊、连接状态弹窗。\n4. 内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1；运行时资产与 v3.19.0 runtime.json 一并上传（SHA-256 与上一版一致）。iOS/鸿蒙目前仅提供调研与架构方案文档，不含可安装包。"
+    },
+    "mobile": {
+        "version": "2.11.0",
+        "version_code": 17,
+        "tag": "v3.19.0",
+        "name": "KK Go 手机版 v2.11.0 · 原生 UI 轻量无框重做 + 文件管理/最近连接 + 完整离线双包",
+        "published_at": "2027-01-02T05:48:13Z",
+        "apk": "KKGo-Mobile-2.11.0.apk",
+        "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/KKGo-Mobile-2.11.0.apk",
+        "sha256": "23a855b97a6e4f171525b27b436713aec78341f6cef0f91afe5464b2fa0c31fa",
+        "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/KKGo-Mobile-2.11.0.apk.sha256",
+        "size": 345631276,
+        "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.19.0",
+        "runtime_bundle_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/runtime.json",
+        "notes": "1. 主推完整离线版 KKGo-Mobile-2.11.0.apk（345,631,276 B，约 329.6 MB，SHA-256 23a855b97a6e4f171525b27b436713aec78341f6cef0f91afe5464b2fa0c31fa）：已把 kkgo-rootfs-arm64.tar.gz（123,525,221 B）和 kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz（209,950,725 B）原样打进 APK，装好后首次点启动直接从安装包释放并做 SHA-256 校验，再断点续解到本地，全程零联网下载。\n2. 轻量在线版 KKGo-Mobile-2.11.0-Lite.apk（12,155,258 B，约 11.6 MB，SHA-256 67b3d4775de423649d4d0f2e817192e18d20d7f0588515f36717789005e3a67a），保留 .part 断点续传、多镜像与断点续解。\n3. 原生 UI「轻量无框」密度重做：页面边距 12dp、卡片圆角 14dp/内边距 12dp、描边更浅；「正在运行/运行中」改为「● 运行中」纯文字；127.0.0.1:18632 缩为引擎卡右上角 10.5sp 辅助文字、运行态副标题不再重复端口；对话页原生顶栏 34dp（状态点 + KK Go + 3 个 30dp 图标，点击 KK Go 弹出连接状态面板）；底栏约 46dp；首页快捷入口 4×2 紧凑磁贴；引擎/文件/设置/备份/终端/破甲工坊/Shizuku/诊断及所有弹窗（含破甲工坊编辑器）统一收紧行高、徽章、按钮与圆角。\n4. 文件管理升级：当前目录搜索（匹配计数）、名称/修改时间↓/大小↓排序、点按/长按管理菜单（文本预览、图片预览、导出到 下载/KKGo、复制路径、重命名、删除二次确认与 canonical path 递归防护）；连接电脑记住最近 4 条地址胶囊（点击回填、长按移除）；对话页顶栏「KK Go」连接状态弹窗可复制地址/刷新/跳引擎中心。\n5. 构建验证：versionCode 17 / versionName 2.11.0；离线 APK 内嵌 runtime-bundle.json 指向 v3.19.0，两份 tar.gz 流式校验 ZIP_STORED 且 size/SHA-256 一致；主题 CSS/注入 JS 哈希与源码一致；Java 源码无 TODO/空点击监听。本机无 Android 真机/模拟器/adb，原生界面像素级观感与真机首启解压待真机验收。"
+    }
 }
