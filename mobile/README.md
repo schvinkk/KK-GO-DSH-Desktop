@@ -1,6 +1,13 @@
-# KK Go 手机版（原生 Android APK v2.11.0：完整离线版 + 轻量在线版）
+# KK Go 手机版（原生 Android APK v2.12.0：扫一扫连接 / 剪贴板识别 / 小屏再收紧 + 完整离线版 + 轻量在线版）
 
-> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.11.0 主推完整离线版 `KKGo-Mobile-2.11.0.apk`（约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「安装并启动引擎」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.11.0-Lite.apk`（约 11.6 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.11.0 重点重做原生界面密度：去掉大边框/大胶囊/大留白，手机小屏同屏显示更多内容；同时补齐文件搜索/排序/重命名/删除/图片预览与最近连接。
+> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.12.0 主推完整离线版 `KKGo-Mobile-2.12.0.apk`（345,901,612 B，约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「启动本机 KK Go」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.12.0-Lite.apk`（12,425,594 B，约 11.8 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.12.0 新增远程「扫一扫」（Camera + ZXing 离线解码）、剪贴板地址识别与手动 token 折叠，并继续压缩引擎中心状态总览、运行态重复标题、模式切换与顶栏/底栏边框；没有 KK Go 桌面端时，可在任意 DSH 安装插件 `kkgo-dsh-mobile-link`（见仓库 `dsh-plugin/kkgo-mobile-link/` 与 Release 附件 `kkgo-dsh-mobile-link-1.0.0.tgz`）生成带 token 地址与二维码后用手机版连接。
+
+## v2.12.0：扫一扫连接 / 剪贴板识别 + 引擎/顶栏再收紧（versionCode 18）
+
+- **连接电脑更省事**：远程卡新增「扫一扫」——原生 Camera 预览 + ZXing core 3.5.3 离线解码（`MultiFormatReader`/`HybridBinarizer`/`PlanarYUVLuminanceSource`，必要时尝试旋转 90°），识别二维码里的 `kkgo://connect?url=&token=` 深链或 http(s) 私网/组网地址；仅允许本机/局域网/组网地址，只回填输入框并提示，点「连接并进入 KK Go」才真正跳转。新增 `CAMERA` 权限按需申请与拒绝文案，camera/autofocus 声明为可选特性。剪贴板检测到合法连接地址时显示「已识别剪贴板中的连接地址 · 点击填入」条（不展示其它剪贴板内容）；手动 token 输入默认折叠，扫到/粘贴无 token 地址时自动展开。
+- **小屏再收紧**：引擎中心状态总览（「● 运行中」+ `127.0.0.1:…`）不再套白底大卡片边框；运行态隐藏与状态行重复的「本机引擎运行中」大标题/副标题，合并为一行「DSH … · Node.js … · 已就绪」；首页本机卡运行/启动时收起重复说明，状态改为「服务已就绪 · 点击下方进入 KK Go 对话」；首页品牌栏、模式切换 38→34dp、对话页原生顶栏 34→32dp（按钮 30→28dp）、底部导航图标盒 24→22dp、引擎/连接/子按钮 40→38/34dp、输入框 padding 11/9→10/8、KkUi 卡片圆角 13dp/内边距 10.5dp、描边 `#E9EEF5/#DFE7F1` 全部统一收紧（2.11.0 已做的 12dp 页边距、纯文字状态、4×2 磁贴、全部子页弹窗收紧继续保留）。
+- **配套插件（无需 KK Go 桌面端）**：DSH 插件 `kkgo-dsh-mobile-link` 1.0.0 可装进任意 DSH 0.2.x，侧栏「手机连接」生成带当前 DSH token 的地址与离线二维码；手机版扫码/粘贴即可连当前 DSH。插件 7 项单测与真实 DSH 0.2.2-rc.5 端到端验证（经桥接加载首页 200、状态接口、二维码、匿名 401、无头 Chromium 面板无报错）均通过，详见 `dsh-plugin/kkgo-mobile-link/README.zh.md`。
+- **构建与验证**：javac / d8 / aapt2 / apksigner 真实构建通过（versionCode 18 / versionName 2.12.0，签名证书 SHA-256 `f84bca2d…d330a9`）。完整离线 APK `KKGo-Mobile-2.12.0.apk` 345,901,612 B，SHA-256 `315a52f02b9285d2ee9d8d4f5337560e80b039e4b3544e771292d247a1403644`；轻量 APK `KKGo-Mobile-2.12.0-Lite.apk` 12,425,594 B，SHA-256 `96bcf441610c84c23d9f72dca0e634b1f146a418df259c0973e7477dbd237693`。`aapt2 dump badging` 确认版本与 CAMERA 权限；dex 含 `QrScanDialog`/`openQrScan`/`refreshClipboardHint`/`2.12.0`/`kkgo-mobile-link`；离线包 `runtime-bundle.json` 指向 v3.20.0，两份 tar.gz 为 ZIP_STORED 且 size/SHA-256 与 runtime.json 一致。本机无 Android 真机/模拟器/adb，相机扫码与真机首启解压待真机验收。
 
 ## v2.11.0：原生界面「轻量无框」密度重做 + 文件管理/最近连接（versionCode 17）
 
