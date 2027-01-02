@@ -68,7 +68,7 @@ final class KkDialog {
         try {
             final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(a);
-            root.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 14));
+            root.setPadding(KkUi.dialogHorizontalPadding(a), dp(a, 14), KkUi.dialogHorizontalPadding(a), dp(a, 14));
 
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -203,7 +203,7 @@ final class KkDialog {
         try {
             final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(a);
-            root.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 14));
+            root.setPadding(KkUi.dialogHorizontalPadding(a), dp(a, 14), KkUi.dialogHorizontalPadding(a), dp(a, 14));
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
@@ -327,7 +327,7 @@ final class KkDialog {
         try {
             final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(a);
-            root.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 14));
+            root.setPadding(KkUi.dialogHorizontalPadding(a), dp(a, 14), KkUi.dialogHorizontalPadding(a), dp(a, 14));
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
@@ -444,7 +444,7 @@ final class KkDialog {
         if (a == null || a.isFinishing()) return;
         final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
         FrameLayout root = new FrameLayout(a);
-        root.setPadding(dp(a, 20), dp(a, 24), dp(a, 20), dp(a, 24));
+        root.setPadding(KkUi.dialogWideHorizontalPadding(a), dp(a, 24), KkUi.dialogWideHorizontalPadding(a), dp(a, 24));
 
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -560,7 +560,7 @@ final class KkDialog {
         try {
             final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(a);
-            root.setPadding(dp(a, 14), dp(a, 16), dp(a, 14), dp(a, 16));
+            root.setPadding(KkUi.dialogWideHorizontalPadding(a), dp(a, 16), KkUi.dialogWideHorizontalPadding(a), dp(a, 16));
 
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -635,7 +635,7 @@ final class KkDialog {
         try {
             final Dialog dialog = new Dialog(a, android.R.style.Theme_Translucent_NoTitleBar);
             FrameLayout root = new FrameLayout(a);
-            root.setPadding(dp(a, 14), dp(a, 16), dp(a, 14), dp(a, 16));
+            root.setPadding(KkUi.dialogHorizontalPadding(a), dp(a, 16), KkUi.dialogHorizontalPadding(a), dp(a, 16));
 
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.VERTICAL);

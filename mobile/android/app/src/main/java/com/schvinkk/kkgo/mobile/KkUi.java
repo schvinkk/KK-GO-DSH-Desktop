@@ -2,6 +2,7 @@ package com.schvinkk.kkgo.mobile;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -52,6 +53,59 @@ final class KkUi {
                 c.getResources().getDisplayMetrics()));
     }
 
+    // ------------------------------------------------------------------
+    // 2.14.0 自适应布局：手机 / 折叠屏 / 平板 / 横屏共用一套尺寸阶梯
+    // ------------------------------------------------------------------
+
+    /** 当前可用宽度（dp），多窗口、分屏和折叠屏开合后的真实窗口宽度，而不是物理屏幕宽度。 */
+    static int windowWidthDp(Context c) {
+        Configuration cf = c.getResources().getConfiguration();
+        if (cf.screenWidthDp > 0) return cf.screenWidthDp;
+        float density = c.getResources().getDisplayMetrics().density;
+        return density > 0 ? Math.round(c.getResources().getDisplayMetrics().widthPixels / density) : 360;
+    }
+
+    /** 宽度 ≥ 600dp：平板竖屏、横屏手机、展开的折叠屏，导航改为左侧栏并启用舒展密度。 */
+    static boolean isWide(Context c) {
+        return windowWidthDp(c) >= 600;
+    }
+
+    /** 宽度 ≥ 840dp：大平板与横屏平板，正文最大宽度收紧到 880dp，避免一行文字过长。 */
+    static boolean isLarge(Context c) {
+        return windowWidthDp(c) >= 840;
+    }
+
+    /** 页面左右留白：手机 12dp；宽屏至少 24dp，内容列随窗口平滑增长到 880dp 后居中，不出现断点跳变。 */
+    static int pageHorizontalPadding(Context c) {
+        int w = windowWidthDp(c);
+        if (w < 600) return dp(c, 12);
+        int content = Math.min(880, w - 48);
+        int centered = Math.round((w - content) / 2f);
+        return Math.max(dp(c, 24), dp(c, centered));
+    }
+
+    /** 所有原生页面的统一边距入口，配置变化时可由 Activity 重新套用。 */
+    static void applyPagePadding(Context c, LinearLayout col) {
+        int h = pageHorizontalPadding(c);
+        col.setPadding(h, dp(c, isWide(c) ? 14 : 10), h, dp(c, isWide(c) ? 32 : 22));
+    }
+
+    /** 弹窗左右留白：窄屏 16dp，平板/横屏时限制卡片最大 560dp 并水平居中，避免弹窗被拉成整屏宽。 */
+    static int dialogHorizontalPadding(Context c) {
+        int w = windowWidthDp(c);
+        if (w < 600) return dp(c, 16);
+        int maxDialog = Math.min(560, w - 48);
+        return Math.max(dp(c, 24), Math.round((w - maxDialog) / 2f));
+    }
+
+    /** 日志 / 图片预览等富内容弹窗：平板横屏允许放宽到 860dp，仍保持居中。 */
+    static int dialogWideHorizontalPadding(Context c) {
+        int w = windowWidthDp(c);
+        if (w < 600) return dp(c, 14);
+        int maxDialog = Math.min(860, w - 48);
+        return Math.max(dp(c, 24), Math.round((w - maxDialog) / 2f));
+    }
+
     static TextView text(Context c, String s, float sp, int color, boolean medium) {
         TextView tv = new TextView(c);
         tv.setText(s == null ? "" : s);
@@ -99,8 +153,10 @@ final class KkUi {
     static LinearLayout card(Context c) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(c, SURFACE, 13, STROKE, 1));
-        card.setPadding(dp(c, 10.5f), dp(c, 10.5f), dp(c, 10.5f), dp(c, 10.5f));
+        boolean wide = isWide(c);
+        card.setBackground(round(c, SURFACE, wide ? 14 : 13, STROKE, 1));
+        float pad = wide ? 13f : 10.5f;
+        card.setPadding(dp(c, pad), dp(c, pad), dp(c, pad), dp(c, pad));
         card.setElevation(dp(c, 0.2f));
         return card;
     }
@@ -109,7 +165,7 @@ final class KkUi {
     static LinearLayout plainCard(Context c) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(c, SURFACE, 13, STROKE, 1));
+        card.setBackground(round(c, SURFACE, isWide(c) ? 14 : 13, STROKE, 1));
         card.setElevation(dp(c, 0.2f));
         return card;
     }
@@ -274,14 +330,16 @@ final class KkUi {
     static LinearLayout compactQuickTile(Context c, int iconType, int iconBg, int iconFg, String label) {
         LinearLayout box = column(c);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setBackground(ripple(round(c, SURFACE, 10, STROKE, 1), 0x12000000));
-        box.setPadding(dp(c, 4), dp(c, 7), dp(c, 4), dp(c, 6));
+        boolean wide = isWide(c);
+        box.setPadding(dp(c, 4), dp(c, wide ? 9 : 7), dp(c, 4), dp(c, wide ? 8 : 6));
+        box.setBackground(ripple(round(c, SURFACE, wide ? 12 : 10, STROKE, 1), 0x12000000));
         box.setClickable(true);
         box.setFocusable(true);
         box.setContentDescription(label);
-        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 26, 8);
-        box.addView(badge, new LinearLayout.LayoutParams(dp(c, 26), dp(c, 26)));
-        TextView t = text(c, label, 10.3f, TEXT_SUB, true);
+        int icon = wide ? 30 : 26;
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, icon, wide ? 10 : 8);
+        box.addView(badge, new LinearLayout.LayoutParams(dp(c, icon), dp(c, icon)));
+        TextView t = text(c, label, wide ? 11.4f : 10.3f, TEXT_SUB, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -292,19 +350,21 @@ final class KkUi {
     }
 
     static LinearLayout iconAction(Context c, int iconType, int iconBg, int iconFg, String title, String sub) {
+        boolean wide = isWide(c);
         LinearLayout box = column(c);
-        box.setBackground(ripple(round(c, SURFACE_SOFT, 11, STROKE, 1), 0x14000000));
-        box.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
+        box.setBackground(ripple(round(c, SURFACE_SOFT, wide ? 12 : 11, STROKE, 1), 0x14000000));
+        box.setPadding(dp(c, wide ? 11 : 8), dp(c, wide ? 11 : 8), dp(c, wide ? 11 : 8), dp(c, wide ? 11 : 8));
         box.setClickable(true);
         box.setFocusable(true);
-        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 26, 8);
-        box.addView(badge, new LinearLayout.LayoutParams(dp(c, 26), dp(c, 26)));
-        TextView t = text(c, title, 12.3f, TEXT, true);
+        int icon = wide ? 30 : 26;
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, icon, wide ? 10 : 8);
+        box.addView(badge, new LinearLayout.LayoutParams(dp(c, icon), dp(c, icon)));
+        TextView t = text(c, title, wide ? 13.5f : 12.3f, TEXT, true);
         LinearLayout.LayoutParams tlp = lpMatchWrap();
-        tlp.topMargin = dp(c, 5);
+        tlp.topMargin = dp(c, wide ? 7 : 5);
         box.addView(t, tlp);
         if (!TextUtils.isEmpty(sub)) {
-            TextView s = text(c, sub, 10f, TEXT_DIM, false);
+            TextView s = text(c, sub, wide ? 11.2f : 10f, TEXT_DIM, false);
             s.setMaxLines(2);
             s.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams slp = lpMatchWrap();
@@ -321,26 +381,28 @@ final class KkUi {
     /** 带左侧圆角图标、标题/副标题、右侧说明与箭头的可点击行（紧凑 44dp）。 */
     static LinearLayout actionRow(Context c, int iconType, int iconBg, int iconFg,
                                   String title, String subtitle, String trailing, boolean chevron, boolean danger) {
+        boolean wide = isWide(c);
         LinearLayout r = row(c);
         r.setBackground(ripple(round(c, SURFACE, 0), 0x0F000000));
-        r.setPadding(dp(c, 10), dp(c, 7.5f), dp(c, 9), dp(c, 7.5f));
+        r.setPadding(dp(c, wide ? 12 : 10), dp(c, wide ? 10 : 7.5f), dp(c, wide ? 12 : 9), dp(c, wide ? 10 : 7.5f));
         r.setClickable(true);
         r.setFocusable(true);
-        r.setMinimumHeight(dp(c, 44));
+        r.setMinimumHeight(dp(c, wide ? 54 : 44));
 
-        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 28, 9);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(c, 28), dp(c, 28));
-        blp.rightMargin = dp(c, 8);
+        int badgeSize = wide ? 32 : 28;
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, badgeSize, wide ? 10 : 9);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(c, badgeSize), dp(c, badgeSize));
+        blp.rightMargin = dp(c, wide ? 11 : 8);
         r.addView(badge, blp);
 
         LinearLayout texts = column(c);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView t = text(c, title, 13.3f, danger ? WARN : TEXT, true);
+        TextView t = text(c, title, wide ? 14.5f : 13.3f, danger ? WARN : TEXT, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(t);
         if (!TextUtils.isEmpty(subtitle)) {
-            TextView s = text(c, subtitle, 11.2f, TEXT_DIM, false);
+            TextView s = text(c, subtitle, wide ? 12.2f : 11.2f, TEXT_DIM, false);
             s.setSingleLine(true);
             s.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams slp = lpMatchWrap();
@@ -350,7 +412,7 @@ final class KkUi {
         r.addView(texts);
 
         if (!TextUtils.isEmpty(trailing)) {
-            TextView tv = text(c, trailing, 11.2f, TEXT_DIM, false);
+            TextView tv = text(c, trailing, wide ? 12.2f : 11.2f, TEXT_DIM, false);
             tv.setSingleLine(true);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tlp.leftMargin = dp(c, 6);
@@ -385,13 +447,14 @@ final class KkUi {
     /** 顶部/底部安全区之外统一页面头部：紧凑标题 + 副标题。 */
     static LinearLayout pageHeader(Context c, String title, String subtitle) {
         LinearLayout box = column(c);
-        TextView t = text(c, title, 20, TEXT, true);
+        boolean wide = isWide(c);
+        TextView t = text(c, title, wide ? 23 : 20, TEXT, true);
         t.setLetterSpacing(0.01f);
         box.addView(t);
         if (!TextUtils.isEmpty(subtitle)) {
-            TextView s = text(c, subtitle, 11.2f, TEXT_DIM, false);
+            TextView s = text(c, subtitle, wide ? 12.4f : 11.2f, TEXT_DIM, false);
             LinearLayout.LayoutParams slp = lpMatchWrap();
-            slp.topMargin = dp(c, 3);
+            slp.topMargin = dp(c, wide ? 4 : 3);
             box.addView(s, slp);
         }
         return box;

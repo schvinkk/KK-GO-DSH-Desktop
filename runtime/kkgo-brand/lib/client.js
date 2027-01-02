@@ -1081,6 +1081,20 @@ body[data-ds-dark-theme] .bt-ov-chip { color: #8FC0FF !important; }
 .kk-armor-toast { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); background: #1F2937; color: #fff; font-size: 12.5px; font-weight: 600; padding: 9px 16px; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.25); z-index: 2147483100; pointer-events: none; }
 body[data-ds-dark-theme] .kk-armor-btn.danger:hover { background: rgba(214,69,69,.15); border-color: rgba(214,69,69,.35); color: #FF8E8E; }
 body[data-ds-dark-theme] .kk-armor-card:hover { box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+/* 3.22.0 窄窗口/小笔记本与高分屏自适应：窗口被压窄时收紧外边距、限制弹层宽度，避免拥挤和横向溢出 */
+@media (max-width: 1120px) {
+  .pI_x6G_centerCol { border-radius: 16px !important; margin: 6px 6px 6px 2px !important; }
+  .wSkVaW_headerBlank { height: 40px !important; min-height: 40px !important; padding: 0 8px !important; }
+  [class*="pXSMma_root"] { padding-left: 12px; padding-right: 12px; }
+  [class*="pXSMma_titleGroup"] > span:first-child { font-size: 24px !important; line-height: 32px !important; }
+  .kk-armor { padding: 20px 20px 32px; }
+  .kk-armor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [role="dialog"], .bt-ui-dialog { max-width: min(560px, calc(100vw - 40px)) !important; }
+  .VOzbGW_panel { max-height: calc(100dvh - 28px) !important; }
+}
+@media (min-width: 1500px) {
+  .kk-armor-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) {
   .kk-armor { padding: 16px 14px 28px; }
   .kk-armor-grid { grid-template-columns: 1fr; }

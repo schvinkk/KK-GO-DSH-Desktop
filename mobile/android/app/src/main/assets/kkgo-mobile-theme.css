@@ -1752,3 +1752,55 @@ button.pXSMma_workspace:hover, button.cubgiG_seat:hover { background: var(--kk-s
     border-radius: 12px !important;
   }
 }
+
+/* ============================================================
+   KK Go 2.14.0 · 手机 / 折叠屏 / 平板 / 横屏自适应
+   A. 600–760dp：保留抽屉交互，但不再用 84vw 巨型抽屉
+   B. ≥600dp 触屏：放大触摸热区，弹层限宽居中
+   C. 761–1024dp：平板横屏/桌面窄窗，收紧画布边距
+   D. ≥1024dp：大平板与外接屏
+   ============================================================ */
+@media (min-width: 600px) and (max-width: 760px) {
+  .pI_x6G_sidebarCol { width: 320px !important; max-width: 42vw !important; }
+  [class*="hHd-Xa_root"] { padding: 14px 10px 14px 14px !important; }
+  [class*="hHd-Xa_panelRow"] { height: 44px !important; font-size: 14px !important; }
+  [class*="YDXeBa_projectRow"], [class*="YDXeBa_sessionRow"] { height: 44px !important; font-size: 14px !important; }
+  [class*="pXSMma_root"] { padding: 0 20px !important; }
+  [class*="wSkVaW_composerStack"] { padding-left: 20px !important; padding-right: 20px !important; }
+  .ZuhsRW_createDialog.ZuhsRW_createDialog { width: min(580px, calc(100vw - 48px)) !important; max-width: 580px !important; }
+  .kk-armor { padding: 20px 24px 36px !important; }
+  .kk-armor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+/* 布局限宽只按宽度判定（不依赖 pointer: coarse），平板外接键鼠 / ChromeOS / 电脑窄窗同样生效 */
+@media (min-width: 600px) {
+  [role="dialog"], [role="menu"], [role="listbox"] { max-width: min(560px, calc(100vw - 48px)) !important; }
+  .bt-ui-dialog, .bt-ui-dialog.bt-settings { width: min(560px, calc(100vw - 48px)) !important; max-width: min(560px, calc(100vw - 48px)) !important; }
+  .VOzbGW_panel { width: min(640px, calc(100vw - 48px)) !important; max-width: min(640px, calc(100vw - 48px)) !important; max-height: calc(100dvh - 32px) !important; }
+  .ZuhsRW_createDialog.ZuhsRW_createDialog, .ZuhsRW_dialog { width: min(580px, calc(100vw - 48px)) !important; max-width: 580px !important; }
+  .kk-armor { max-width: 920px; margin: 0 auto; padding: 20px 24px 36px !important; }
+  .kk-armor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+@media (min-width: 600px) and (pointer: coarse) {
+  button, [role="button"] { touch-action: manipulation; }
+  [class*="hHd-Xa_iconButton"], [class*="bhn1Oq_iconButton"], [class*="bhn1Oq_searchButton"], [class*="IW6AQa_iconButton"] { min-width: 40px !important; min-height: 40px !important; }
+  [class*="hHd-Xa_panelRow"], [class*="YDXeBa_projectRow"], [class*="YDXeBa_sessionRow"] { min-height: 44px !important; }
+  .hHd-Xa_newSession { min-height: 46px !important; }
+  [class*="yHnPSG_trigger"] { min-height: 46px !important; }
+}
+
+@media (min-width: 761px) and (max-width: 1024px) {
+  .pI_x6G_frame { padding: 8px !important; gap: 8px !important; }
+  .pI_x6G_centerCol { border-radius: 18px !important; }
+  .pI_x6G_sidebarCol { max-width: 32vw !important; }
+  [class*="wSkVaW_headerBlank"] { height: 52px !important; padding: 0 12px !important; }
+  [class*="pXSMma_root"] { padding: 0 24px !important; }
+  [class*="wSkVaW_composerStack"] { padding-left: 22px !important; padding-right: 22px !important; }
+  [data-plugin-panel="true"] { padding-left: 22px !important; padding-right: 22px !important; }
+  [data-plugin-panel="true"] [class*="_cardDesc"] { -webkit-line-clamp: 2; }
+}
+
+@media (min-width: 1024px) {
+  .kk-armor-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+}

@@ -4,9 +4,9 @@
 #         从 APK 资产名解析手机版版本，显示更新说明，DownloadManager 下载 + SHA-256 校验 + 调起系统安装器，
 #         支持后台下载恢复/断点续传式进度、安装权限引导；v2.2.0: 参考 dsh-Go 强化安卓本机运行时。
 param(
-    [string]$Version = '2.13.0',
-    [int]$VersionCode = 19,
-    [string]$ReleaseTag = 'v3.21.0',
+    [string]$Version = '2.14.0',
+    [int]$VersionCode = 20,
+    [string]$ReleaseTag = 'v3.22.0',
     [switch]$BundleRuntime,
     [switch]$Offline
 )

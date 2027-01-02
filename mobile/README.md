@@ -1,6 +1,17 @@
-# KK Go 手机版（原生 Android APK v2.13.0：扫码/相册二维码/剪贴板连接修复 + 完整离线版 + 轻量在线版）
+# KK Go 手机版（原生 Android APK v2.14.0：手机/折叠屏/平板自适应布局 + 页面字号调节 + 完整离线版 + 轻量在线版）
 
-> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.13.0 主推完整离线版 `KKGo-Mobile-2.13.0.apk`（345,938,476 B，约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「启动本机 KK Go」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.13.0-Lite.apk`（12,462,458 B，约 11.9 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.13.0 重点修复连接链路真实 Bug：扫码相机切后台返回黑屏、权限被永久拒绝无出路、Android 10+ 剪贴板读不到、URL 尾部标点/空 token 处理错误、token 过期只显示 401 白板；同时新增手电筒、周期自动对焦、横竖屏纠偏、相册选二维码离线识别。没有 KK Go 桌面端时，可在任意 DSH 安装插件 `kkgo-dsh-mobile-link`（见仓库 `dsh-plugin/kkgo-mobile-link/` 与 Release 附件 `kkgo-dsh-mobile-link-1.0.0.tgz`）生成带 token 地址与二维码后用手机版连接。
+> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.14.0 主推完整离线版 `KKGo-Mobile-2.14.0.apk`（345,909,804 B，约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「启动本机 KK Go」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.14.0-Lite.apk`（12,433,786 B，约 11.9 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.14.0 重点做全设备自适应：600dp/840dp 断点、手机底部导航/平板左侧栏自动切换、旋转分屏原地重排、页面 880dp 内容列居中、弹窗 560dp 限宽、WebView 折叠屏/平板 CSS 全套适配，并新增「对话页面字号」90–130% 五档调节与浅色启动窗口。
+
+## v2.14.0：手机 / 折叠屏 / 平板 / 横屏自适应 + 页面字号调节（versionCode 20）
+
+- **原生导航自适应**：`KkUi.windowWidthDp()` 读取当前窗口真实 dp（兼容分屏/悬浮窗/折叠屏开合），600dp 宽屏断点自动把底部 Tab 切换为左侧 78dp（≥840dp 为 88dp）导航栏，图标/标签/热区按宽度重排；键盘弹出时宽屏不再隐藏侧栏。`onConfigurationChanged` 原地重排导航、四个主页面与子页面头部边距，旋转/折叠不重建 Activity、不丢状态。
+- **原生页面去固定边距**：`KkUi.pageHorizontalPadding()` 统一手机 12dp / 宽屏 ≥24dp，内容列随窗口平滑增长到 880dp 后自动居中（无断点跳变）；卡片、快捷磁贴、行列表按宽屏提高内边距、图标与字号；弹窗限宽 560dp 居中，日志与图片预览 860dp，操作菜单/提示框/输入框全部走统一规则。
+- **DSH WebView 平板 CSS**：600–760dp 折叠屏抽屉 320px/42vw；≥600dp 触屏按钮/列表/输入区热区 ≥40–46dp；761–1024dp 平板横屏画布边距收紧到 8px、插件面板 22px、侧栏 ≤32vw；≥1024dp 破甲工坊三列；设置面板 640dp、目录选择器 580dp、对话框 560dp，全部居中限宽。CSS 规则只按宽度判定（外接键鼠平板/ChromeOS 同样生效）。
+- **视口实时同步**：`mobile-inject.js` 监听 `resize` / `orientationchange` / `visualViewport`，向 `<html>` 写入 `kkgo-tablet` / `kkgo-wide` / `kkgo-landscape` 并提供 `KKGoMobile.isTablet()`。
+- **真实新功能「对话页面字号」**：设置 → 界面与体验 → 对话页面字号，90/100/110/120/130% 五档循环，立即 `WebSettings.setTextZoom()` 并持久化；`onCreate` 做范围兜底。
+- **启动与系统**：`styles.xml` 窗口背景由纯黑改 `#F4F6FA`，浅色状态栏/导航栏与 `windowLightStatusBar/NavigationBar=true`，去掉 `windowDisablePreview` 黑屏占位；`AndroidManifest` 声明 `resizeableActivity="true"`，支持分屏、悬浮窗、自由窗口。
+- **桌面端**：`runtime/kkgo-brand/lib/client.js` 同步加入 `≤1120px` 窄窗口收紧与 `≥1500px` 三列规则（桌面安装包当前稳定为 3.21.0，源码已合入主分支）。
+- **构建与验证**：`aapt2 / javac / d8 / zipalign / apksigner` 真实构建通过（versionCode 20 / versionName 2.14.0，签名证书 SHA-256 `f84bca2dd2ca1ed59f805bee154266c0ab8bd9abd8d6c729569159ff89d330a9`，与 2.13.0 同签名可直接覆盖安装）。完整离线 APK `KKGo-Mobile-2.14.0.apk` 345,909,804 B，SHA-256 `cbfa2a73f2b5a8fd207fbfbe2ac04e90aa556adbc900cf5f7b33da1acda3e500`；轻量 APK `KKGo-Mobile-2.14.0-Lite.apk` 12,433,786 B，SHA-256 `48204bb7f7d6a86740bc5c9095688b09ba486f26c3c908777bfe25a292353f41`。离线包内两份 tar.gz 为 Stored，流式校验 SHA-256 与 `runtime.json` 完全一致；`aapt2 dump badging` 确认 versionCode 20 / versionName 2.14.0；dex 含 `onConfigurationChanged` / `attachShellChildren` / `configureNavForWidth` / `cycleWebTextZoom` / `dialogHorizontalPadding` / `dialogWideHorizontalPadding` / `setTextZoom`。自动化：`scripts/test_mobile_responsive.mjs` 38/38 通过；无头 Chromium 在 390/700/800/1280/1600 五档视口计算样式 13/13 通过（折叠屏抽屉 42vw 上限、平板对话框 560px、设置 640px、破甲工坊 1/2/3 列）。**无 Android 真机/模拟器环境，真机触摸与旋转动画仍需在真机做最终目视验收。**
 
 ## v2.13.0：连接可靠性 Bug 修复 + 相册二维码 / 手电筒 / 自动对焦（versionCode 19）
 

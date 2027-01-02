@@ -130,8 +130,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    static final String APP_VERSION = "2.13.0";
-    private static final int APP_VERSION_CODE = 19;
+    static final String APP_VERSION = "2.14.0";
+    private static final int APP_VERSION_CODE = 20;
     private static final int REQ_PICK_FOLDER = 1009;
     private boolean kernelUpdateBusy = false;
     private String kernelPhaseText = "";
@@ -146,6 +146,14 @@ public class MainActivity extends Activity {
     private TextView remoteClipHint = null;
     private String pendingClipUrl = "";
     private static final String KEY_WEB_THEME = "web_theme_enabled";
+    private static final String KEY_WEB_TEXT_ZOOM = "web_text_zoom";
+    private int webTextZoom = 100;
+    private TextView settingsZoomSub;
+    private boolean navRailMode = false;
+    private LinearLayout navRow;
+    private View navLine;
+    private View navRailDivider;
+    private LinearLayout subPageHeader;
     private static final String KEY_RECENT_URLS = "recent_remote_urls";
     private static final int TAB_CHAT = 0;
     private static final int TAB_ENGINE = 1;
@@ -360,6 +368,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         webThemeEnabled = prefs.getBoolean(KEY_WEB_THEME, true);
+        webTextZoom = prefs.getInt(KEY_WEB_TEXT_ZOOM, 100);
+        if (webTextZoom < 90 || webTextZoom > 130) webTextZoom = 100;
         configureWindow();
 
         root = new FrameLayout(this);
@@ -446,11 +456,107 @@ public class MainActivity extends Activity {
         settingsScroll.setVisibility(View.GONE);
 
         bottomNav = buildBottomNav();
-        shellView.addView(bottomNav, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        navRailDivider = new View(this);
+        navRailDivider.setBackgroundColor(0xFFEDF1F6);
+        attachShellChildren();
 
         installKeyboardWatcher();
         applyTabVisibility();
+    }
+
+    /** 手机/平板/横屏/分屏共用：窄屏底部导航，宽度 ≥ 600dp 自动切换为左侧导航栏。 */
+    private void attachShellChildren() {
+        boolean wide = KkUi.isWide(this);
+        navRailMode = wide;
+        shellView.removeAllViews();
+        configureNavForWidth(wide);
+        if (wide) {
+            shellView.setOrientation(LinearLayout.HORIZONTAL);
+            int railWidth = KkUi.isLarge(this) ? dp(88) : dp(78);
+            shellView.addView(bottomNav, new LinearLayout.LayoutParams(railWidth, ViewGroup.LayoutParams.MATCH_PARENT));
+            shellView.addView(navRailDivider, new LinearLayout.LayoutParams(Math.max(1, dp(0.5f)), ViewGroup.LayoutParams.MATCH_PARENT));
+            shellView.addView(tabHost, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        } else {
+            shellView.setOrientation(LinearLayout.VERTICAL);
+            shellView.addView(tabHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            shellView.addView(bottomNav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private void configureNavForWidth(boolean wide) {
+        if (bottomNav == null || navRow == null) return;
+        bottomNav.setElevation(dp(wide ? 0 : 5));
+        if (navLine != null) navLine.setVisibility(wide ? View.GONE : View.VISIBLE);
+        navRow.setOrientation(wide ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        navRow.setGravity(wide ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL) : Gravity.CENTER_VERTICAL);
+        navRow.setPadding(dp(6), dp(wide ? 18 : 3), dp(6), dp(wide ? 6 : 3));
+        for (int i = 0; i < 4; i++) {
+            LinearLayout item = navItems[i];
+            if (item == null) continue;
+            item.setPadding(0, dp(wide ? 6 : 1), 0, dp(wide ? 6 : 1));
+            item.setMinimumHeight(dp(wide ? 62 : 0));
+            FrameLayout box = navIconBoxes[i];
+            if (box != null) {
+                LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(wide ? 52 : 44), dp(wide ? 30 : 22));
+                box.setLayoutParams(iblp);
+                if (box.getChildCount() > 0) {
+                    View icon = box.getChildAt(0);
+                    FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) icon.getLayoutParams();
+                    ilp.width = dp(wide ? 21 : 18);
+                    ilp.height = dp(wide ? 21 : 18);
+                    icon.setLayoutParams(ilp);
+                }
+            }
+            TextView label = navLabels[i];
+            if (label != null) {
+                label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, wide ? 11.4f : 10f);
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) label.getLayoutParams();
+                llp.topMargin = dp(wide ? 3 : 1);
+                label.setLayoutParams(llp);
+            }
+            LinearLayout.LayoutParams lp;
+            if (wide) {
+                lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = i == 0 ? 0 : dp(4);
+            } else {
+                lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            }
+            item.setLayoutParams(lp);
+        }
+        updateNavStyles();
+    }
+
+    /** 方向、分屏、折叠屏开合后不重建 Activity：原地刷新导航模式、页面留白与子页面边距。 */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        try {
+            configureWindow();
+            if (shellView != null) attachShellChildren();
+            KkUi.applyPagePadding(this, pageColumnOf(setupView));
+            KkUi.applyPagePadding(this, pageColumnOf(engineScroll));
+            KkUi.applyPagePadding(this, pageColumnOf(filesScroll));
+            KkUi.applyPagePadding(this, pageColumnOf(settingsScroll));
+            if (subPageHeader != null) {
+                int h = KkUi.pageHorizontalPadding(this);
+                subPageHeader.setPadding(h, 0, h, 0);
+            }
+            if (root != null) {
+                root.requestLayout();
+                root.invalidate();
+            }
+            if (webView != null) {
+                webView.requestLayout();
+                applyPageTheme(webView);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private LinearLayout pageColumnOf(ScrollView sv) {
+        if (sv == null || sv.getChildCount() == 0) return new LinearLayout(this);
+        View child = sv.getChildAt(0);
+        return child instanceof LinearLayout ? (LinearLayout) child : new LinearLayout(this);
     }
 
     @Override
@@ -605,7 +711,7 @@ public class MainActivity extends Activity {
         sv.setVerticalScrollBarEnabled(false);
 
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(12), dp(10), dp(12), dp(22));
+        KkUi.applyPagePadding(this, col);
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1361,11 +1467,13 @@ public class MainActivity extends Activity {
         View line = new View(this);
         line.setBackgroundColor(0xFFEDF1F6);
         wrapper.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f))));
+        navLine = line;
 
         LinearLayout row = KkUi.row(this);
         row.setPadding(dp(8), dp(3), dp(8), dp(3));
         wrapper.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        navRow = row;
 
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -1479,7 +1587,7 @@ public class MainActivity extends Activity {
                     int rootHeight = root.getHeight();
                     if (rootHeight > baseHeight[0]) baseHeight[0] = rootHeight;
                     boolean keyboardOpen = baseHeight[0] > 0 && (baseHeight[0] - h) > dp(160);
-                    boolean hide = keyboardOpen && currentTab == TAB_CHAT && webActive;
+                    boolean hide = keyboardOpen && currentTab == TAB_CHAT && webActive && !KkUi.isWide(MainActivity.this);
                     int want = hide ? View.GONE : View.VISIBLE;
                     if (bottomNav.getVisibility() != want) bottomNav.setVisibility(want);
                 } catch (Exception ignored) {
@@ -2377,7 +2485,7 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(12), dp(10), dp(12), dp(22));
+        KkUi.applyPagePadding(this, col);
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -3145,7 +3253,7 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(12), dp(10), dp(12), dp(22));
+        KkUi.applyPagePadding(this, col);
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -3852,7 +3960,7 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(12), dp(10), dp(12), dp(22));
+        KkUi.applyPagePadding(this, col);
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -3922,6 +4030,12 @@ public class MainActivity extends Activity {
             }
         });
         uiCard.addView(refreshUiRow);
+        KkUi.addDivider(this, uiCard, 54);
+        LinearLayout zoomRow = KkUi.actionRow(this, KkIconView.SWAP, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP,
+                "对话页面字号", zoomSummary(), "", true, false);
+        settingsZoomSub = findActionRowSubtitle(zoomRow);
+        zoomRow.setOnClickListener(v -> cycleWebTextZoom());
+        uiCard.addView(zoomRow);
         col.addView(uiCard, KkUi.lpMatchWrap());
 
         // 数据与工具（2.5.0 特色功能）
@@ -4204,8 +4318,29 @@ public class MainActivity extends Activity {
         toast(webThemeEnabled ? "已开启 KK Go 浅色主题（强制统一浅色）" : "已切换回 DSH 原始主题");
     }
 
+    private String zoomSummary() {
+        return "当前 " + webTextZoom + "% · 90–130% 可调，适配高分屏、平板与长辈阅读";
+    }
+
+    /** 对话网页字号：手机小屏怕字小、平板高分屏怕字更小，五档循环并立即写入 WebView。 */
+    private void cycleWebTextZoom() {
+        final int[] steps = {90, 100, 110, 120, 130};
+        int idx = 1;
+        for (int i = 0; i < steps.length; i++) {
+            if (steps[i] == webTextZoom) { idx = i; break; }
+        }
+        webTextZoom = steps[(idx + 1) % steps.length];
+        prefs.edit().putInt(KEY_WEB_TEXT_ZOOM, webTextZoom).apply();
+        if (webView != null) {
+            try { webView.getSettings().setTextZoom(webTextZoom); } catch (Exception ignored) {}
+        }
+        if (settingsZoomSub != null) settingsZoomSub.setText(zoomSummary());
+        toast("对话页面字号：" + webTextZoom + "%");
+    }
+
     private void refreshSettingsUi() {
         if (settingsVersionPill == null) return;
+        if (settingsZoomSub != null) settingsZoomSub.setText(zoomSummary());
         applyThemeSwitchUi();
         applyLanShareUi();
         applyBackupAutoUi();
@@ -4328,8 +4463,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout header = KkUi.row(this);
+        subPageHeader = header;
         header.setBackgroundColor(KkUi.SURFACE);
-        header.setPadding(dp(8), 0, dp(12), 0);
+        int headerPad = KkUi.isWide(this) ? KkUi.pageHorizontalPadding(this) : dp(8);
+        header.setPadding(headerPad, 0, KkUi.isWide(this) ? headerPad : dp(12), 0);
         FrameLayout back = barIconButton(KkIconView.CHEVRON_LEFT, "返回", this::closeSubPage);
         header.addView(back, new LinearLayout.LayoutParams(dp(32), dp(32)));
         subPageTitle = KkUi.text(this, "", 15, KkUi.TEXT, true);
@@ -4437,7 +4574,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout pageColumn() {
         LinearLayout col = KkUi.column(this);
-        col.setPadding(dp(12), dp(10), dp(12), dp(22));
+        KkUi.applyPagePadding(this, col);
         return col;
     }
 
@@ -6642,6 +6779,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
+        s.setTextZoom(webTextZoom);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(true);
