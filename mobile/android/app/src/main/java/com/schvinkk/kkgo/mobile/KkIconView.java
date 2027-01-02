@@ -55,6 +55,7 @@ final class KkIconView extends View {
     static final int EXPORT = 40;
     static final int BOLT = 41;
     static final int STAR_FILLED = 42;
+    static final int CAMERA = 43;
 
     private int icon;
     private int color;
@@ -508,6 +509,18 @@ final class KkIconView extends View {
                 path.lineTo(12.6f, 10.2f);
                 path.close();
                 canvas.drawPath(path, paint);
+                break;
+            case CAMERA:
+                // 相机机身 + 顶部取景凸起 + 镜头
+                rect.set(3.4f, 7.2f, 20.6f, 19.2f);
+                canvas.drawRoundRect(rect, 3.2f, 3.2f, paint);
+                path.moveTo(8.2f, 7.2f);
+                path.lineTo(9.6f, 4.8f);
+                path.lineTo(14.4f, 4.8f);
+                path.lineTo(15.8f, 7.2f);
+                canvas.drawPath(path, paint);
+                canvas.drawCircle(12f, 13.2f, 3.5f, paint);
+                canvas.drawCircle(17.2f, 10.1f, 0.7f, paint);
                 break;
             default:
                 canvas.drawCircle(12f, 12f, 8f, paint);

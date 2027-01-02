@@ -63,3 +63,6 @@ mobile/dist/
 !runtime/tools/pnpm/bin/
 !runtime/tools/pnpm/bin/**
 !runtime/tools/pnpm/**/*.exe
+
+# 插件打包产物（随 GitHub Release 上传，不提交进 git）
+/dist/

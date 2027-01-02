@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "KK Go Mobile Link",
+    "description": "Turn any DeepSeek Harness into a phone-connectable host: KK Go Mobile can connect over LAN or mesh VPN without installing KK Go Desktop.",
+    "detail": "docs/DETAIL.md"
+  }
+}

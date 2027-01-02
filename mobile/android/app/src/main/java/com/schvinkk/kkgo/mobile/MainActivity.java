@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM_AUDIO = 4102;
     private static final int REQ_NOTIF = 4104;
     private static final int REQ_INSTALL_PACKAGES = 4105;
+    private static final int REQ_CAMERA = 4106;
     private static final String KEY_UPDATE_PROMPTED = "update_prompted_mobile_version";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check_ms";
     private static final String KEY_UPDATE_DL_ID = "update_download_id";
@@ -118,14 +119,20 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    static final String APP_VERSION = "2.11.0";
-    private static final int APP_VERSION_CODE = 17;
+    static final String APP_VERSION = "2.12.0";
+    private static final int APP_VERSION_CODE = 18;
     private static final int REQ_PICK_FOLDER = 1009;
     private boolean kernelUpdateBusy = false;
     private String kernelPhaseText = "";
     private int kernelPercent = 0;
     private boolean kernelIndeterminate = true;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
+    private boolean pendingQrScan = false;
+    private boolean remoteTokenExpanded = false;
+    private LinearLayout remoteTokenWrap = null;
+    private TextView remoteTokenToggle = null;
+    private TextView remoteClipHint = null;
+    private String pendingClipUrl = "";
     private static final String KEY_WEB_THEME = "web_theme_enabled";
     private static final String KEY_RECENT_URLS = "recent_remote_urls";
     private static final int TAB_CHAT = 0;
@@ -175,6 +182,7 @@ public class MainActivity extends Activity {
     private TextView stopLocalBtn;
     private TextView localStatus;
     private ProgressBar localProgress;
+    private TextView localDesc;
     private String runMode = MODE_LOCAL;
     private boolean localStarting = false;
     private WebView webView;
@@ -593,18 +601,18 @@ public class MainActivity extends Activity {
         LinearLayout header = KkUi.row(this);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(30), dp(30));
         logoLp.rightMargin = dp(8);
         header.addView(logo, logoLp);
 
         LinearLayout brandCol = KkUi.column(this);
         brandCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout brandRow = KkUi.row(this);
-        TextView brandName = KkUi.text(this, "KK Go", 18, KkUi.TEXT, true);
+        TextView brandName = KkUi.text(this, "KK Go", 17, KkUi.TEXT, true);
         brandRow.addView(brandName);
         TextView pro = KkUi.pill(this, "PRO", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
-        pro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
-        pro.setPadding(dp(6), dp(2), dp(6), dp(2));
+        pro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+        pro.setPadding(dp(5), dp(1), dp(5), dp(1));
         LinearLayout.LayoutParams proLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         proLp.leftMargin = dp(5);
@@ -617,29 +625,29 @@ public class MainActivity extends Activity {
         header.addView(brandCol);
 
         updateTopBtn = KkUi.pill(this, "v" + APP_VERSION, KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP);
-        updateTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        updateTopBtn.setPadding(dp(9), dp(4), dp(9), dp(4));
+        updateTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        updateTopBtn.setPadding(dp(8), dp(3), dp(8), dp(3));
         updateTopBtn.setOnClickListener(v -> checkForUpdates(true));
         header.addView(updateTopBtn);
         col.addView(header, KkUi.lpMatchWrap());
 
         // 模式切换：浅灰分段 + 白色选中滑块（紧凑 38dp）
         LinearLayout modeBox = KkUi.row(this);
-        modeBox.setBackground(KkUi.round(this, 0xFFEAEEF5, 12));
-        modeBox.setPadding(dp(3), dp(3), dp(3), dp(3));
+        modeBox.setBackground(KkUi.round(this, 0xFFEAEEF5, 10));
+        modeBox.setPadding(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f));
         localModeTab = buildLocalModeTab();
-        modeBox.addView(localModeTab, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        modeBox.addView(localModeTab, new LinearLayout.LayoutParams(0, dp(34), 1f));
         remoteModeTab = buildRemoteModeTab();
-        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        rmlp.leftMargin = dp(3);
+        LinearLayout.LayoutParams rmlp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        rmlp.leftMargin = dp(2.5f);
         modeBox.addView(remoteModeTab, rmlp);
-        col.addView(modeBox, KkUi.lpWithTop(this, 10));
+        col.addView(modeBox, KkUi.lpWithTop(this, 8));
 
         localCard = buildLocalCard();
-        col.addView(localCard, KkUi.lpWithTop(this, 10));
+        col.addView(localCard, KkUi.lpWithTop(this, 8));
 
         remoteCard = buildRemoteCard();
-        col.addView(remoteCard, KkUi.lpWithTop(this, 10));
+        col.addView(remoteCard, KkUi.lpWithTop(this, 8));
 
         // 快捷入口：4 列 × 2 行紧凑磁贴，小屏也不用翻很久
         homeQuickSection = KkUi.column(this);
@@ -702,14 +710,14 @@ public class MainActivity extends Activity {
         tab.setClickable(true);
         tab.setFocusable(true);
         localModeIcon = new KkIconView(this, KkIconView.DEVICE, KkUi.TEXT_SUB);
-        tab.addView(localModeIcon, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        tab.addView(localModeIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
         LinearLayout texts = KkUi.column(this);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = dp(6);
-        localModeTitle = KkUi.text(this, "本机运行", 12.5f, KkUi.TEXT_SUB, true);
+        localModeTitle = KkUi.text(this, "本机运行", 12, KkUi.TEXT_SUB, true);
         texts.addView(localModeTitle);
-        localModeSub = KkUi.text(this, "手机内置引擎", 9.5f, KkUi.TEXT_DIM, false);
+        localModeSub = KkUi.text(this, "手机内置引擎", 9, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
         slp.topMargin = dp(1);
         texts.addView(localModeSub, slp);
@@ -724,14 +732,14 @@ public class MainActivity extends Activity {
         tab.setClickable(true);
         tab.setFocusable(true);
         remoteModeIcon = new KkIconView(this, KkIconView.CPU, KkUi.TEXT_SUB);
-        tab.addView(remoteModeIcon, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        tab.addView(remoteModeIcon, new LinearLayout.LayoutParams(dp(14), dp(14)));
         LinearLayout texts = KkUi.column(this);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = dp(6);
-        remoteModeTitle = KkUi.text(this, "连接电脑", 12.5f, KkUi.TEXT_SUB, true);
+        remoteModeTitle = KkUi.text(this, "连接电脑", 12, KkUi.TEXT_SUB, true);
         texts.addView(remoteModeTitle);
-        remoteModeSub = KkUi.text(this, "局域网 / 组网", 9.5f, KkUi.TEXT_DIM, false);
+        remoteModeSub = KkUi.text(this, "局域网 / 组网", 9, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
         slp.topMargin = dp(1);
         texts.addView(remoteModeSub, slp);
@@ -751,12 +759,12 @@ public class MainActivity extends Activity {
         head.addView(homeStatusPill);
         card.addView(head, KkUi.lpMatchWrap());
 
-        TextView desc = KkUi.text(this, "DeepSeek Harness 直接运行在手机本地，离线也能用，无需电脑或局域网。",
-                11.8f, KkUi.TEXT_DIM, false);
-        desc.setLineSpacing(dp(1.5f), 1.05f);
+        localDesc = KkUi.text(this, "DeepSeek Harness 直接运行在手机本地，离线也能用，无需电脑或局域网。",
+                11.5f, KkUi.TEXT_DIM, false);
+        localDesc.setLineSpacing(dp(1.5f), 1.05f);
         LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
-        dlp.topMargin = dp(5);
-        card.addView(desc, dlp);
+        dlp.topMargin = dp(4);
+        card.addView(localDesc, dlp);
 
         localProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         localProgress.setIndeterminate(true);
@@ -777,13 +785,13 @@ public class MainActivity extends Activity {
 
         localBtn = KkUi.primaryButton(this, "启动本机 KK Go");
         localBtn.setOnClickListener(v -> startLocalMode(true));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        blp.topMargin = dp(10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        blp.topMargin = dp(8);
         card.addView(localBtn, blp);
 
         LinearLayout tipRow = KkUi.row(this);
         LinearLayout.LayoutParams trlp = KkUi.lpMatchWrap();
-        trlp.topMargin = dp(8);
+        trlp.topMargin = dp(7);
         KkIconView info = new KkIconView(this, KkIconView.INFO, KkUi.TEXT_DIM);
         tipRow.addView(info, new LinearLayout.LayoutParams(dp(12), dp(12)));
         TextView tip = KkUi.text(this, "未授权「所有文件访问」时使用应用专属目录，文件管理器可见",
@@ -806,64 +814,101 @@ public class MainActivity extends Activity {
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         input.setSingleLine(true);
         input.setInputType(inputType);
-        input.setBackground(KkUi.round(this, BG_INPUT, 11, KkUi.STROKE_STRONG, 1));
-        input.setPadding(dp(11), dp(9), dp(11), dp(9));
+        input.setBackground(KkUi.round(this, BG_INPUT, 10, KkUi.STROKE_STRONG, 1));
+        input.setPadding(dp(10), dp(8), dp(10), dp(8));
         input.setIncludeFontPadding(false);
         return input;
     }
 
     private LinearLayout buildRemoteCard() {
         LinearLayout card = KkUi.card(this);
-        TextView title = KkUi.text(this, "连接电脑上的 KK Go", 15.5f, KkUi.TEXT, true);
-        card.addView(title);
-        TextView desc = KkUi.text(this, "同一 Wi-Fi 或组网后，填写电脑端显示的访问地址", 11.8f, KkUi.TEXT_DIM, false);
+
+        LinearLayout head = KkUi.row(this);
+        head.addView(KkUi.text(this, "连接电脑或 DSH 插件", 15.2f, KkUi.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(KkUi.pill(this, "局域网 / 组网", KkUi.ACCENT_SOFT, KkUi.ACCENT_DEEP));
+        card.addView(head, KkUi.lpMatchWrap());
+
+        TextView desc = KkUi.text(this, "同一 Wi-Fi / 组网；KK Go 电脑端或装了 kkgo-mobile-link 插件的任意 DSH 都可连接", 11.5f, KkUi.TEXT_DIM, false);
         LinearLayout.LayoutParams dlp = KkUi.lpMatchWrap();
         dlp.topMargin = dp(4);
-        dlp.bottomMargin = dp(2);
         card.addView(desc, dlp);
 
-        TextView urlLabel = KkUi.text(this, "电脑端地址", 11.8f, KkUi.TEXT_SUB, true);
+        TextView urlLabel = KkUi.text(this, "连接地址", 11.5f, KkUi.TEXT_SUB, true);
         LinearLayout.LayoutParams ulp = KkUi.lpMatchWrap();
-        ulp.topMargin = dp(10);
+        ulp.topMargin = dp(8);
         card.addView(urlLabel, ulp);
 
-        urlInput = buildInput("http://192.168.1.8:18632/?token=...",
+        urlInput = buildInput("http://192.168.1.8:18633/?token=...",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout.LayoutParams ilp = KkUi.lpMatchWrap();
-        ilp.topMargin = dp(6);
+        ilp.topMargin = dp(5);
         card.addView(urlInput, ilp);
 
         LinearLayout tools = KkUi.row(this);
         LinearLayout.LayoutParams tlp = KkUi.lpMatchWrap();
-        tlp.topMargin = dp(7);
+        tlp.topMargin = dp(6);
         card.addView(tools, tlp);
 
-        LinearLayout pasteBtn = KkUi.iconTextButton(this, KkIconView.COPY, "粘贴地址",
-                KkUi.ACCENT_DEEP, KkUi.ACCENT_TINT, 0, 10, 30);
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
-        tools.addView(pasteBtn, pblp);
+        LinearLayout pasteBtn = KkUi.iconTextButton(this, KkIconView.COPY, "粘贴",
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_TINT, 0, 9, 28);
+        tools.addView(pasteBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
         pasteBtn.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
                     && cm.getPrimaryClip().getItemCount() > 0) {
                 CharSequence s = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
                 if (s != null && s.length() > 0) {
-                    urlInput.setText(cleanPastedUrl(s.toString()));
+                    String cleaned = cleanPastedUrl(s.toString());
+                    urlInput.setText(cleaned);
                     urlInput.setSelection(urlInput.getText().length());
+                    if (!cleaned.contains("token=")) setRemoteTokenExpanded(true);
+                    refreshRecentConnections();
+                    refreshClipboardHint();
+                } else {
+                    toast("剪贴板里没有可用内容");
                 }
             } else {
                 toast("剪贴板里没有内容");
             }
         });
 
+        LinearLayout scanBtn = KkUi.iconTextButton(this, KkIconView.CAMERA, "扫一扫",
+                KkUi.ACCENT_DEEP, KkUi.ACCENT_SOFT, 0, 9, 28);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        sblp.leftMargin = dp(6);
+        tools.addView(scanBtn, sblp);
+        scanBtn.setOnClickListener(v -> openQrScan());
+
         LinearLayout clearBtn = KkUi.iconTextButton(this, KkIconView.CLOSE, "清空",
-                KkUi.TEXT_SUB, KkUi.SURFACE_TINT, 0, 10, 30);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+                KkUi.TEXT_SUB, KkUi.SURFACE_TINT, 0, 9, 28);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
         clp.leftMargin = dp(6);
-        clearBtn.setOnClickListener(v -> urlInput.setText(""));
+        clearBtn.setOnClickListener(v -> {
+            urlInput.setText("");
+            refreshClipboardHint();
+        });
         tools.addView(clearBtn, clp);
+
+        // 剪贴板里若有连接地址，直接给出可点击的填入提示
+        remoteClipHint = KkUi.text(this, "", 11.3f, KkUi.ACCENT_DEEP, true);
+        remoteClipHint.setPadding(dp(9), dp(6), dp(9), dp(6));
+        remoteClipHint.setBackground(KkUi.ripple(KkUi.round(this, KkUi.ACCENT_TINT, 10), 0x143482FF));
+        remoteClipHint.setSingleLine(true);
+        remoteClipHint.setEllipsize(TextUtils.TruncateAt.END);
+        remoteClipHint.setVisibility(View.GONE);
+        remoteClipHint.setOnClickListener(v -> {
+            if (TextUtils.isEmpty(pendingClipUrl)) return;
+            urlInput.setText(pendingClipUrl);
+            urlInput.setSelection(urlInput.getText().length());
+            if (!pendingClipUrl.contains("token=")) setRemoteTokenExpanded(true);
+            refreshRecentConnections();
+            refreshClipboardHint();
+            toast("已填入剪贴板中的连接地址");
+        });
+        LinearLayout.LayoutParams chlp = KkUi.lpMatchWrap();
+        chlp.topMargin = dp(6);
+        card.addView(remoteClipHint, chlp);
 
         // 最近连接：快速回填，省得每次翻聊天记录找地址
         remoteRecentWrap = KkUi.column(this);
@@ -876,25 +921,38 @@ public class MainActivity extends Activity {
         remoteRecentWrap.addView(recentScroll, KkUi.lpMatchWrap());
         remoteRecentWrap.setVisibility(View.GONE);
         LinearLayout.LayoutParams rrlp = KkUi.lpMatchWrap();
-        rrlp.topMargin = dp(7);
+        rrlp.topMargin = dp(6);
         card.addView(remoteRecentWrap, rrlp);
 
-        TextView tokenLabel = KkUi.text(this, "访问令牌（地址已带 token 时可留空）", 11.8f, KkUi.TEXT_SUB, true);
-        LinearLayout.LayoutParams tokLp = KkUi.lpMatchWrap();
-        tokLp.topMargin = dp(10);
-        card.addView(tokenLabel, tokLp);
+        // token 手动输入默认折叠：绝大多数连接地址已自带 token，需要时再展开，给首页省下两行高度
+        remoteTokenToggle = KkUi.text(this, "地址没带 token？手动填写", 11.2f, KkUi.ACCENT_DEEP, true);
+        remoteTokenToggle.setPadding(dp(2), dp(6), dp(2), dp(3));
+        remoteTokenToggle.setClickable(true);
+        remoteTokenToggle.setFocusable(true);
+        remoteTokenToggle.setOnClickListener(v -> setRemoteTokenExpanded(!remoteTokenExpanded));
+        LinearLayout.LayoutParams rtlp = KkUi.lpMatchWrap();
+        rtlp.topMargin = dp(3);
+        card.addView(remoteTokenToggle, rtlp);
 
-        tokenInput = buildInput("仅填 token 值，例如 MrIFZ5-...",
+        remoteTokenWrap = KkUi.column(this);
+        remoteTokenWrap.setVisibility(View.GONE);
+        TextView tokenLabel = KkUi.text(this, "访问令牌（仅填 token 值）", 11.3f, KkUi.TEXT_SUB, true);
+        remoteTokenWrap.addView(tokenLabel, KkUi.lpMatchWrap());
+        tokenInput = buildInput("例如 MrIFZ5-...",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         LinearLayout.LayoutParams tilp = KkUi.lpMatchWrap();
-        tilp.topMargin = dp(6);
-        card.addView(tokenInput, tilp);
+        tilp.topMargin = dp(5);
+        remoteTokenWrap.addView(tokenInput, tilp);
+        LinearLayout.LayoutParams rtwlp = KkUi.lpMatchWrap();
+        rtwlp.topMargin = dp(3);
+        card.addView(remoteTokenWrap, rtwlp);
+        setRemoteTokenExpanded(remoteTokenExpanded);
 
         TextView connectBtn = KkUi.primaryButton(this, "连接并进入 KK Go");
         connectBtn.setOnClickListener(v -> {
             String raw = urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
             if (TextUtils.isEmpty(raw)) {
-                setStatus("请先填写电脑端 KK Go 地址", WARN);
+                setStatus("请先填写连接地址，或点「扫一扫」识别二维码", WARN);
                 return;
             }
             String finalUrl = normalizeUrl(raw, tokenInput.getText() == null ? "" : tokenInput.getText().toString().trim());
@@ -905,35 +963,155 @@ public class MainActivity extends Activity {
             }
             openWeb(finalUrl);
         });
-        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        cblp.topMargin = dp(12);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        cblp.topMargin = dp(10);
         card.addView(connectBtn, cblp);
 
         LinearLayout subRow = KkUi.row(this);
         LinearLayout.LayoutParams srlp = KkUi.lpMatchWrap();
-        srlp.topMargin = dp(8);
+        srlp.topMargin = dp(7);
         card.addView(subRow, srlp);
 
         TextView testBtn = KkUi.softButton(this, "测试连接");
+        testBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         testBtn.setOnClickListener(v -> testConnection());
-        subRow.addView(testBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        subRow.addView(testBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
 
-        TextView helpBtn = KkUi.softButton(this, "如何连接电脑");
+        TextView helpBtn = KkUi.softButton(this, "如何连接电脑 / DSH");
+        helpBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         helpBtn.setOnClickListener(v -> showHelpDialog());
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        hlp.leftMargin = dp(8);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        hlp.leftMargin = dp(7);
         subRow.addView(helpBtn, hlp);
 
-        connectStatus = KkUi.text(this, "", 11.8f, KkUi.TEXT_SUB, false);
-        connectStatus.setLineSpacing(dp(2), 1.05f);
-        connectStatus.setPadding(dp(8), dp(7), dp(8), dp(7));
+        connectStatus = KkUi.text(this, "", 11.5f, KkUi.TEXT_SUB, false);
+        connectStatus.setLineSpacing(dp(1.5f), 1.04f);
+        connectStatus.setPadding(dp(8), dp(6), dp(8), dp(6));
         connectStatus.setVisibility(View.GONE);
         LinearLayout.LayoutParams cslp = KkUi.lpMatchWrap();
-        cslp.topMargin = dp(8);
+        cslp.topMargin = dp(7);
         card.addView(connectStatus, cslp);
 
         refreshRecentConnections();
+        refreshClipboardHint();
         return card;
+    }
+
+    private void setRemoteTokenExpanded(boolean expanded) {
+        remoteTokenExpanded = expanded;
+        if (remoteTokenWrap != null) remoteTokenWrap.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (remoteTokenToggle != null) {
+            remoteTokenToggle.setText(expanded ? "收起手动 token 输入" : "地址没带 token？手动填写");
+        }
+    }
+
+    /** 读取剪贴板里是否正好有一条可用的局域网连接地址，给出建议填入提示（不读取也不展示其它隐私内容）。 */
+    private void refreshClipboardHint() {
+        if (remoteClipHint == null) return;
+        String candidate = "";
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence s = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if (s != null) {
+                    String cleaned = cleanPastedUrl(s.toString());
+                    if ((cleaned.startsWith("http://") || cleaned.startsWith("https://"))
+                            && isPrivateConnectUrl(cleaned)) {
+                        candidate = cleaned;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        String current = urlInput == null || urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
+        if (!TextUtils.isEmpty(candidate) && !candidate.equals(current)) {
+            pendingClipUrl = candidate;
+            remoteClipHint.setText("已识别剪贴板中的连接地址 · 点击填入 " + shortUrlLabel(candidate));
+            remoteClipHint.setVisibility(View.VISIBLE);
+        } else {
+            pendingClipUrl = "";
+            remoteClipHint.setVisibility(View.GONE);
+        }
+    }
+
+    private void openQrScan() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23
+                    && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                pendingQrScan = true;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        openQrScanNow();
+    }
+
+    private void openQrScanNow() {
+        QrScanDialog.open(this, new QrScanDialog.Listener() {
+            @Override
+            public void onDecoded(String text) {
+                handleQrScanResult(text);
+            }
+
+            @Override
+            public void onError(String message) {
+                toast(TextUtils.isEmpty(message) ? "扫码失败" : message);
+            }
+        });
+    }
+
+    /** 扫码结果仅接受 kkgo://connect 深链或 http(s) 地址；识别后只填入输入框，点连接才真正跳转。 */
+    private void handleQrScanResult(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        if (TextUtils.isEmpty(text)) {
+            toast("二维码内容为空");
+            return;
+        }
+        String url = "";
+        String token = "";
+        try {
+            if (text.startsWith("kkgo://")) {
+                Uri u = Uri.parse(text);
+                if (!"connect".equalsIgnoreCase(u.getHost())) {
+                    toast("不是 KK Go 连接二维码");
+                    return;
+                }
+                String q = u.getQueryParameter("url");
+                String t = u.getQueryParameter("token");
+                if (!TextUtils.isEmpty(q)) url = cleanPastedUrl(q);
+                if (!TextUtils.isEmpty(t)) token = t.trim();
+            } else {
+                url = cleanPastedUrl(text);
+            }
+        } catch (Exception e) {
+            toast("无法解析二维码内容");
+            return;
+        }
+        if (TextUtils.isEmpty(url) || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            toast("不是连接地址二维码");
+            return;
+        }
+        if (!isPrivateConnectUrl(url)) {
+            toast("仅支持本机或局域网 / 组网地址");
+            return;
+        }
+        if (MODE_LOCAL.equals(runMode)) {
+            runMode = MODE_REMOTE;
+            prefs.edit().putString(KEY_MODE, MODE_REMOTE).apply();
+            applyModeUi();
+        }
+        if (urlInput != null) {
+            urlInput.setText(url);
+            urlInput.setSelection(urlInput.getText().length());
+        }
+        if (tokenInput != null) tokenInput.setText(token);
+        setRemoteTokenExpanded(!url.contains("token=") || !TextUtils.isEmpty(token));
+        refreshRecentConnections();
+        refreshClipboardHint();
+        setStatus("已识别连接二维码，点「连接并进入 KK Go」即可", OK);
+        toast("已填入二维码地址");
     }
 
     /** 记录最近连接成功的电脑端完整地址（含当次 token，仅存应用私有 SharedPreferences，最多 4 条；点击即可回填重连，长按删除）。 */
@@ -1044,7 +1222,7 @@ public class MainActivity extends Activity {
         wrapper.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.5f))));
 
         LinearLayout row = KkUi.row(this);
-        row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        row.setPadding(dp(8), dp(3), dp(8), dp(3));
         wrapper.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1062,7 +1240,7 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(18), dp(18));
             ilp.gravity = Gravity.CENTER;
             iconBox.addView(icon, ilp);
-            LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(46), dp(24));
+            LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(dp(44), dp(22));
             item.addView(iconBox, iblp);
 
             TextView label = KkUi.text(this, NAV_LABELS[i], 10, KkUi.TEXT_DIM, true);
@@ -1324,6 +1502,7 @@ public class MainActivity extends Activity {
         if (localCard != null) localCard.setVisibility(local ? View.VISIBLE : View.GONE);
         if (remoteCard != null) remoteCard.setVisibility(local ? View.GONE : View.VISIBLE);
         if (homeQuickSection != null) homeQuickSection.setVisibility(local ? View.VISIBLE : View.GONE);
+        if (!local) refreshClipboardHint();
         styleModeTab(localModeTab, localModeIcon, localModeTitle, localModeSub, local);
         styleModeTab(remoteModeTab, remoteModeIcon, remoteModeTitle, remoteModeSub, !local);
         styleSettingsModeTabs();
@@ -1984,7 +2163,7 @@ public class MainActivity extends Activity {
             bg = KkUi.ACCENT_TINT;
         }
         connectStatus.setTextColor(fg);
-        connectStatus.setBackground(KkUi.round(this, bg, 12));
+        connectStatus.setBackground(KkUi.round(this, bg, 10));
         connectStatus.setVisibility(View.VISIBLE);
     }
 
@@ -2022,7 +2201,7 @@ public class MainActivity extends Activity {
                     color = WARN;
                 }
             } catch (Exception e) {
-                result = "连不上：" + shortErr(e) + "\n请确认手机和电脑在同一 Wi-Fi，地址端口正确，且电脑端已放行端口。";
+                result = "连不上：" + shortErr(e) + "\n请确认手机和电脑在同一 Wi-Fi / 组网，地址端口正确，且电脑端防火墙已放行端口。";
                 color = WARN;
             } finally {
                 if (conn != null) conn.disconnect();
@@ -2035,17 +2214,16 @@ public class MainActivity extends Activity {
 
     private void showHelpDialog() {
         String msg =
-                "① 电脑端先打开 KK Go，保持服务在运行。\n\n" +
-                "② 在电脑端开启手机访问后，会得到类似\n" +
-                "   http://192.168.x.x:18632/?token=xxxx\n" +
-                "的地址，复制整条粘贴到本 App。\n\n" +
-                "③ 手机和电脑需网络互通：\n" +
-                "   · 同一 Wi-Fi 用局域网 IP；\n" +
-                "   · 不在同一网络可用 Tailscale / ZeroTier 组网；\n" +
-                "   · 电脑防火墙需放行对应端口。\n\n" +
-                "④ token 每次重启服务都会变化，若提示 401/403 请重新复制最新地址。\n\n" +
-                "提示：也可以把地址做成 kkgo://connect?url=... 链接，点击后会先弹出确认框，仅接受本机/局域网/组网地址，确认后才连接。";
-        KkDialog.alert(this, "如何连接电脑上的 KK Go", msg, "知道了", null);
+                "① 电脑端准备（任选一种）：\n" +
+                "   · 打开 KK Go 电脑端，开启「手机访问」；\n" +
+                "   · 或在你自己的 DeepSeek Harness 中安装 kkgo-dsh-mobile-link 插件（无需 KK Go 电脑端），打开侧栏「手机连接」。\n\n" +
+                "② 复制/扫描带 token 的地址，例如\n" +
+                "   http://192.168.1.8:18633/?token=xxxx\n" +
+                "   或点本页「扫一扫」直接识别面板里的二维码。\n\n" +
+                "③ 手机和电脑需网络互通：同一 Wi-Fi 用局域网 IP；不在同一网络可用 Tailscale / ZeroTier 组网（会自动列出组网地址）；电脑防火墙需放行端口。\n\n" +
+                "④ token 随 DSH / 电脑端重启会变化，若提示 401/403，重新扫码或刷新插件面板后再复制最新地址。\n\n" +
+                "提示：kkgo://connect?url=... 深链同样只接受本机/局域网/组网地址，并会先弹确认框。";
+        KkDialog.alert(this, "如何连接电脑或 DSH 插件", msg, "知道了", null);
     }
 
     // ---------------------------------------------------------------------
@@ -2064,9 +2242,10 @@ public class MainActivity extends Activity {
 
         col.addView(KkUi.pageHeader(this, "引擎中心", "本机运行环境、内核状态与运行时工具"), KkUi.lpMatchWrap());
 
-        // 状态总览卡
-        LinearLayout statusCard = KkUi.card(this);
-        LinearLayout.LayoutParams sclp = KkUi.lpWithTop(this, 12);
+        // 状态总览：不再套一层大边框/卡片，直接把状态、地址与主操作平铺，小屏少占 20dp 以上
+        LinearLayout statusCard = KkUi.column(this);
+        statusCard.setPadding(dp(2), 0, dp(2), 0);
+        LinearLayout.LayoutParams sclp = KkUi.lpWithTop(this, 8);
 
         LinearLayout head = KkUi.row(this);
         engStatusPill = KkUi.text(this, "● 准备中", 11f, KkUi.ACCENT_DEEP, true);
@@ -2080,12 +2259,12 @@ public class MainActivity extends Activity {
         head.addView(engPortText);
         statusCard.addView(head, KkUi.lpMatchWrap());
 
-        engHeadline = KkUi.text(this, "本机引擎", 17, KkUi.TEXT, true);
+        engHeadline = KkUi.text(this, "本机引擎", 15.5f, KkUi.TEXT, true);
         LinearLayout.LayoutParams hlp = KkUi.lpMatchWrap();
-        hlp.topMargin = dp(7);
+        hlp.topMargin = dp(5);
         statusCard.addView(engHeadline, hlp);
 
-        engSubline = KkUi.text(this, "DSH · Node.js · Python 离线运行时", 11.8f, KkUi.TEXT_DIM, false);
+        engSubline = KkUi.text(this, "DSH · Node.js · Python 离线运行时", 11.5f, KkUi.TEXT_DIM, false);
         engSubline.setLineSpacing(dp(1.5f), 1.05f);
         LinearLayout.LayoutParams slp = KkUi.lpMatchWrap();
         slp.topMargin = dp(4);
@@ -2110,15 +2289,15 @@ public class MainActivity extends Activity {
 
         LinearLayout btnRow = KkUi.row(this);
         LinearLayout.LayoutParams brlp = KkUi.lpMatchWrap();
-        brlp.topMargin = dp(11);
+        brlp.topMargin = dp(9);
         statusCard.addView(btnRow, brlp);
         engPrimaryBtn = KkUi.primaryButton(this, "启动本机引擎");
         engPrimaryBtn.setOnClickListener(v -> onEnginePrimaryClicked());
-        btnRow.addView(engPrimaryBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        btnRow.addView(engPrimaryBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
 
         engStopBtn = KkUi.softButton(this, "停止引擎");
         engStopBtn.setOnClickListener(v -> stopLocalEngine());
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(78), dp(40));
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(dp(76), dp(38));
         sblp.leftMargin = dp(8);
         btnRow.addView(engStopBtn, sblp);
         col.addView(statusCard, sclp);
@@ -2485,8 +2664,13 @@ public class MainActivity extends Activity {
             engEnvVal.setTextColor(LocalEngine.isSupportedAbi() ? KkUi.TEXT : KkUi.WARN);
         }
 
+        // 首页本机卡：运行/启动时收起重复的说明文案，只留一行状态，小屏更清爽
+        if (localDesc != null) localDesc.setVisibility((starting || running) ? View.GONE : View.VISIBLE);
+
         // 状态文字
         if (starting) {
+            engHeadline.setVisibility(View.VISIBLE);
+            engSubline.setVisibility(View.VISIBLE);
             String phase = TextUtils.isEmpty(enginePhaseText) ? "正在启动本机引擎…" : enginePhaseText;
             engHeadline.setText(installed ? "正在启动本机引擎" : "正在准备本机引擎");
             if (installed) {
@@ -2526,10 +2710,11 @@ public class MainActivity extends Activity {
                 localBtn.setAlpha(0.62f);
             }
         } else if (running) {
-            engHeadline.setText("本机引擎运行中");
-            engSubline.setText("DSH " + kernel + " · Node.js " + eng.getNodeVersion() + " · 本地服务已就绪");
+            // 大标题「本机引擎运行中」与「● 运行中」重复，运行态直接隐藏，只保留一行内核/版本摘要
+            engHeadline.setVisibility(View.GONE);
+            engSubline.setVisibility(View.GONE);
             engProgress.setVisibility(View.GONE);
-            engProgressText.setText("服务已就绪，可随时进入 KK Go 对话");
+            engProgressText.setText("DSH " + kernel + " · Node.js " + eng.getNodeVersion() + " · 已就绪");
             engProgressText.setTextColor(KkUi.OK);
             engPrimaryBtn.setText("进入 KK Go 对话");
             engPrimaryBtn.setEnabled(true);
@@ -2540,8 +2725,8 @@ public class MainActivity extends Activity {
             engStopBtn.setText("停止引擎");
             if (localProgress != null) localProgress.setVisibility(View.GONE);
             if (localStatus != null) {
-                localStatus.setText("本机引擎运行中 · 点击下方按钮进入 KK Go 对话");
-                localStatus.setTextColor(KkUi.TEXT_SUB);
+                localStatus.setText("服务已就绪 · 点击下方进入 KK Go 对话");
+                localStatus.setTextColor(KkUi.OK);
             }
             if (localBtn != null) {
                 localBtn.setText("进入本机 KK Go");
@@ -2549,6 +2734,8 @@ public class MainActivity extends Activity {
                 localBtn.setAlpha(1f);
             }
         } else {
+            engHeadline.setVisibility(View.VISIBLE);
+            engSubline.setVisibility(View.VISIBLE);
             boolean hasError = !TextUtils.isEmpty(engineErrorText);
             boolean hasExit = !TextUtils.isEmpty(engineExitText);
             if (hasError) {
@@ -6023,8 +6210,8 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(KkUi.SURFACE);
-        bar.setPadding(dp(10), 0, dp(3), 0);
-        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        bar.setPadding(dp(8), 0, dp(2), 0);
+        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
 
         statusDot = new View(this);
         statusDot.setBackground(KkUi.round(this, OK, 99));
@@ -6057,7 +6244,7 @@ public class MainActivity extends Activity {
             if (webView.getUrl() == null) webView.loadUrl(currentUrl);
             else webView.reload();
         });
-        bar.addView(reload, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        bar.addView(reload, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         FrameLayout attach = barIconButton(KkIconView.PAPERCLIP, "选择手机文件", () ->
                 webView.evaluateJavascript(
@@ -6067,10 +6254,10 @@ public class MainActivity extends Activity {
                                 toast("页面上还没找到附件入口，等加载完成后可点输入框左侧回形针");
                             }
                         }));
-        bar.addView(attach, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        bar.addView(attach, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         FrameLayout settings = barIconButton(KkIconView.MORE, "更多", this::showWebMenu);
-        bar.addView(settings, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        bar.addView(settings, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         View barLine = new View(this);
         barLine.setBackgroundColor(0xFFEEF1F6);
@@ -7340,6 +7527,17 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean shouldScan = pendingQrScan;
+            pendingQrScan = false;
+            if (granted) {
+                if (shouldScan) openQrScanNow();
+            } else {
+                toast("没有相机权限，无法扫码；仍可粘贴地址或手动填写");
+            }
+            return;
+        }
         if (requestCode == REQ_PERM_AUDIO && pendingPermissionRequest != null) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             try {
@@ -7423,6 +7621,7 @@ public class MainActivity extends Activity {
         refreshEngineUi();
         refreshSettingsUi();
         refreshStorageInfoAsync(false);
+        if (MODE_REMOTE.equals(runMode) && !webActive) refreshClipboardHint();
         if (currentTab == TAB_FILES && filesList != null) loadFiles();
     }
 

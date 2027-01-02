@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "KK Go 手机连接",
+    "description": "让任意 DSH 直接成为手机可连主机：无需安装 KK Go 桌面端，手机版扫码或粘贴地址即可通过局域网 / 组网访问当前 DSH。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

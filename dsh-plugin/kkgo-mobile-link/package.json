@@ -1,0 +1,66 @@
+{
+  "name": "kkgo-dsh-mobile-link",
+  "version": "1.0.0",
+  "description": "KK Go Mobile Link — 在任意 DeepSeek Harness 内提供手机访问桥：无需安装 KK Go 桌面端，手机版即可通过局域网 / Tailscale 连接当前 DSH。",
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "icon.svg",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "lib",
+    "README.md",
+    "README.zh.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE"
+  ],
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "kkgo",
+    "mobile",
+    "lan",
+    "qrcode"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0-0 <0.3.0",
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/schvinkk/KK-GO-DSH-Desktop.git",
+    "directory": "dsh-plugin/kkgo-mobile-link"
+  },
+  "homepage": "https://github.com/schvinkk/KK-GO-DSH-Desktop/tree/main/dsh-plugin/kkgo-mobile-link",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "pack": "node scripts/pack.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "platform": "web"
+    }
+  }
+}
