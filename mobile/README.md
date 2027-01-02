@@ -1,6 +1,15 @@
-# KK Go 手机版（原生 Android APK v2.12.0：扫一扫连接 / 剪贴板识别 / 小屏再收紧 + 完整离线版 + 轻量在线版）
+# KK Go 手机版（原生 Android APK v2.13.0：扫码/相册二维码/剪贴板连接修复 + 完整离线版 + 轻量在线版）
 
-> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.12.0 主推完整离线版 `KKGo-Mobile-2.12.0.apk`（345,901,612 B，约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「启动本机 KK Go」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.12.0-Lite.apk`（12,425,594 B，约 11.8 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.12.0 新增远程「扫一扫」（Camera + ZXing 离线解码）、剪贴板地址识别与手动 token 折叠，并继续压缩引擎中心状态总览、运行态重复标题、模式切换与顶栏/底栏边框；没有 KK Go 桌面端时，可在任意 DSH 安装插件 `kkgo-dsh-mobile-link`（见仓库 `dsh-plugin/kkgo-mobile-link/` 与 Release 附件 `kkgo-dsh-mobile-link-1.0.0.tgz`）生成带 token 地址与二维码后用手机版连接。
+> 不是 PWA，不是网页书签，也不是只能远程连电脑的壳。**2.13.0 主推完整离线版 `KKGo-Mobile-2.13.0.apk`（345,938,476 B，约 330 MB）：把瘦身 Ubuntu 24.04 arm64 基础系统（123.5 MB）与 DSH 0.2.2-rc.5 / Node.js v24.22.1 内核（210 MB）完整打进 APK，装好后首次点「启动本机 KK Go」直接本地释放 + SHA-256 校验 + 断点续解，全程无需联网下载**；另保留 `KKGo-Mobile-2.13.0-Lite.apk`（12,462,458 B，约 11.9 MB）给需要极小包体的用户，首次启动按需下载运行时（断点续传/续解/多镜像）。2.13.0 重点修复连接链路真实 Bug：扫码相机切后台返回黑屏、权限被永久拒绝无出路、Android 10+ 剪贴板读不到、URL 尾部标点/空 token 处理错误、token 过期只显示 401 白板；同时新增手电筒、周期自动对焦、横竖屏纠偏、相册选二维码离线识别。没有 KK Go 桌面端时，可在任意 DSH 安装插件 `kkgo-dsh-mobile-link`（见仓库 `dsh-plugin/kkgo-mobile-link/` 与 Release 附件 `kkgo-dsh-mobile-link-1.0.0.tgz`）生成带 token 地址与二维码后用手机版连接。
+
+## v2.13.0：连接可靠性 Bug 修复 + 相册二维码 / 手电筒 / 自动对焦（versionCode 19）
+
+- **扫码相机生命周期修复（真 Bug）**：旧版 `surfaceDestroyed` 直接调用 `releaseCamera()` 并把 `released=true`，切后台、锁屏、弹系统权限框或分屏再回来时 `surfaceCreated` 直接跳过，相机预览永久黑屏。现拆分为 `closed`（仅对话框关闭时置位）与 `surfaceReady`，`surfaceDestroyed` 只暂停并释放相机，`surfaceCreated` 自动重启预览；对话框 dismiss 才退出 HandlerThread。
+- **扫码体验增强**：支持手电筒（`FLASH_MODE_TORCH`，无闪光灯设备自动隐藏按钮）、900ms 后开始的周期自动对焦、`OrientationEventListener` 实时跟随横竖屏纠正预览方向；识别先全幅 `HybridBinarizer`，再中心 72% 裁剪 `Hybrid`/`GlobalHistogram` 双二值化回退，并保留 90° 旋转再试，屏幕反光/二维码偏小更稳。
+- **从相册选二维码**：扫码页底部新增按钮，调系统 `ACTION_OPEN_DOCUMENT` 选图，后台线程采样解码（最长边约 1800px，`RGBLuminanceSource` + ZXing，含 R/B 交换反色兜底），识别后走同一套安全回填逻辑；相机被占用、权限被拒、或用户对着同一台电脑截二维码图时都能连接。
+- **权限与剪贴板**：`CAMERA` 被永久拒绝（不再弹系统框）时给出对话框「去设置授权 / 从相册选二维码 / 取消」；Android 10+ 剪贴板读取改到 `onWindowFocusChanged(true)` 后延迟 350ms 执行（`onResume` 阶段读通常为空），解决剪贴板提示条不出现。
+- **URL 与连接状态**：`cleanPastedUrl` 支持大小写 `HTTP://`/`HTTPS://`，裁剪中英文标点、右括号、引号与 `<>` 后尾随符号；`normalizeUrl` 对空 `token=` 做替换而不是再拼一个 `&token=`；新增 `hasTokenParam` / `isLoopbackUrl` 按解析后的 host 精确判断 `127.0.0.1`/`localhost`/`::1`，不再被 token 字符串误判；`onReceivedHttpError` 遇到 401/403 显示「访问被拒绝，token 可能已过期」引导页并保留修改地址/设置入口，4xx/5xx 均不再白板；修复错误覆盖层出现后 `onPageFinished` 仍把状态点刷新为绿色的问题。
+- **构建与验证**：javac / d8 / aapt2 / apksigner 真实构建通过（versionCode 19 / versionName 2.13.0，签名证书 SHA-256 `f84bca2d…d330a9`）。完整离线 APK `KKGo-Mobile-2.13.0.apk` 345,938,476 B，SHA-256 `1151c376c66aa94f9c8a8d8959879e9d7a016ec9b593dd50a00bf54236d8e098`；轻量 APK `KKGo-Mobile-2.13.0-Lite.apk` 12,462,458 B，SHA-256 `77fca8a82890b192da4fd8b4af3ce98e2e4f2fca30cf4ae6d120b46921f74a0c`。`aapt2 dump badging` 确认 versionCode 19 / versionName 2.13.0 与 CAMERA 权限（camera/autofocus 为可选特性）；dex 含 `QrScanDialog`/`decodeQrImageAsync`/`openQrImagePicker`/`isLoopbackUrl`/`hasTokenParam`/`scheduleClipboardHintRefresh`/`onPickImage`/`2.13.0`/`kkgo-mobile-link`；离线包内嵌 `runtime-bundle.json` 指向 v3.21.0，两份 tar.gz 为 ZIP_STORED 且 size/SHA-256 与 `runtime.json` 一致。本机无 Android 真机/模拟器/adb，原生相机/相册/剪贴板与真机首启解压待真机最终验收。
 
 ## v2.12.0：扫一扫连接 / 剪贴板识别 + 引擎/顶栏再收紧（versionCode 18）
 

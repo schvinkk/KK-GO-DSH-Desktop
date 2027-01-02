@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef2f7">
-  <meta name="description" content="KK Go v3.20.0：原生 DSH 界面 + 手机版 2.12.0（扫一扫连接、剪贴板地址识别、引擎状态与顶栏再收紧、文件管理/最近连接）+ DSH 手机连接插件 kkgo-dsh-mobile-link（无需 KK Go 桌面端也能用手机版连任意 DSH）；完整离线 APK（约 330 MB，装好首启零下载）与 11.8 MB 轻量在线版，Windows 安装包一键安装">
-  <title>KK Go · 原生 DSH · 手机版 2.12.0 扫一扫连接 + DSH 手机连接插件 + 完整离线 APK</title>
+  <meta name="description" content="KK Go v3.21.0：原生 DSH 界面 + 手机版 2.13.0（扫码相机生命周期修复、相册选二维码、手电筒/自动对焦、剪贴板连接修复、401 token 过期引导）+ DSH 手机连接插件 kkgo-dsh-mobile-link（无需 KK Go 桌面端也能用手机版连任意 DSH）；完整离线 APK（约 330 MB，装好首启零下载）与 11.9 MB 轻量在线版，Windows 安装包一键安装">
+  <title>KK Go · 原生 DSH · 手机版 2.13.0 扫码/相册连接修复 + DSH 手机连接插件 + 完整离线 APK</title>
   <link rel="icon" type="image/png" href="icons/icon-64.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <style>
@@ -36,24 +36,25 @@
     <header class="hero">
       <div class="logo"><img src="icons/brand-mark.png" alt="KK Go"></div>
       <div>
-        <h1>KK Go <span class="pill">v3.20.0 · 桌面版 3.20.0 + 手机版 2.12.0 + DSH 插件 1.0.0</span></h1>
-        <div class="sub">原生 DSH 界面 · 手机版 2.12.0 扫一扫连接 + 剪贴板识别 + 引擎/顶栏再收紧 · 任意 DSH 装插件即可与手机版互联 · 完整离线版点开即解压（首启零下载）+ 轻量在线版</div>
+        <h1>KK Go <span class="pill">v3.21.0 · 桌面版 3.21.0 + 手机版 2.13.0 + DSH 插件 1.0.0</span></h1>
+        <div class="sub">原生 DSH 界面 · 手机版 2.13.0 修复扫码黑屏 / 相册选二维码 / 手电筒与自动对焦 / 剪贴板与 401 引导 · 任意 DSH 装插件即可与手机版互联 · 完整离线版点开即解压（首启零下载）+ 轻量在线版</div>
       </div>
     </header>
 
     <section class="card">
-      <h2>v3.20.0 / 手机版 2.12.0 / DSH 插件 1.0.0 更新</h2>
+      <h2>v3.21.0 / 手机版 2.13.0 / DSH 插件 1.0.0 更新</h2>
       <ul>
-        <li><strong>DSH 手机连接插件 kkgo-dsh-mobile-link 1.0.0（新增）</strong>：只装手机版、没装 KK Go 桌面端也能连——把插件装进任意 DeepSeek Harness（0.2.x，<code>dsh plugin --profile web add kkgo-dsh-mobile-link-1.0.0.tgz</code> 后重启），侧栏出现「手机连接」，给出带当前 DSH token 的局域网/组网地址与离线二维码；默认端口 18633（冲突自动顺延），按网卡绑定不监听 0.0.0.0，仅 owner 可管理。已完成真实 DSH 0.2.2-rc.5 端到端验证与 7 项单测。</li>
-        <li><strong>连接更省事（手机 2.12.0 / versionCode 18）</strong>：远程连接新增「扫一扫」（原生 Camera + ZXing 离线解码，识别 <code>kkgo://connect</code> 或 http(s) 私网/组网地址）、剪贴板连接地址识别一键填入、手动 token 输入默认折叠。</li>
-        <li><strong>边框与拥挤再收紧</strong>：引擎中心状态总览（「● 运行中」+ 地址）不再套白底大卡片边框；运行态隐藏与状态行重复的「本机引擎运行中」大标题/副标题，合并成一行内核摘要；首页本机卡运行/启动时收起重复说明；模式切换 38→34dp、对话顶栏 34→32dp（按钮 28dp）、底栏与按钮同步收紧；保留 2.11.0 的 12dp 页边距、纯文字状态、4×2 磁贴、文件搜索/排序/文本与图片预览/导出/重命名/删除与最近连接。</li>
-        <li><strong>双包策略沿用（圆桌评审结论）</strong>：主推 <code>KKGo-Mobile-2.12.0.apk</code>（345,901,612 B，约 330 MB）完整离线版，内置瘦身 Ubuntu 24.04 arm64 + DSH 0.2.2-rc.5 / Node v24.22.1，首启直接从 APK 释放并 SHA-256 校验、全程无需联网；<code>KKGo-Mobile-2.12.0-Lite.apk</code>（12,425,594 B，约 11.8 MB）供需要极小包体的用户按需下载，保留断点续传/续解与多镜像。</li>
-        <li><strong>桌面版 3.20.0</strong>：内嵌手机 2.12.0 轻量 APK，安装包 374,759,728 B（约 357.4 MB，Authenticode Valid）；内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1。本机无 Android 真机/模拟器/adb，原生相机扫码与真机首启解压待真机验收。</li>
+        <li><strong>扫码相机不再黑屏（手机 2.13.0 / versionCode 19）</strong>：修复切后台、锁屏、系统权限弹窗或分屏返回后相机被释放且不再重开的生命周期 Bug；新增手电筒、周期自动对焦、横竖屏实时纠偏、中心裁剪 + Hybrid/Global 双二值化回退，屏幕反光或二维码偏小也更容易识别。</li>
+        <li><strong>从相册选二维码 + 权限出路</strong>：扫码页新增「从相册选二维码」，系统图片选择器 + ZXing 离线解码（含反色兜底），相机被占用、权限被拒或对着同一台电脑截图也能连接；相机被永久拒绝时弹出「去设置授权 / 从相册选二维码」对话框，不再只弹一条提示。</li>
+        <li><strong>剪贴板与 URL 细节修复</strong>：Android 10+ 剪贴板改到窗口获得焦点后延迟读取，解决复制地址后不出现填入条；清洗分享文案支持大小写 scheme 与中英文标点/右括号，空 <code>token=</code> 正确替换不再重复追加，本机地址按 host 精确判断不再被 token 误伤。</li>
+        <li><strong>token 过期不再白板</strong>：WebView 主框架 401/403 显示「访问被拒绝，token 可能已过期」引导页并保留修改地址/设置入口；4xx/5xx 均有可读错误页，并修复错误页出现后状态点仍刷新为绿色的问题。2.12.0 的扫一扫、剪贴板识别、手动 token 折叠、引擎中心去大边框、顶栏 32dp / 底栏收紧、文件搜索排序预览导出重命名删除与最近连接全部保留。</li>
+        <li><strong>DSH 手机连接插件 kkgo-dsh-mobile-link 1.0.0</strong>：只装手机版、没装 KK Go 桌面端也能连——装进任意 DeepSeek Harness（0.2.x，<code>dsh plugin --profile web add kkgo-dsh-mobile-link-1.0.0.tgz</code> 后重启），侧栏出现「手机连接」，给出带当前 DSH token 的局域网/组网地址与离线二维码；默认端口 18633（冲突自动顺延），按网卡绑定不监听 0.0.0.0，仅 owner 可管理。</li>
+        <li><strong>双包 + 桌面同步</strong>：主推 <code>KKGo-Mobile-2.13.0.apk</code>（345,938,476 B，约 330 MB）完整离线版，内置瘦身 Ubuntu 24.04 arm64 + DSH 0.2.2-rc.5 / Node v24.22.1，首启直接从 APK 释放并 SHA-256 校验、全程无需联网；<code>KKGo-Mobile-2.13.0-Lite.apk</code>（12,462,458 B，约 11.9 MB）供需要极小包体的用户按需下载。<code>KKGo-Setup-3.21.0.exe</code>（374,796,136 B，约 357.4 MB，Authenticode Valid）内嵌手机 2.13.0 轻量 APK。本机无 Android 真机/模拟器/adb，原生相机/相册/剪贴板与真机首启解压待真机验收。</li>
       </ul>
       <div class="btns">
-        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Setup-3.20.0.exe">下载 Windows 安装包 3.20.0</a>
-        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.12.0.apk">下载手机完整离线版 APK（约 330 MB）</a>
-        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.12.0-Lite.apk">下载手机轻量在线版 APK（约 11.8 MB）</a>
+        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Setup-3.21.0.exe">下载 Windows 安装包 3.21.0</a>
+        <a class="btn primary" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.13.0.apk">下载手机完整离线版 APK（约 330 MB）</a>
+        <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/KKGo-Mobile-2.13.0-Lite.apk">下载手机轻量在线版 APK（约 11.9 MB）</a>
         <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest/download/kkgo-dsh-mobile-link-1.0.0.tgz">下载 DSH 手机连接插件（43 KB）</a>
         <a class="btn" href="https://github.com/schvinkk/KK-GO-DSH-Desktop">查看 GitHub 仓库</a>
       </div>
@@ -62,8 +63,8 @@
     <section class="card">
       <h2>手机版怎么用</h2>
       <ol>
-        <li><strong>本机运行（默认，无需电脑）</strong>：推荐安装约 330 MB 的 <code>KKGo-Mobile-2.12.0.apk</code>（完整离线版）后打开 App → 点「启动本机 KK Go」，首次直接从安装包释放并校验基础系统与内核（无需联网，建议预留 2.5 GB 空间，支持后台解压与断点续解）后自动进入 DSH 界面；想省安装包体积可选 <code>KKGo-Mobile-2.12.0-Lite.apk</code>（约 11.8 MB，首次联网按需下载约 334 MB 运行时）。在「引擎中心」可检查内核更新、切换 / 回退内核，授予「所有文件访问」或直接在工作区目录选择器里选手机任意目录。</li>
-        <li><strong>连接电脑（KK Go 桌面端）</strong>：手机与电脑连同一个 Wi-Fi（或 Tailscale / ZeroTier 组网）→ 电脑托盘右键「手机访问（连接 KK Go 手机版）…」复制地址或二维码 → 手机顶部切到「连接电脑」点「扫一扫」或粘贴并连接；剪贴板里有合法地址时会自动出现一键填入提示，最近连接会以胶囊展示，点击回填、长按移除。</li>
+        <li><strong>本机运行（默认，无需电脑）</strong>：推荐安装约 330 MB 的 <code>KKGo-Mobile-2.13.0.apk</code>（完整离线版）后打开 App → 点「启动本机 KK Go」，首次直接从安装包释放并校验基础系统与内核（无需联网，建议预留 2.5 GB 空间，支持后台解压与断点续解）后自动进入 DSH 界面；想省安装包体积可选 <code>KKGo-Mobile-2.13.0-Lite.apk</code>（约 11.9 MB，首次联网按需下载约 334 MB 运行时）。在「引擎中心」可检查内核更新、切换 / 回退内核，授予「所有文件访问」或直接在工作区目录选择器里选手机任意目录。</li>
+        <li><strong>连接电脑（KK Go 桌面端）</strong>：手机与电脑连同一个 Wi-Fi（或 Tailscale / ZeroTier 组网）→ 电脑托盘右键「手机访问（连接 KK Go 手机版）…」复制地址或二维码 → 手机顶部切到「连接电脑」点「扫一扫」（或扫码页「从相册选二维码」）或粘贴并连接；剪贴板里有合法地址时会自动出现一键填入提示，最近连接会以胶囊展示，点击回填、长按移除。</li>
         <li><strong>连接任意 DSH（无需 KK Go 桌面端）</strong>：在目标 DSH 所在电脑下载 <code>kkgo-dsh-mobile-link-1.0.0.tgz</code>，执行 <code>dsh plugin --profile web add &lt;tgz路径&gt;</code> 并重启 DSH Web；侧栏点「手机连接」，用手机版「扫一扫」扫面板二维码，或复制带 token 地址粘贴连接。手机与电脑需同一 Wi-Fi 或同一 Tailscale / ZeroTier 组网，电脑防火墙放行 18633（被占用自动顺延）。</li>
       </ol>
       <p class="note">连接打不开时：确认同一 Wi-Fi 且路由器未开启「AP 隔离」（访客 Wi-Fi 常会隔离设备）；电脑首次可能弹出 Windows 防火墙提示，请点「允许」；token 随 DSH / 桌面端重启变化，重新扫码或刷新插件面板即可。</p>
@@ -74,7 +75,7 @@
       <p>KK Go 属于 <strong>DeepSeek Harness（DSH）</strong> 生态，兼容所有 DSH 客户端与插件；仓库里的 <code>dsh-*</code> 系列开源项目同样面向整个 DSH 生态，不局限于某一款客户端。新增的 <code>dsh-plugin/kkgo-mobile-link</code> 即面向任何 DSH 0.2.x 用户：不必安装 KK Go 桌面端，也能把 KK Go 手机版当作当前 DSH 的移动端入口。</p>
     </section>
 
-    <p class="note">安装提示：下载 <code>KKGo-Setup-3.20.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。手机完整离线版装好首启不需要联网下载；轻量在线版首次需联网下载约 334 MB 运行时。所有大资产均提供 <code>.sha256</code> 校验文件；本机没有 Android 真机与 iOS/鸿蒙工具链，真机首次释放解压回归与 iOS/鸿蒙可安装包需后续在对应设备/构建机上完成。</p>
+    <p class="note">安装提示：下载 <code>KKGo-Setup-3.21.0.exe</code> 后双击安装；覆盖安装会自动保留原有会话、模型与插件配置。如遇到 Windows SmartScreen 提示，请选择「更多信息 → 仍要运行」。手机完整离线版装好首启不需要联网下载；轻量在线版首次需联网下载约 334 MB 运行时。所有大资产均提供 <code>.sha256</code> 校验文件；本机没有 Android 真机与 iOS/鸿蒙工具链，真机首次释放解压回归与 iOS/鸿蒙可安装包需后续在对应设备/构建机上完成。</p>
   </main>
 </body>
 </html>

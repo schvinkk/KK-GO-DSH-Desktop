@@ -7,7 +7,7 @@
   }
 
   window.KKGoMobile = {
-    version: '2.12.0',
+    version: '2.13.0',
     attach: function () {
       var el = document.querySelector('input[type=file]');
       if (!el) return false;
