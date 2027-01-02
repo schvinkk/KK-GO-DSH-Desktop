@@ -1,26 +1,26 @@
 {
-    "schema":  1,
-    "updated_at":  "2027-01-01T17:54:57Z",
-    "rootfs":  {
-                   "id":  "rootfs-ubuntu2404-v5",
-                   "name":  "基础系统 Ubuntu 24.04 arm64（瘦身版）",
-                   "fileName":  "kkgo-rootfs-arm64.tar.gz",
-                   "sha256":  "d2c5b2c29440ebe7041f8a03dd755fdb7a39ca1d160643c5f391c2d128c8b078",
-                   "size":  123525221,
-                   "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/kkgo-rootfs-arm64.tar.gz"
-               },
-    "kernels":  [
-                    {
-                        "id":  "dsh-0.2.2-rc.5-node-v24.22.1",
-                        "name":  "DSH 0.2.2-rc.5 / Node v24.22.1",
-                        "dshVersion":  "0.2.2-rc.5",
-                        "nodeVersion":  "v24.22.1",
-                        "fileName":  "kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz",
-                        "sha256":  "6476e3bfb4de932b484109eea9a7c8c065fe0cc69a5f5864b0e5d370853c53eb",
-                        "size":  209950725,
-                        "url":  "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.18.1/kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz",
-                        "published":  "2027-01-01",
-                        "notes":  "DSH 与桌面端内核同步（0.2.2-rc.5 / Node v24.22.1）；Web 界面强制浅色；dsha 兼容模块；独立内核目录支持切换/回退。"
-                    }
-                ]
+    "schema": 1,
+    "updated_at": "2027-01-02T05:40:15Z",
+    "rootfs": {
+        "id": "rootfs-ubuntu2404-v5",
+        "name": "基础系统 Ubuntu 24.04 arm64（瘦身版）",
+        "fileName": "kkgo-rootfs-arm64.tar.gz",
+        "sha256": "d2c5b2c29440ebe7041f8a03dd755fdb7a39ca1d160643c5f391c2d128c8b078",
+        "size": 123525221,
+        "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/kkgo-rootfs-arm64.tar.gz"
+    },
+    "kernels": [
+        {
+            "id": "dsh-0.2.2-rc.5-node-v24.22.1",
+            "name": "DSH 0.2.2-rc.5 / Node v24.22.1",
+            "dshVersion": "0.2.2-rc.5",
+            "nodeVersion": "v24.22.1",
+            "fileName": "kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz",
+            "sha256": "6476e3bfb4de932b484109eea9a7c8c065fe0cc69a5f5864b0e5d370853c53eb",
+            "size": 209950725,
+            "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.19.0/kkgo-runtime-dsh-0.2.2-rc.5-node-v24.22.1.tar.gz",
+            "published": "2027-01-01",
+            "notes": "DSH 与桌面端内核同步（0.2.2-rc.5 / Node v24.22.1）；Web 界面强制浅色主题；dsha 兼容模块；独立内核目录，支持切换与回退。"
+        }
+    ]
 }

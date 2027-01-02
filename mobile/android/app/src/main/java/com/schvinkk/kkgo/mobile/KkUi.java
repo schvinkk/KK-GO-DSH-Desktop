@@ -25,8 +25,8 @@ final class KkUi {
     static final int SURFACE = 0xFFFFFFFF;
     static final int SURFACE_SOFT = 0xFFF7F9FC;
     static final int SURFACE_TINT = 0xFFF1F5FB;
-    static final int STROKE = 0xFFE9EDF4;
-    static final int STROKE_STRONG = 0xFFDCE3EE;
+    static final int STROKE = 0xFFE7ECF3;
+    static final int STROKE_STRONG = 0xFFDDE4EE;
     static final int TEXT = 0xFF172033;
     static final int TEXT_SUB = 0xFF4F5B70;
     static final int TEXT_DIM = 0xFF8B95A7;
@@ -95,13 +95,13 @@ final class KkUi {
     // 容器
     // ------------------------------------------------------------------
 
-    /** 标准白卡片：20dp 圆角 + 1dp 浅描边 + 16dp 内边距。 */
+    /** 标准白卡片：14dp 圆角 + 1dp 浅描边 + 12dp 内边距（紧凑密度，给小屏让出内容区）。 */
     static LinearLayout card(Context c) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(c, SURFACE, 20, STROKE, 1));
-        card.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 16));
-        card.setElevation(dp(c, 0.6f));
+        card.setBackground(round(c, SURFACE, 14, STROKE, 1));
+        card.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12));
+        card.setElevation(dp(c, 0.3f));
         return card;
     }
 
@@ -109,8 +109,8 @@ final class KkUi {
     static LinearLayout plainCard(Context c) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(c, SURFACE, 20, STROKE, 1));
-        card.setElevation(dp(c, 0.6f));
+        card.setBackground(round(c, SURFACE, 14, STROKE, 1));
+        card.setElevation(dp(c, 0.3f));
         return card;
     }
 
@@ -184,9 +184,9 @@ final class KkUi {
     }
 
     static TextView pill(Context c, String label, int fill, int fg) {
-        TextView tv = text(c, label, 11, fg, true);
+        TextView tv = text(c, label, 10.5f, fg, true);
         tv.setGravity(Gravity.CENTER_VERTICAL);
-        tv.setPadding(dp(c, 10), dp(c, 5), dp(c, 10), dp(c, 5));
+        tv.setPadding(dp(c, 7), dp(c, 2.5f), dp(c, 7), dp(c, 2.5f));
         tv.setBackground(round(c, fill, 99));
         return tv;
     }
@@ -207,45 +207,45 @@ final class KkUi {
     // ------------------------------------------------------------------
 
     static TextView primaryButton(Context c, String label) {
-        TextView tv = text(c, label, 15, WHITE, true);
+        TextView tv = text(c, label, 14, WHITE, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(ripple(round(c, ACCENT, 14), 0x33FFFFFF));
+        tv.setBackground(ripple(round(c, ACCENT, 12), 0x33FFFFFF));
         tv.setClickable(true);
         tv.setFocusable(true);
         return tv;
     }
 
     static TextView tonalButton(Context c, String label) {
-        TextView tv = text(c, label, 14, ACCENT_DEEP, true);
+        TextView tv = text(c, label, 13.5f, ACCENT_DEEP, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(ripple(round(c, ACCENT_SOFT, 13), 0x223482FF));
+        tv.setBackground(ripple(round(c, ACCENT_SOFT, 11), 0x223482FF));
         tv.setClickable(true);
         tv.setFocusable(true);
         return tv;
     }
 
     static TextView softButton(Context c, String label) {
-        TextView tv = text(c, label, 14, TEXT_SUB, true);
+        TextView tv = text(c, label, 13.5f, TEXT_SUB, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(ripple(round(c, SURFACE_TINT, 13), 0x14000000));
+        tv.setBackground(ripple(round(c, SURFACE_TINT, 11), 0x14000000));
         tv.setClickable(true);
         tv.setFocusable(true);
         return tv;
     }
 
     static TextView outlineButton(Context c, String label) {
-        TextView tv = text(c, label, 14, TEXT_SUB, true);
+        TextView tv = text(c, label, 13.5f, TEXT_SUB, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(ripple(round(c, SURFACE, 13, STROKE_STRONG, 1), 0x14000000));
+        tv.setBackground(ripple(round(c, SURFACE, 11, STROKE_STRONG, 1), 0x14000000));
         tv.setClickable(true);
         tv.setFocusable(true);
         return tv;
     }
 
     static TextView dangerButton(Context c, String label) {
-        TextView tv = text(c, label, 14, WARN, true);
+        TextView tv = text(c, label, 13.5f, WARN, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(ripple(round(c, WARN_SOFT, 13), 0x18E5484D));
+        tv.setBackground(ripple(round(c, WARN_SOFT, 11), 0x18E5484D));
         tv.setClickable(true);
         tv.setFocusable(true);
         return tv;
@@ -254,39 +254,61 @@ final class KkUi {
     static LinearLayout iconTextButton(Context c, int iconType, String label, int fg, int fill, int strokeColor, float radiusDp, int heightDp) {
         LinearLayout box = row(c);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(c, 12), 0, dp(c, 12), 0);
+        box.setPadding(dp(c, 8), 0, dp(c, 8), 0);
         box.setBackground(ripple(round(c, fill, radiusDp, strokeColor, strokeColor == 0 ? 0 : 1), 0x16000000));
         box.setClickable(true);
         box.setFocusable(true);
         KkIconView iv = new KkIconView(c, iconType, fg);
-        int is = 18;
+        int is = 15;
         box.addView(iv, new LinearLayout.LayoutParams(dp(c, is), dp(c, is)));
-        TextView tv = text(c, label, 13.5f, fg, true);
+        TextView tv = text(c, label, 12.5f, fg, true);
+        tv.setSingleLine(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(c, 7);
+        lp.leftMargin = dp(c, 5);
         box.addView(tv, lp);
         box.setMinimumHeight(dp(c, heightDp));
         return box;
     }
 
-    static LinearLayout iconAction(Context c, int iconType, int iconBg, int iconFg, String title, String sub) {
+    /** 紧凑快捷磁贴：28dp 图标 + 单行短标签，用于首页 4 列快捷入口。 */
+    static LinearLayout compactQuickTile(Context c, int iconType, int iconBg, int iconFg, String label) {
         LinearLayout box = column(c);
-        box.setBackground(ripple(round(c, SURFACE_SOFT, 16, STROKE, 1), 0x14000000));
-        box.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setBackground(ripple(round(c, SURFACE, 11, STROKE, 1), 0x12000000));
+        box.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), dp(c, 7));
         box.setClickable(true);
         box.setFocusable(true);
-        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 34, 11);
-        box.addView(badge, new LinearLayout.LayoutParams(dp(c, 34), dp(c, 34)));
-        TextView t = text(c, title, 13.5f, TEXT, true);
+        box.setContentDescription(label);
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 28, 9);
+        box.addView(badge, new LinearLayout.LayoutParams(dp(c, 28), dp(c, 28)));
+        TextView t = text(c, label, 10.5f, TEXT_SUB, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams tlp = lpMatchWrap();
-        tlp.topMargin = dp(c, 10);
+        tlp.topMargin = dp(c, 5);
+        box.addView(t, tlp);
+        return box;
+    }
+
+    static LinearLayout iconAction(Context c, int iconType, int iconBg, int iconFg, String title, String sub) {
+        LinearLayout box = column(c);
+        box.setBackground(ripple(round(c, SURFACE_SOFT, 12, STROKE, 1), 0x14000000));
+        box.setPadding(dp(c, 9), dp(c, 9), dp(c, 9), dp(c, 9));
+        box.setClickable(true);
+        box.setFocusable(true);
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 28, 9);
+        box.addView(badge, new LinearLayout.LayoutParams(dp(c, 28), dp(c, 28)));
+        TextView t = text(c, title, 12.5f, TEXT, true);
+        LinearLayout.LayoutParams tlp = lpMatchWrap();
+        tlp.topMargin = dp(c, 6);
         box.addView(t, tlp);
         if (!TextUtils.isEmpty(sub)) {
-            TextView s = text(c, sub, 11.5f, TEXT_DIM, false);
+            TextView s = text(c, sub, 10.5f, TEXT_DIM, false);
             s.setMaxLines(2);
             s.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams slp = lpMatchWrap();
-            slp.topMargin = dp(c, 3);
+            slp.topMargin = dp(c, 2);
             box.addView(s, slp);
         }
         return box;
@@ -296,48 +318,48 @@ final class KkUi {
     // 列表
     // ------------------------------------------------------------------
 
-    /** 带左侧圆角图标、标题/副标题、右侧说明与箭头的可点击行。 */
+    /** 带左侧圆角图标、标题/副标题、右侧说明与箭头的可点击行（紧凑 46dp）。 */
     static LinearLayout actionRow(Context c, int iconType, int iconBg, int iconFg,
                                   String title, String subtitle, String trailing, boolean chevron, boolean danger) {
         LinearLayout r = row(c);
         r.setBackground(ripple(round(c, SURFACE, 0), 0x0F000000));
-        r.setPadding(dp(c, 16), dp(c, 13), dp(c, 14), dp(c, 13));
+        r.setPadding(dp(c, 12), dp(c, 8.5f), dp(c, 11), dp(c, 8.5f));
         r.setClickable(true);
         r.setFocusable(true);
-        r.setMinimumHeight(dp(c, 58));
+        r.setMinimumHeight(dp(c, 46));
 
-        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 36, 12);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(c, 36), dp(c, 36));
-        blp.rightMargin = dp(c, 12);
+        FrameLayout badge = iconBadge(c, iconType, iconBg, iconFg, 30, 10);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(c, 30), dp(c, 30));
+        blp.rightMargin = dp(c, 10);
         r.addView(badge, blp);
 
         LinearLayout texts = column(c);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView t = text(c, title, 14.5f, danger ? WARN : TEXT, true);
+        TextView t = text(c, title, 13.5f, danger ? WARN : TEXT, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(t);
         if (!TextUtils.isEmpty(subtitle)) {
-            TextView s = text(c, subtitle, 12, TEXT_DIM, false);
+            TextView s = text(c, subtitle, 11.5f, TEXT_DIM, false);
             s.setSingleLine(true);
             s.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams slp = lpMatchWrap();
-            slp.topMargin = dp(c, 3);
+            slp.topMargin = dp(c, 2);
             texts.addView(s, slp);
         }
         r.addView(texts);
 
         if (!TextUtils.isEmpty(trailing)) {
-            TextView tv = text(c, trailing, 12.5f, TEXT_DIM, false);
+            TextView tv = text(c, trailing, 11.5f, TEXT_DIM, false);
             tv.setSingleLine(true);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.leftMargin = dp(c, 8);
+            tlp.leftMargin = dp(c, 6);
             r.addView(tv, tlp);
         }
         if (chevron) {
             KkIconView iv = new KkIconView(c, KkIconView.CHEVRON_RIGHT, 0xFFB2BAC8);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(c, 18), dp(c, 18));
-            clp.leftMargin = dp(c, 4);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(c, 16), dp(c, 16));
+            clp.leftMargin = dp(c, 2);
             r.addView(iv, clp);
         }
         return r;
@@ -346,30 +368,30 @@ final class KkUi {
     /** 无图标的信息键值行：左侧标签、右侧值。 */
     static LinearLayout infoRow(Context c, String label, TextView valueView) {
         LinearLayout r = row(c);
-        r.setPadding(0, dp(c, 7), 0, dp(c, 7));
-        TextView l = text(c, label, 13.5f, TEXT_SUB, false);
+        r.setPadding(0, dp(c, 5), 0, dp(c, 5));
+        TextView l = text(c, label, 12.5f, TEXT_SUB, false);
         r.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         r.addView(valueView);
         return r;
     }
 
     static TextView valueText(Context c, String value) {
-        TextView tv = text(c, value, 13.5f, TEXT, true);
+        TextView tv = text(c, value, 12.5f, TEXT, true);
         tv.setGravity(Gravity.END);
         tv.setSingleLine(false);
         return tv;
     }
 
-    /** 顶部/底部安全区之外统一页面头部：大标题 + 副标题。 */
+    /** 顶部/底部安全区之外统一页面头部：紧凑标题 + 副标题。 */
     static LinearLayout pageHeader(Context c, String title, String subtitle) {
         LinearLayout box = column(c);
-        TextView t = text(c, title, 26, TEXT, true);
+        TextView t = text(c, title, 21, TEXT, true);
         t.setLetterSpacing(0.01f);
         box.addView(t);
         if (!TextUtils.isEmpty(subtitle)) {
-            TextView s = text(c, subtitle, 13, TEXT_DIM, false);
+            TextView s = text(c, subtitle, 11.5f, TEXT_DIM, false);
             LinearLayout.LayoutParams slp = lpMatchWrap();
-            slp.topMargin = dp(c, 5);
+            slp.topMargin = dp(c, 3);
             box.addView(s, slp);
         }
         return box;
