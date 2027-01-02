@@ -10,8 +10,8 @@ window.__ModuleLoader__.load({
 
     var PANEL_ID = 'kkgo-mobile-link';
     var STYLE_ID = 'kk-mlink-style-v1';
-    var APP_VERSION = '1.0.0';
-    var RELEASE_URL = 'https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/latest';
+    var APP_VERSION = '1.1.1';
+    var RELEASE_URL = 'https://github.com/schvinkk/kkgo-dsh-mobile-link/releases/latest';
 
     function ensureStyle() {
       if (typeof document === 'undefined') return;
@@ -516,7 +516,7 @@ window.__ModuleLoader__.load({
           h('ol', { className: 'kk-mlink-steps' },
             h('li', null, h('span', { className: 'kk-mlink-num' }, '1'), h('div', null, '在手机安装 ', h('b', null, 'KK Go 手机版'), '（本插件不要求电脑上安装 KK Go 桌面端）。')),
             h('li', null, h('span', { className: 'kk-mlink-num' }, '2'), h('div', null, '让手机与这台电脑处于同一 Wi-Fi，或同时登录 Tailscale / ZeroTier；然后在手机首页切到 ', h('b', null, '「连接电脑」'), '。')),
-            h('li', null, h('span', { className: 'kk-mlink-num' }, '3'), h('div', null, '点「扫一扫」扫描右侧二维码，或复制上方地址粘贴后点 ', h('b', null, '「连接并进入 KK Go」'), '。')))
+            h('li', null, h('span', { className: 'kk-mlink-num' }, '3'), h('div', null, '点「扫一扫」扫描右侧二维码，或复制上方地址粘贴后点 ', h('b', null, '「连接并进入 KK Go」'), '。'))
           ),
           h('div', { className: 'kk-mlink-note' },
             '连不上时依次检查：Windows 防火墙是否放行该端口、路由器是否开启了 AP 隔离 / 访客网络隔离、手机与电脑是否真的在同一网段。'),

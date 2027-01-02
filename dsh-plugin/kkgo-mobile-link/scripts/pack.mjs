@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Pack kkgo-dsh-mobile-link into the repository-level dist/ directory and
- * print its size + SHA-256 (used for GitHub Release assets).
+ * Pack kkgo-dsh-mobile-link into <repo>/dist/ and print its size + SHA-256
+ * (used for GitHub Release assets). Set KKGO_PACK_OUT to override the folder.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const outDir = path.resolve(root, '..', '..', 'dist');
+const outDir = process.env.KKGO_PACK_OUT || path.join(root, 'dist');
 fs.mkdirSync(outDir, { recursive: true });
 
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
