@@ -1,33 +1,33 @@
 {
-    "schema": 1,
-    "updated_at": "2027-01-02T10:49:39Z",
-    "repo": "schvinkk/KK-GO-DSH-Desktop",
-    "desktop": {
-        "version": "3.21.0",
-        "tag": "v3.21.0",
-        "name": "KK Go v3.21.0 · 手机 2.13.0 扫码/相册/剪贴板/401 连接修复 + 桌面 3.21.0",
-        "published_at": "2027-01-02T10:49:39Z",
-        "exe": "KKGo-Setup-3.21.0.exe",
-        "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Setup-3.21.0.exe",
-        "sha256": "40ae25612a98d81eba839bbc3d211872ae8c0317faf90ad2c6d549e37701f9ea",
-        "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Setup-3.21.0.exe.sha256",
-        "size": 374796136,
-        "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.21.0",
-        "notes": "1. 手机 2.13.0（versionCode 19）修复连接链路硬 Bug：扫码相机切后台/锁屏/权限弹窗返回后永久黑屏（相机会话与对话框生命周期分离，surface 回来自动重启）；新增手电筒、周期自动对焦、横竖屏实时纠偏、中心裁剪 + Hybrid/Global 双二值化回退；扫码页新增「从相册选二维码」离线解码（含反色兜底）；相机权限被永久拒绝给出「去设置授权 / 从相册选二维码」弹窗；Android 10+ 剪贴板改到窗口获焦后延迟读取；URL 清洗支持大小写 scheme 与中英文尾部标点、空 token 正确替换、本机地址按 host 精确判断；WebView 401/403 显示 token 过期引导页，修复错误页后状态点仍变绿。\n2. 桌面 3.21.0 内嵌手机 2.13.0 轻量 APK（12,462,458 B），安装包 374,796,136 B（约 357.4 MB），Authenticode Valid（CN=KK Go Code Signing）；覆盖安装保留会话/模型/插件配置。\n3. 手机完整离线版 KKGo-Mobile-2.13.0.apk（345,938,476 B，约 330 MB，SHA-256 1151c376c66aa94f9c8a8d8959879e9d7a016ec9b593dd50a00bf54236d8e098）：内置基础系统与内核，首启从安装包直接本地释放并 SHA-256 校验，无需联网下载。\n4. 轻量在线版 KKGo-Mobile-2.13.0-Lite.apk（12,462,458 B，约 11.9 MB，SHA-256 77fca8a82890b192da4fd8b4af3ce98e2e4f2fca30cf4ae6d120b46921f74a0c），保留断点续传/续解/多镜像。\n5. 内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1；rootfs 与内核包按 v3.21.0 地址随 Release 上传（SHA-256 不变）；DSH 手机连接插件 kkgo-dsh-mobile-link 1.0.0 沿用。"
-    },
-    "mobile": {
-        "version": "2.13.0",
-        "version_code": 19,
-        "tag": "v3.21.0",
-        "name": "KK Go 手机版 v2.13.0 · 扫码/相册二维码/剪贴板连接修复 + 离线版零联网",
-        "published_at": "2027-01-02T10:49:39Z",
-        "apk": "KKGo-Mobile-2.13.0.apk",
-        "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Mobile-2.13.0.apk",
-        "sha256": "1151c376c66aa94f9c8a8d8959879e9d7a016ec9b593dd50a00bf54236d8e098",
-        "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Mobile-2.13.0.apk.sha256",
-        "size": 345938476,
-        "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.21.0",
-        "runtime_bundle_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/runtime.json",
-        "notes": "1. 主推完整离线版 KKGo-Mobile-2.13.0.apk（345,938,476 B，约 330 MB，SHA-256 1151c376c66aa94f9c8a8d8959879e9d7a016ec9b593dd50a00bf54236d8e098）：内置基础系统与内核，首启直接从安装包释放并 SHA-256 校验、断点续解，全程零联网下载。\n2. 轻量在线版 KKGo-Mobile-2.13.0-Lite.apk（12,462,458 B，约 11.9 MB，SHA-256 77fca8a82890b192da4fd8b4af3ce98e2e4f2fca30cf4ae6d120b46921f74a0c），保留 .part 断点续传、多镜像与断点续解。\n3. 扫码相机生命周期修复：切后台/锁屏/权限弹窗/分屏返回不再黑屏；新增手电筒、周期自动对焦、横竖屏实时纠偏、中心 72% 裁剪 + 双二值化回退；新增「从相册选二维码」离线解码（含反色兜底）；相机权限永久拒绝给出「去设置授权 / 从相册选二维码」；Android 10+ 剪贴板获焦后延迟读取；URL 清洗支持大小写 scheme 与中英文尾部标点、空 token 正确替换、loopback 按 host 精确判断；401/403 显示 token 过期引导页并修复状态点误变绿。\n4. 无需 KK Go 桌面端：在任意 DSH 0.2.x 安装插件 kkgo-dsh-mobile-link 1.0.0（Release 附件 kkgo-dsh-mobile-link-1.0.0.tgz），侧栏「手机连接」生成带 token 地址与二维码，手机「扫一扫」/「从相册选二维码」/粘贴即可连接。\n5. 构建验证：versionCode 19 / versionName 2.13.0，签名证书 SHA-256 f84bca2d…d330a9；离线包内嵌 runtime-bundle.json 指向 v3.21.0，两份 tar.gz 为 ZIP_STORED 且 size/SHA-256 一致；dex 含 decodeQrImageAsync/openQrImagePicker/isLoopbackUrl/hasTokenParam/scheduleClipboardHintRefresh/onPickImage 与 2.13.0；AndroidManifest 含 CAMERA 权限（可选特性，不强制）。本机无 Android 真机/模拟器/adb，原生相机/相册/剪贴板与真机首启解压待真机验收。"
-    }
+  "schema": 1,
+  "updated_at": "2027-01-02T15:10:00Z",
+  "repo": "schvinkk/KK-GO-DSH-Desktop",
+  "desktop": {
+    "version": "3.21.0",
+    "tag": "v3.21.0",
+    "name": "KK Go v3.21.0 · 手机 2.13.0 扫码/相册/剪贴板/401 连接修复 + 桌面 3.21.0",
+    "published_at": "2027-01-02T10:49:39Z",
+    "exe": "KKGo-Setup-3.21.0.exe",
+    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Setup-3.21.0.exe",
+    "sha256": "40ae25612a98d81eba839bbc3d211872ae8c0317faf90ad2c6d549e37701f9ea",
+    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.21.0/KKGo-Setup-3.21.0.exe.sha256",
+    "size": 374796136,
+    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.21.0",
+    "notes": "1. 手机 2.13.0（versionCode 19）修复连接链路硬 Bug：扫码相机切后台/锁屏/权限弹窗返回后永久黑屏（相机会话与对话框生命周期分离，surface 回来自动重启）；新增手电筒、周期自动对焦、横竖屏实时纠偏、中心裁剪 + Hybrid/Global 双二值化回退；扫码页新增「从相册选二维码」离线解码（含反色兜底）；相机权限被永久拒绝给出「去设置授权 / 从相册选二维码」弹窗；Android 10+ 剪贴板改到窗口获焦后延迟读取；URL 清洗支持大小写 scheme 与中英文尾部标点、空 token 正确替换、本机地址按 host 精确判断；WebView 401/403 显示 token 过期引导页，修复错误页后状态点仍变绿。\n2. 桌面 3.21.0 内嵌手机 2.13.0 轻量 APK（12,462,458 B），安装包 374,796,136 B（约 357.4 MB），Authenticode Valid（CN=KK Go Code Signing）；覆盖安装保留会话/模型/插件配置。\n3. 手机完整离线版 KKGo-Mobile-2.13.0.apk（345,938,476 B，约 330 MB，SHA-256 1151c376c66aa94f9c8a8d8959879e9d7a016ec9b593dd50a00bf54236d8e098）：内置基础系统与内核，首启从安装包直接本地释放并 SHA-256 校验，无需联网下载。\n4. 轻量在线版 KKGo-Mobile-2.13.0-Lite.apk（12,462,458 B，约 11.9 MB，SHA-256 77fca8a82890b192da4fd8b4af3ce98e2e4f2fca30cf4ae6d120b46921f74a0c），保留断点续传/续解/多镜像。\n5. 内核沿用 DSH 0.2.2-rc.5 / Node v24.22.1；rootfs 与内核包按 v3.21.0 地址随 Release 上传（SHA-256 不变）；DSH 手机连接插件 kkgo-dsh-mobile-link 1.0.0 沿用。"
+  },
+  "mobile": {
+    "version": "2.14.0",
+    "version_code": 20,
+    "tag": "v3.22.0",
+    "name": "KK Go 手机版 v2.14.0 · 手机/折叠屏/平板自适应布局 + 页面字号调节 + 完整离线版",
+    "published_at": "2027-01-02T15:10:00Z",
+    "apk": "KKGo-Mobile-2.14.0.apk",
+    "url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.22.0/KKGo-Mobile-2.14.0.apk",
+    "sha256": "cbfa2a73f2b5a8fd207fbfbe2ac04e90aa556adbc900cf5f7b33da1acda3e500",
+    "sha256_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.22.0/KKGo-Mobile-2.14.0.apk.sha256",
+    "size": 345909804,
+    "page_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/tag/v3.22.0",
+    "runtime_bundle_url": "https://github.com/schvinkk/KK-GO-DSH-Desktop/releases/download/v3.22.0/runtime.json",
+    "notes": "1. 主推完整离线版 KKGo-Mobile-2.14.0.apk（345,909,804 B，约 330 MB，SHA-256 cbfa2a73f2b5a8fd207fbfbe2ac04e90aa556adbc900cf5f7b33da1acda3e500）：内置瘦身 Ubuntu 24.04 arm64 + DSH 0.2.2-rc.5 / Node v24.22.1，首启直接从安装包本地释放并 SHA-256 校验、断点续解，全程零联网。\n2. 轻量在线版 KKGo-Mobile-2.14.0-Lite.apk（12,433,786 B，约 11.9 MB，SHA-256 48204bb7f7d6a86740bc5c9095688b09ba486f26c3c908777bfe25a292353f41），保留 .part 断点续传、多镜像与断点续解。\n3. 手机/折叠屏/平板/横屏全维自适应（2.14.0，versionCode 20）：新增 600dp / 840dp 窗口断点与多窗口真实宽度检测，宽度 ≥600dp 自动把底部导航切换为左侧导航栏（78/88dp，图标、标签、间距同步放大），旋转、分屏、折叠屏开合通过 onConfigurationChanged 原地重排不重建页面；所有原生页面改为动态留白，内容列平滑增长到 880dp 后居中；卡片、列表行、快捷磁贴按宽屏加大密度；弹窗限宽 560dp 居中（日志/图片预览 860dp），不再在平板拉成整屏宽。\n4. 对话网页（DSH WebView）新增折叠屏 600–760dp 抽屉 320px/42vw、平板触屏热区 ≥40dp、761–1024dp 画布边距收紧、≥1024dp 破甲工坊三列、设置/目录选择器/对话框限宽居中；inject 脚本监听 resize/orientationchange/visualViewport 并输出 kkgo-tablet / kkgo-wide / kkgo-landscape 类；桌面主题同步加入 ≤1120px 窄窗口收紧与 ≥1500px 三列。\n5. 设置页新增真实功能「对话页面字号」：90% / 100% / 110% / 120% / 130% 五档循环，立即写入 WebView setTextZoom 并持久化，适配高分屏、平板与长辈阅读；启动窗口背景由纯黑改为 #F4F6FA 浅色，消除冷启动黑屏闪烁。\n6. 构建验证：versionCode 20 / versionName 2.14.0，签名证书 SHA-256 f84bca2dd2ca1ed59f805bee154266c0ab8bd9abd8d6c729569159ff89d330a9（与 2.13.0 同签名，可直接覆盖安装）；aapt2/javac/d8/zipalign/apksigner 真实构建通过；响应式契约测试 38/38 通过，无头 Chromium 在 390/700/800/1280/1600 五档视口计算样式校验 13/13 通过；完整离线包 tar.gz 为 ZIP_STORED 且 size/SHA-256 与 runtime.json 一致。桌面 3.21.0 安装包保持为当前稳定桌面版，桌面端窄窗口响应式源码已合入主分支待随下次桌面构建发布。"
+  }
 }

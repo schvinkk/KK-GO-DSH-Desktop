@@ -7,7 +7,8 @@
   }
 
   window.KKGoMobile = {
-    version: '2.13.0',
+    version: '2.14.0',
+    isTablet: function () { return (window.innerWidth || 0) >= 600; },
     attach: function () {
       var el = document.querySelector('input[type=file]');
       if (!el) return false;
@@ -15,6 +16,29 @@
       return true;
     }
   };
+
+  // 2.14.0 自适应：把窗口宽度档位同步到 <html>，供 CSS/插件读取；手机、折叠屏开合、平板横竖屏切换时实时更新
+  function syncKkgoViewport() {
+    try {
+      var w = window.innerWidth || document.documentElement.clientWidth || 0;
+      var h = window.innerHeight || document.documentElement.clientHeight || 0;
+      var cl = document.documentElement.classList;
+      cl.toggle('kkgo-tablet', w >= 600);
+      cl.toggle('kkgo-wide', w >= 1000);
+      cl.toggle('kkgo-landscape', w > h);
+      window.KKGoMobile.viewportWidth = w;
+      window.KKGoMobile.viewportHeight = h;
+    } catch (e) {}
+  }
+  var kkgoViewportTimer = null;
+  function queueKkgoViewport() {
+    if (kkgoViewportTimer) return;
+    kkgoViewportTimer = setTimeout(function () { kkgoViewportTimer = null; syncKkgoViewport(); }, 80);
+  }
+  window.addEventListener('resize', queueKkgoViewport);
+  window.addEventListener('orientationchange', queueKkgoViewport);
+  if (window.visualViewport) { try { window.visualViewport.addEventListener('resize', queueKkgoViewport); } catch (e) {} }
+  syncKkgoViewport();
 
   // 下载 blob/data 文件 → 原生保存到 下载/KKGo/
   try {
