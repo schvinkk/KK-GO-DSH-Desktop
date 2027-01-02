@@ -8,17 +8,21 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.hardware.Camera;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.OrientationEventListener;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -31,6 +35,7 @@ import com.google.zxing.MultiFormatReader;
 import com.google.zxing.NotFoundException;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.Result;
+import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.google.zxing.common.HybridBinarizer;
 
 import java.util.ArrayList;
@@ -41,12 +46,19 @@ import java.util.Map;
 /**
  * 相机扫一扫：使用 ZXing core 离线解码 QR 二维码，用于快速填入电脑端 / DSH 插件显示的手机连接地址。
  * 不依赖 Google Play 服务，也不请求网络。
+ *
+ * 2.13.0 修复与增强：
+ * - 切后台/锁屏/弹权限对话框时只暂停相机会话，回到前台自动重新打开预览（旧版释放后永久黑屏）；
+ * - 横竖屏切换跟随设备方向实时纠正预览方向；
+ * - 支持手电筒、周期性自动对焦、中心区域裁剪 + 双二值化器回退，提高拍屏幕/暗光时的识别率；
+ * - 「从相册选二维码」由宿主 Activity 解码，相机不可用或被拒绝权限时也能完成连接。
  */
 final class QrScanDialog {
 
     interface Listener {
         void onDecoded(String text);
         void onError(String message);
+        void onPickImage();
     }
 
     private QrScanDialog() {
@@ -70,14 +82,42 @@ final class QrScanDialog {
         private final Handler cameraHandler;
         private final MultiFormatReader reader = new MultiFormatReader();
         private final Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+        private final TextView torchBtn;
 
-        private Camera camera;
-        private Camera.Size previewSize;
+        private volatile Camera camera;
+        private volatile Camera.Size previewSize;
         private volatile boolean surfaceReady;
-        private volatile boolean released;
+        private volatile boolean closed;
         private volatile boolean decoding;
+        private volatile boolean torchOn;
+        private boolean flashSupported;
         private long lastDecodeAt;
-        private int requestedDisplayOrientation = 90;
+        private Camera.CameraInfo cameraInfo;
+        private int cameraId = 0;
+        private int requestedDisplayOrientation = -1;
+        private OrientationEventListener orientationListener;
+        private final Runnable autoFocusTask = new Runnable() {
+            @Override
+            public void run() {
+                if (closed || !surfaceReady) return;
+                final Camera c = camera;
+                if (c == null) return;
+                try {
+                    Camera.Parameters p = c.getParameters();
+                    String mode = p.getFocusMode();
+                    if (Camera.Parameters.FOCUS_MODE_AUTO.equals(mode)) {
+                        c.autoFocus((success, cam) -> scheduleAutoFocus(2400));
+                    } else if (Camera.Parameters.FOCUS_MODE_MACRO.equals(mode)
+                            || Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO.equals(mode)) {
+                        c.autoFocus((success, cam) -> scheduleAutoFocus(2400));
+                    } else {
+                        scheduleAutoFocus(3000);
+                    }
+                } catch (Throwable ignored) {
+                    scheduleAutoFocus(3000);
+                }
+            }
+        };
 
         Session(Activity activity, Listener listener) {
             this.activity = activity;
@@ -106,8 +146,8 @@ final class QrScanDialog {
             root.addView(overlay, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            // 顶部栏：标题 + 关闭
-            LinearLayout topBar = new LinearLayout(activity);
+            // 顶部栏：标题 + 手电筒 + 关闭
+            final LinearLayout topBar = new LinearLayout(activity);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setGravity(Gravity.CENTER_VERTICAL);
             topBar.setPadding(dp(16), dp(30), dp(12), dp(8));
@@ -119,6 +159,21 @@ final class QrScanDialog {
             title.setShadowLayer(dp(3), 0, dp(1), 0x99000000);
             topBar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            torchBtn = new TextView(activity);
+            torchBtn.setText("手电筒");
+            torchBtn.setTextColor(Color.WHITE);
+            torchBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            torchBtn.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            torchBtn.setGravity(Gravity.CENTER);
+            torchBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
+            torchBtn.setBackground(KkUi.round(activity, 0x66000000, 99));
+            torchBtn.setVisibility(View.GONE);
+            torchBtn.setOnClickListener(v -> toggleTorch());
+            LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tblp.rightMargin = dp(7);
+            topBar.addView(torchBtn, tblp);
+
             TextView close = new TextView(activity);
             close.setText("关闭");
             close.setTextColor(Color.WHITE);
@@ -127,18 +182,16 @@ final class QrScanDialog {
             close.setGravity(Gravity.CENTER);
             close.setPadding(dp(13), dp(6), dp(13), dp(6));
             close.setBackground(KkUi.round(activity, 0x66000000, 99));
-            close.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dismiss();
-                }
-            });
+            close.setOnClickListener(v -> dismiss());
             topBar.addView(close, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             root.addView(topBar, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-            // 底部提示
+            // 底部：提示 + 相册选图（相机不可用/权限被拒时仍可扫码）
+            LinearLayout bottomBox = new LinearLayout(activity);
+            bottomBox.setOrientation(LinearLayout.VERTICAL);
+            bottomBox.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView hint = new TextView(activity);
             hint.setText("将电脑端 DSH「手机连接」插件或 KK Go 电脑版显示的二维码放入取景框内");
             hint.setTextColor(0xFFF2F6FC);
@@ -147,16 +200,46 @@ final class QrScanDialog {
             hint.setGravity(Gravity.CENTER);
             hint.setPadding(dp(12), dp(8), dp(12), dp(8));
             hint.setBackground(KkUi.round(activity, 0x99000000, 12));
-            FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             hlp.leftMargin = dp(22);
             hlp.rightMargin = dp(22);
-            hlp.bottomMargin = dp(34);
-            root.addView(hint, hlp);
+            bottomBox.addView(hint, hlp);
+
+            TextView galleryBtn = new TextView(activity);
+            galleryBtn.setText("从相册选二维码");
+            galleryBtn.setTextColor(0xFFEAF3FF);
+            galleryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            galleryBtn.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            galleryBtn.setGravity(Gravity.CENTER);
+            galleryBtn.setPadding(dp(16), dp(8), dp(16), dp(8));
+            galleryBtn.setBackground(KkUi.round(activity, 0xB3000000, 99));
+            galleryBtn.setOnClickListener(v -> {
+                dismiss();
+                if (listener != null) listener.onPickImage();
+            });
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            glp.topMargin = dp(9);
+            bottomBox.addView(galleryBtn, glp);
+
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            blp.bottomMargin = dp(24);
+            root.addView(bottomBox, blp);
+
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                try {
+                    topBar.setPadding(dp(16), dp(10) + insets.getSystemWindowInsetTop(), dp(12), dp(8));
+                } catch (Throwable ignored) {
+                }
+                return insets;
+            });
 
             dialog.setContentView(root);
             dialog.setCanceledOnTouchOutside(false);
-            dialog.setOnDismissListener(d -> releaseCamera());
+            dialog.setOnDismissListener(d -> shutdown());
             Window w = dialog.getWindow();
             if (w != null) {
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -164,10 +247,32 @@ final class QrScanDialog {
                 w.setStatusBarColor(Color.TRANSPARENT);
                 w.setNavigationBarColor(Color.BLACK);
             }
+
+            orientationListener = new OrientationEventListener(activity) {
+                @Override
+                public void onOrientationChanged(int orientation) {
+                    if (orientation == ORIENTATION_UNKNOWN || closed || cameraInfo == null) return;
+                    final int degrees = ((orientation + 45) / 90 * 90) % 360;
+                    try {
+                        cameraHandler.post(() -> applyDisplayOrientation(degrees));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
         }
 
         void show() {
             dialog.show();
+            try {
+                surface.requestApplyInsets();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (orientationListener != null && orientationListener.canDetectOrientation()) {
+                    orientationListener.enable();
+                }
+            } catch (Throwable ignored) {
+            }
         }
 
         private int dp(float v) {
@@ -184,44 +289,67 @@ final class QrScanDialog {
 
         @Override
         public void surfaceCreated(SurfaceHolder holder) {
+            if (closed) return;
             surfaceReady = true;
-            cameraHandler.post(() -> startCamera(holder));
+            scheduleStartCamera(holder);
         }
 
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-            // 预览尺寸在 startCamera 中已按可用画幅选择；旋转交由显示方向处理
+            if (closed || !surfaceReady) return;
+            try {
+                cameraHandler.post(() -> applyDisplayOrientation(currentDeviceDegrees()));
+            } catch (Throwable ignored) {
+            }
         }
 
         @Override
         public void surfaceDestroyed(SurfaceHolder holder) {
+            // 只暂停预览，不关闭整个扫码会话：切后台/锁屏/系统权限弹窗返回后还能继续扫
             surfaceReady = false;
-            releaseCamera();
+            try {
+                cameraHandler.post(() -> {
+                    if (!closed) stopCameraLocked();
+                });
+            } catch (Throwable ignored) {
+                stopCameraDirect();
+            }
+        }
+
+        private void scheduleStartCamera(final SurfaceHolder holder) {
+            try {
+                cameraHandler.post(() -> startCamera(holder));
+            } catch (Throwable ignored) {
+            }
         }
 
         private void startCamera(SurfaceHolder holder) {
-            if (released || camera != null) return;
+            if (closed || !surfaceReady || camera != null) return;
             try {
                 if (Camera.getNumberOfCameras() <= 0) {
-                    fail("这台设备没有可用的摄像头");
+                    fail("这台设备没有可用的摄像头，可点下方「从相册选二维码」");
                     return;
                 }
-                int cameraId = 0;
+                cameraId = 0;
                 Camera.CameraInfo info = new Camera.CameraInfo();
+                boolean foundBack = false;
                 for (int i = 0; i < Camera.getNumberOfCameras(); i++) {
                     Camera.getCameraInfo(i, info);
                     if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) {
                         cameraId = i;
+                        foundBack = true;
                         break;
                     }
                 }
                 Camera.getCameraInfo(cameraId, info);
-                camera = Camera.open(cameraId);
-                if (camera == null) {
+                cameraInfo = info;
+                Camera c = Camera.open(cameraId);
+                if (c == null) {
                     fail("相机被占用，请关闭其他使用相机的应用后重试");
                     return;
                 }
-                Camera.Parameters params = camera.getParameters();
+                camera = c;
+                Camera.Parameters params = c.getParameters();
                 Camera.Size best = choosePreviewSize(params.getSupportedPreviewSizes(),
                         surface.getWidth(), surface.getHeight());
                 if (best != null) {
@@ -234,42 +362,88 @@ final class QrScanDialog {
                 } else if (focusModes != null && focusModes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) {
                     params.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
                 }
+                List<String> flashModes = params.getSupportedFlashModes();
+                flashSupported = flashModes != null && flashModes.contains(Camera.Parameters.FLASH_MODE_TORCH);
+                if (flashSupported) {
+                    params.setFlashMode(torchOn ? Camera.Parameters.FLASH_MODE_TORCH : Camera.Parameters.FLASH_MODE_OFF);
+                }
                 try {
-                    camera.setParameters(params);
+                    c.setParameters(params);
                 } catch (RuntimeException ignored) {
                 }
-                requestedDisplayOrientation = calcDisplayOrientation(info, cameraId);
-                camera.setDisplayOrientation(requestedDisplayOrientation);
-                camera.setPreviewDisplay(holder);
-                camera.setPreviewCallback((data, cam) -> onPreviewFrame(data, cam));
-                camera.startPreview();
+                requestedDisplayOrientation = calcDisplayOrientation(info, cameraId, currentDeviceDegrees());
+                try {
+                    c.setDisplayOrientation(requestedDisplayOrientation);
+                } catch (Throwable ignored) {
+                }
+                c.setPreviewDisplay(holder);
+                c.setPreviewCallback((data, cam) -> onPreviewFrame(data, cam));
+                c.startPreview();
+                updateTorchButton();
+                scheduleAutoFocus(900);
             } catch (Throwable t) {
+                stopCameraLocked();
                 fail("无法打开相机：" + t.getClass().getSimpleName()
-                        + (TextUtils.isEmpty(t.getMessage()) ? "" : "（" + t.getMessage() + "）"));
+                        + (TextUtils.isEmpty(t.getMessage()) ? "" : "（" + t.getMessage() + "）")
+                        + "；可点下方「从相册选二维码」");
             }
         }
 
-        private int calcDisplayOrientation(Camera.CameraInfo info, int cameraId) {
-            int rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
-            int degrees = 0;
+        private void scheduleAutoFocus(long delayMs) {
+            if (closed || !surfaceReady) return;
+            try {
+                cameraHandler.removeCallbacks(autoFocusTask);
+                cameraHandler.postDelayed(autoFocusTask, delayMs);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private int currentDeviceDegrees() {
+            int rotation = Surface.ROTATION_0;
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    DisplayManager dm = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
+                    if (dm != null) {
+                        android.view.Display d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+                        if (d != null) rotation = d.getRotation();
+                    }
+                } else {
+                    rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
+                }
+            } catch (Throwable ignored) {
+                try {
+                    rotation = activity.getWindowManager().getDefaultDisplay().getRotation();
+                } catch (Throwable ignored2) {
+                }
+            }
             switch (rotation) {
                 case Surface.ROTATION_90:
-                    degrees = 90;
-                    break;
+                    return 90;
                 case Surface.ROTATION_180:
-                    degrees = 180;
-                    break;
+                    return 180;
                 case Surface.ROTATION_270:
-                    degrees = 270;
-                    break;
+                    return 270;
                 default:
-                    degrees = 0;
-                    break;
+                    return 0;
             }
+        }
+
+        private int calcDisplayOrientation(Camera.CameraInfo info, int cameraId, int degrees) {
             if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
                 return (360 - ((info.orientation + degrees) % 360)) % 360;
             }
             return (info.orientation - degrees + 360) % 360;
+        }
+
+        private void applyDisplayOrientation(int deviceDegrees) {
+            if (closed || camera == null || cameraInfo == null) return;
+            try {
+                int orientation = calcDisplayOrientation(cameraInfo, cameraId, deviceDegrees);
+                if (orientation == requestedDisplayOrientation) return;
+                requestedDisplayOrientation = orientation;
+                camera.setDisplayOrientation(orientation);
+            } catch (Throwable ignored) {
+            }
         }
 
         private Camera.Size choosePreviewSize(List<Camera.Size> sizes, int viewW, int viewH) {
@@ -296,7 +470,7 @@ final class QrScanDialog {
         }
 
         private void onPreviewFrame(byte[] data, Camera cam) {
-            if (released || data == null || cam == null) return;
+            if (closed || !surfaceReady || data == null || cam == null) return;
             if (decoding) return;
             long now = System.currentTimeMillis();
             if (now - lastDecodeAt < 160) return;
@@ -313,16 +487,16 @@ final class QrScanDialog {
                 int w = size.width;
                 int h = size.height;
                 if (data.length < w * h) return;
-                // 相机缓冲可能是旋转后的横向画面，同时尝试 0° 与 90°，覆盖竖屏 / 横屏放置的二维码
-                String decoded = tryDecode(data, w, h);
+                // 相机缓冲可能是旋转后的横向画面：同时尝试 0° 与 90°，并先解全幅再解中心裁剪区域
+                String decoded = tryDecodeRobust(data, w, h);
                 if (decoded == null) {
                     byte[] rotated = rotateYuv90(data, w, h);
-                    if (rotated != null) decoded = tryDecode(rotated, h, w);
+                    if (rotated != null) decoded = tryDecodeRobust(rotated, h, w);
                 }
                 if (decoded != null) {
                     final String text = decoded;
                     activity.runOnUiThread(() -> {
-                        if (released) return;
+                        if (closed) return;
                         dismiss();
                         if (listener != null) listener.onDecoded(text);
                     });
@@ -333,10 +507,29 @@ final class QrScanDialog {
             }
         }
 
-        private String tryDecode(byte[] data, int w, int h) {
+        /** 全幅 + 中心裁剪（取景框区域约 68%）多重尝试，屏幕反光/二维码偏小时更容易识别。 */
+        private String tryDecodeRobust(byte[] data, int w, int h) {
+            String s = tryDecode(data, w, h, 0, 0, w, h, true);
+            if (s != null) return s;
+            int cw = Math.max(64, Math.round(w * 0.72f));
+            int ch = Math.max(64, Math.round(h * 0.72f));
+            cw = Math.min(cw, w);
+            ch = Math.min(ch, h);
+            int left = (w - cw) / 2;
+            int top = (h - ch) / 2;
+            s = tryDecode(data, w, h, left, top, cw, ch, true);
+            if (s != null) return s;
+            s = tryDecode(data, w, h, 0, 0, w, h, false);
+            if (s != null) return s;
+            return tryDecode(data, w, h, left, top, cw, ch, false);
+        }
+
+        private String tryDecode(byte[] data, int frameW, int frameH, int left, int top, int w, int h, boolean hybrid) {
             try {
-                PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false);
-                BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+                PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(
+                        data, frameW, frameH, left, top, w, h, false);
+                BinaryBitmap bitmap = new BinaryBitmap(hybrid
+                        ? new HybridBinarizer(source) : new GlobalHistogramBinarizer(source));
                 synchronized (reader) {
                     Result result = reader.decode(bitmap, hints);
                     if (result != null && !TextUtils.isEmpty(result.getText())) return result.getText();
@@ -364,39 +557,134 @@ final class QrScanDialog {
             }
         }
 
+        private void toggleTorch() {
+            if (closed) return;
+            try {
+                cameraHandler.post(() -> {
+                    final Camera c = camera;
+                    if (c == null || closed) return;
+                    try {
+                        Camera.Parameters p = c.getParameters();
+                        List<String> modes = p.getSupportedFlashModes();
+                        if (modes == null || !modes.contains(Camera.Parameters.FLASH_MODE_TORCH)) {
+                            toastOnUi("这台设备不支持手电筒");
+                            return;
+                        }
+                        torchOn = !torchOn;
+                        p.setFlashMode(torchOn ? Camera.Parameters.FLASH_MODE_TORCH : Camera.Parameters.FLASH_MODE_OFF);
+                        c.setParameters(p);
+                        updateTorchButton();
+                    } catch (Throwable t) {
+                        torchOn = false;
+                        updateTorchButton();
+                        toastOnUi("切换手电筒失败");
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private void toastOnUi(final String msg) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.widget.Toast.makeText(activity, msg, android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        private void updateTorchButton() {
+            if (torchBtn == null) return;
+            activity.runOnUiThread(() -> {
+                try {
+                    if (closed) return;
+                    torchBtn.setVisibility(flashSupported ? View.VISIBLE : View.GONE);
+                    torchBtn.setText(torchOn ? "关手电" : "手电筒");
+                    torchBtn.setBackground(KkUi.round(activity, torchOn ? 0xCC3482FF : 0x66000000, 99));
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
         private void fail(String message) {
             activity.runOnUiThread(() -> {
-                if (released) return;
+                if (closed) return;
                 dismiss();
                 if (listener != null) listener.onError(message);
             });
         }
 
-        private void releaseCamera() {
-            if (released) return;
-            released = true;
+        /** 只释放相机预览，保留扫码会话（surfaceDestroyed 使用）。必须在相机线程调用。 */
+        private void stopCameraLocked() {
+            try {
+                cameraHandler.removeCallbacks(autoFocusTask);
+            } catch (Throwable ignored) {
+            }
+            Camera c = camera;
+            camera = null;
+            if (c != null) {
+                try {
+                    c.setPreviewCallback(null);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    c.stopPreview();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    c.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (torchOn) {
+                torchOn = false;
+                updateTorchButton();
+            }
+        }
+
+        /** 相机线程不可用时的兜底直接释放。 */
+        private void stopCameraDirect() {
+            Camera c = camera;
+            camera = null;
+            if (c != null) {
+                try {
+                    c.setPreviewCallback(null);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    c.stopPreview();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    c.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        /** 对话框真正关闭（返回键/关闭按钮/识别成功）时才退出相机线程。 */
+        private void shutdown() {
+            if (closed) return;
+            closed = true;
             surfaceReady = false;
             try {
+                if (orientationListener != null) orientationListener.disable();
+            } catch (Throwable ignored) {
+            }
+            try {
                 cameraHandler.post(() -> {
-                    Camera c = camera;
-                    camera = null;
-                    if (c != null) {
-                        try {
-                            c.setPreviewCallback(null);
-                            c.stopPreview();
-                        } catch (Throwable ignored) {
-                        }
-                        try {
-                            c.release();
-                        } catch (Throwable ignored) {
-                        }
-                    }
+                    stopCameraLocked();
                     try {
                         cameraThread.quitSafely();
                     } catch (Throwable ignored) {
                     }
                 });
             } catch (Throwable ignored) {
+                stopCameraDirect();
+                try {
+                    cameraThread.quitSafely();
+                } catch (Throwable ignored2) {
+                }
             }
         }
     }

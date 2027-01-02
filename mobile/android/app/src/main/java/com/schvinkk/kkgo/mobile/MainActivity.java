@@ -77,6 +77,14 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.MultiFormatReader;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.Result;
+import com.google.zxing.common.HybridBinarizer;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -94,6 +102,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
 
@@ -109,6 +119,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 4104;
     private static final int REQ_INSTALL_PACKAGES = 4105;
     private static final int REQ_CAMERA = 4106;
+    private static final int REQ_QR_IMAGE = 4107;
     private static final String KEY_UPDATE_PROMPTED = "update_prompted_mobile_version";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check_ms";
     private static final String KEY_UPDATE_DL_ID = "update_download_id";
@@ -119,8 +130,8 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DL_URLS = "update_download_urls";
     private static final String KEY_UPDATE_DL_URL_IDX = "update_download_url_idx";
     private static final String KEY_UPDATE_DL_SIZE = "update_download_size";
-    static final String APP_VERSION = "2.12.0";
-    private static final int APP_VERSION_CODE = 18;
+    static final String APP_VERSION = "2.13.0";
+    private static final int APP_VERSION_CODE = 19;
     private static final int REQ_PICK_FOLDER = 1009;
     private boolean kernelUpdateBusy = false;
     private String kernelPhaseText = "";
@@ -128,6 +139,7 @@ public class MainActivity extends Activity {
     private boolean kernelIndeterminate = true;
     private static final long MAX_BRIDGE_SAVE_BYTES = 64L * 1024 * 1024;
     private boolean pendingQrScan = false;
+    private boolean clipHintPosted = false;
     private boolean remoteTokenExpanded = false;
     private LinearLayout remoteTokenWrap = null;
     private TextView remoteTokenToggle = null;
@@ -860,11 +872,22 @@ public class MainActivity extends Activity {
                 CharSequence s = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
                 if (s != null && s.length() > 0) {
                     String cleaned = cleanPastedUrl(s.toString());
-                    urlInput.setText(cleaned);
-                    urlInput.setSelection(urlInput.getText().length());
-                    if (!cleaned.contains("token=")) setRemoteTokenExpanded(true);
-                    refreshRecentConnections();
-                    refreshClipboardHint();
+                    if (TextUtils.isEmpty(cleaned)) {
+                        toast("剪贴板里没有可用内容");
+                    } else if (!cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+                        toast("剪贴板内容不是连接地址（需要 http:// 或 https:// 开头）");
+                    } else {
+                        urlInput.setText(cleaned);
+                        urlInput.setSelection(urlInput.getText().length());
+                        if (hasTokenParam(cleaned)) {
+                            if (tokenInput != null) tokenInput.setText("");
+                            setRemoteTokenExpanded(false);
+                        } else {
+                            setRemoteTokenExpanded(true);
+                        }
+                        refreshRecentConnections();
+                        refreshClipboardHint();
+                    }
                 } else {
                     toast("剪贴板里没有可用内容");
                 }
@@ -901,7 +924,12 @@ public class MainActivity extends Activity {
             if (TextUtils.isEmpty(pendingClipUrl)) return;
             urlInput.setText(pendingClipUrl);
             urlInput.setSelection(urlInput.getText().length());
-            if (!pendingClipUrl.contains("token=")) setRemoteTokenExpanded(true);
+            if (hasTokenParam(pendingClipUrl)) {
+                if (tokenInput != null) tokenInput.setText("");
+                setRemoteTokenExpanded(false);
+            } else {
+                setRemoteTokenExpanded(true);
+            }
             refreshRecentConnections();
             refreshClipboardHint();
             toast("已填入剪贴板中的连接地址");
@@ -957,9 +985,11 @@ public class MainActivity extends Activity {
             }
             String finalUrl = normalizeUrl(raw, tokenInput.getText() == null ? "" : tokenInput.getText().toString().trim());
             // 本地地址是临时 token，不能当远端地址持久化；只记住非本机地址
-            if (!finalUrl.contains("127.0.0.1") && !finalUrl.contains("localhost")) {
+            if (!isLoopbackUrl(finalUrl)) {
                 prefs.edit().putString(KEY_URL, finalUrl).apply();
                 rememberRecentUrl(finalUrl);
+            } else {
+                prefs.edit().remove(KEY_URL).apply();
             }
             openWeb(finalUrl);
         });
@@ -1059,7 +1089,111 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 toast(TextUtils.isEmpty(message) ? "扫码失败" : message);
             }
+
+            @Override
+            public void onPickImage() {
+                openQrImagePicker();
+            }
         });
+    }
+
+    /** 从系统相册/文件选择器挑一张二维码截图离线解码：相机不可用、权限被拒或在看同一台电脑时都能用。 */
+    private void openQrImagePicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(Intent.createChooser(intent, "选择二维码图片"), REQ_QR_IMAGE);
+        } catch (ActivityNotFoundException e) {
+            toast("系统没有可用的图片选择器");
+        } catch (Throwable t) {
+            toast("无法打开相册：" + shortErr(new Exception(String.valueOf(t.getMessage()))));
+        }
+    }
+
+    private void decodeQrImageAsync(final Uri uri) {
+        if (uri == null) return;
+        toast("正在识别图片中的二维码…");
+        new Thread(() -> {
+            String decoded = null;
+            String error = null;
+            Bitmap bmp = null;
+            try {
+                ContentResolver cr = getContentResolver();
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (InputStream in = cr.openInputStream(uri)) {
+                    BitmapFactory.decodeStream(in, null, bounds);
+                }
+                int sample = 1;
+                int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+                while (maxSide > 0 && maxSide / sample > 1800) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = Math.max(1, sample);
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                try (InputStream in = cr.openInputStream(uri)) {
+                    bmp = BitmapFactory.decodeStream(in, null, opts);
+                }
+                if (bmp == null) {
+                    error = "无法读取这张图片";
+                } else {
+                    int w = bmp.getWidth();
+                    int h = bmp.getHeight();
+                    if (w <= 0 || h <= 0) {
+                        error = "图片尺寸无效";
+                    } else {
+                        int[] pixels = new int[w * h];
+                        bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+                        MultiFormatReader reader = new MultiFormatReader();
+                        List<BarcodeFormat> formats = new ArrayList<>();
+                        formats.add(BarcodeFormat.QR_CODE);
+                        Map<DecodeHintType, Object> hints = new java.util.EnumMap<>(DecodeHintType.class);
+                        hints.put(DecodeHintType.POSSIBLE_FORMATS, formats);
+                        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+                        hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
+                        RGBLuminanceSource source = new RGBLuminanceSource(w, h, pixels);
+                        try {
+                            BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+                            Result r = reader.decode(bitmap, hints);
+                            if (r != null && !TextUtils.isEmpty(r.getText())) decoded = r.getText();
+                        } catch (Throwable ignored) {
+                        }
+                        if (decoded == null) {
+                            // 绿色主题 / 反色二维码兜底：交换 R/B 再试一次足够覆盖绝大多数反色图
+                            try {
+                                int[] swapped = new int[pixels.length];
+                                for (int i = 0; i < pixels.length; i++) {
+                                    int c = pixels[i];
+                                    swapped[i] = 0xFF000000 | ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
+                                }
+                                RGBLuminanceSource inv = new RGBLuminanceSource(w, h, swapped);
+                                Result r2 = reader.decode(new BinaryBitmap(new HybridBinarizer(inv)), hints);
+                                if (r2 != null && !TextUtils.isEmpty(r2.getText())) decoded = r2.getText();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (decoded == null) error = "这张图片里没有识别到二维码，请换一张更清晰、完整的截图";
+                    }
+                }
+            } catch (Throwable t) {
+                error = "读取图片失败：" + t.getClass().getSimpleName();
+            } finally {
+                if (bmp != null) {
+                    try {
+                        bmp.recycle();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            final String d = decoded;
+            final String err = error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!TextUtils.isEmpty(d)) handleQrScanResult(d);
+                else toast(TextUtils.isEmpty(err) ? "未识别到二维码" : err);
+            });
+        }, "kkgo-qr-image").start();
     }
 
     /** 扫码结果仅接受 kkgo://connect 深链或 http(s) 地址；识别后只填入输入框，点连接才真正跳转。 */
@@ -1107,7 +1241,7 @@ public class MainActivity extends Activity {
             urlInput.setSelection(urlInput.getText().length());
         }
         if (tokenInput != null) tokenInput.setText(token);
-        setRemoteTokenExpanded(!url.contains("token=") || !TextUtils.isEmpty(token));
+        setRemoteTokenExpanded(!hasTokenParam(url) || !TextUtils.isEmpty(token));
         refreshRecentConnections();
         refreshClipboardHint();
         setStatus("已识别连接二维码，点「连接并进入 KK Go」即可", OK);
@@ -1119,7 +1253,7 @@ public class MainActivity extends Activity {
         if (TextUtils.isEmpty(url)) return;
         String clean = url.trim();
         while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
-        if (clean.isEmpty() || clean.contains("127.0.0.1") || clean.contains("localhost")) return;
+        if (clean.isEmpty() || isLoopbackUrl(clean) || !isPrivateConnectUrl(clean)) return;
         List<String> list = loadRecentUrlList();
         list.remove(clean);
         list.add(0, clean);
@@ -1174,7 +1308,14 @@ public class MainActivity extends Activity {
                     urlInput.setText(u);
                     urlInput.setSelection(urlInput.getText().length());
                 }
+                if (hasTokenParam(u)) {
+                    if (tokenInput != null) tokenInput.setText("");
+                    setRemoteTokenExpanded(false);
+                } else {
+                    setRemoteTokenExpanded(true);
+                }
                 refreshRecentConnections();
+                refreshClipboardHint();
                 toast("已填入最近连接地址，点「连接并进入 KK Go」即可");
             });
             chip.setOnLongClickListener(v -> {
@@ -1476,7 +1617,7 @@ public class MainActivity extends Activity {
         refreshSettingsUi();
         if (MODE_REMOTE.equals(mode)) {
             String saved = prefs.getString(KEY_URL, "");
-            if (!TextUtils.isEmpty(saved) && saved.contains("127.0.0.1")) saved = "";
+            if (!TextUtils.isEmpty(saved) && isLoopbackUrl(saved)) saved = "";
             if (urlInput != null && TextUtils.isEmpty(urlInput.getText().toString())) urlInput.setText(saved);
         } else {
             String savedLocal = prefs.getString(KEY_LOCAL_URL, "");
@@ -2621,8 +2762,7 @@ public class MainActivity extends Activity {
             pillText = "未安装"; pillFg = KkUi.AMBER; pillBg = KkUi.AMBER_SOFT; dotColor = KkUi.AMBER;
         }
         if (statusDot != null) {
-            boolean localMode = MODE_LOCAL.equals(runMode)
-                    || (currentUrl != null && (currentUrl.contains("127.0.0.1") || currentUrl.contains("localhost")));
+            boolean localMode = MODE_LOCAL.equals(runMode) || isLoopbackUrl(currentUrl);
             if (!localMode && webActive && !pageFailed) statusDot.setBackground(KkUi.round(this, KkUi.OK, 99));
             else statusDot.setBackground(KkUi.round(this, dotColor, 99));
         }
@@ -6307,7 +6447,7 @@ public class MainActivity extends Activity {
         retry.setOnClickListener(v -> {
             pageFailed = false;
             errorOverlay.setVisibility(View.GONE);
-            boolean local = currentUrl != null && currentUrl.contains("127.0.0.1");
+            boolean local = isLoopbackUrl(currentUrl);
             if (local && !LocalEngine.get(this).isRunning()) {
                 startLocalMode(true);
             } else {
@@ -6350,7 +6490,7 @@ public class MainActivity extends Activity {
         LocalEngine eng = LocalEngine.get(this);
         String url = currentUrl == null ? "" : currentUrl;
         String safe = LocalEngine.redactSecrets(url);
-        boolean local = url.contains("127.0.0.1") || url.contains("localhost");
+        boolean local = isLoopbackUrl(url);
         String state = local
                 ? (eng.isRunning() ? "本机引擎运行中" : "本机引擎未运行")
                 : "远程连接";
@@ -6548,8 +6688,10 @@ public class MainActivity extends Activity {
                     applyPageTheme(view);
                     view.evaluateJavascript(loadInjectJs(), null);
                 }
-                statusDot.setBackground(KkUi.round(MainActivity.this, OK, 99));
-                hostText.setTextColor(KkUi.TEXT_SUB);
+                if (!pageFailed) {
+                    statusDot.setBackground(KkUi.round(MainActivity.this, OK, 99));
+                    hostText.setTextColor(KkUi.TEXT_SUB);
+                }
             }
 
             @Override
@@ -6562,10 +6704,15 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                if (request != null && request.isForMainFrame() && errorResponse != null
-                        && errorResponse.getStatusCode() >= 500) {
-                    pageFailed = true;
-                    showLoadError("服务器异常 HTTP " + errorResponse.getStatusCode());
+                if (request != null && request.isForMainFrame() && errorResponse != null) {
+                    int code = errorResponse.getStatusCode();
+                    if (code == 401 || code == 403) {
+                        pageFailed = true;
+                        showLoadError("访问被拒绝（HTTP " + code + "）：访问 token 可能已过期（重启电脑端 / DSH 后 token 会变化）。\n请重新复制或扫描最新连接地址，再点下方「修改地址 / 设置」。");
+                    } else if (code >= 400) {
+                        pageFailed = true;
+                        showLoadError(code >= 500 ? "服务器异常 HTTP " + code : "页面返回 HTTP " + code + "，请检查连接地址是否正确");
+                    }
                 }
             }
 
@@ -6751,7 +6898,7 @@ public class MainActivity extends Activity {
         if (errorOverlay == null) return;
         statusDot.setBackground(KkUi.round(this, WARN, 99));
         hostText.setTextColor(KkUi.WARN);
-        boolean local = currentUrl != null && (currentUrl.contains("127.0.0.1") || currentUrl.contains("localhost"));
+        boolean local = isLoopbackUrl(currentUrl);
         if (local) {
             errorText.setText(reason + "\n\n本机引擎排查：\n· 首次启动需要解压约 2 GB 运行时，请保持前台并确认存储充足\n"
                     + "· 切到底部「引擎」→「查看引擎日志」，可看到 proot / DSH 的完整输出\n"
@@ -7505,6 +7652,12 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQ_QR_IMAGE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                decodeQrImageAsync(data.getData());
+            }
+            return;
+        }
         if (requestCode == REQ_FILE) {
             if (filePathCallback == null) return;
             Uri[] results = null;
@@ -7534,7 +7687,29 @@ public class MainActivity extends Activity {
             if (granted) {
                 if (shouldScan) openQrScanNow();
             } else {
-                toast("没有相机权限，无法扫码；仍可粘贴地址或手动填写");
+                if (!shouldScan) return;
+                boolean canAskAgain = true;
+                try {
+                    canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA);
+                } catch (Throwable ignored) {
+                }
+                if (canAskAgain) {
+                    toast("没有相机权限，无法扫码；仍可粘贴地址或手动填写");
+                } else {
+                    KkDialog.show(this, "相机权限未开启",
+                            "你已拒绝过相机权限，无法直接打开扫码。可以到系统设置里重新允许「相机」，也可以直接从相册里选一张二维码截图来识别。",
+                            "去设置授权", () -> {
+                                try {
+                                    Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:" + getPackageName()));
+                                    startActivity(i);
+                                } catch (Exception e) {
+                                    toast("无法打开应用设置，请手动到系统设置里授权相机");
+                                }
+                            },
+                            "从相册选二维码", this::openQrImagePicker,
+                            "取消", null);
+                }
             }
             return;
         }
@@ -7621,8 +7796,25 @@ public class MainActivity extends Activity {
         refreshEngineUi();
         refreshSettingsUi();
         refreshStorageInfoAsync(false);
-        if (MODE_REMOTE.equals(runMode) && !webActive) refreshClipboardHint();
+        if (MODE_REMOTE.equals(runMode) && !webActive) scheduleClipboardHintRefresh();
         if (currentTab == TAB_FILES && filesList != null) loadFiles();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Android 10+ 只有在窗口获得焦点后才能读取剪贴板；onResume 阶段读通常拿不到
+        if (hasFocus && MODE_REMOTE.equals(runMode) && !webActive) scheduleClipboardHintRefresh();
+    }
+
+    private void scheduleClipboardHintRefresh() {
+        if (clipHintPosted) return;
+        clipHintPosted = true;
+        ui.postDelayed(() -> {
+            clipHintPosted = false;
+            if (isFinishing() || isDestroyed()) return;
+            if (MODE_REMOTE.equals(runMode) && !webActive) refreshClipboardHint();
+        }, 350);
     }
 
     @Override
@@ -7844,35 +8036,89 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final Pattern TOKEN_PARAM = Pattern.compile("([?&])token=([^&#]*)");
+
     private String normalizeUrl(String raw, String token) {
-        String u = raw.trim();
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
+        String u = raw == null ? "" : raw.trim();
+        if (u.isEmpty()) return u;
+        String lower = u.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             u = "http://" + u;
         }
         if (!TextUtils.isEmpty(token)) {
-            if (!u.contains("token=")) {
-                u += (u.contains("?") ? "&" : "?") + "token=" + Uri.encode(token);
+            String tok = token.trim();
+            if (!TextUtils.isEmpty(tok)) {
+                try {
+                    Matcher m = TOKEN_PARAM.matcher(u);
+                    if (m.find()) {
+                        if (TextUtils.isEmpty(m.group(2))) {
+                            u = m.replaceFirst("$1token=" + Matcher.quoteReplacement(Uri.encode(tok)));
+                        }
+                    } else {
+                        u += (u.contains("?") ? "&" : "?") + "token=" + Uri.encode(tok);
+                    }
+                } catch (Throwable ignored) {
+                    u += (u.contains("?") ? "&" : "?") + "token=" + Uri.encode(tok);
+                }
             }
         }
         return u;
     }
 
+    private static boolean hasTokenParam(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            String t = Uri.parse(url).getQueryParameter("token");
+            return !TextUtils.isEmpty(t);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isLoopbackUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            if (host == null) return false;
+            host = host.trim().toLowerCase(Locale.ROOT);
+            return host.equals("127.0.0.1") || host.equals("localhost") || host.equals("::1") || host.equals("[::1]");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private String cleanPastedUrl(String s) {
+        if (s == null) return "";
         String t = s.trim();
-        // 常见分享文案里可能夹带中文说明，提取第一个 http(s) 链接
-        int idx = t.indexOf("http://");
-        if (idx < 0) idx = t.indexOf("https://");
+        if (t.isEmpty()) return t;
+        // 常见分享文案里可能夹带中文说明，提取第一个 http(s) 链接（不区分大小写）
+        String lower = t.toLowerCase(Locale.ROOT);
+        int idx = lower.indexOf("http://");
+        int httpsIdx = lower.indexOf("https://");
+        if (idx < 0 || (httpsIdx >= 0 && httpsIdx < idx)) idx = httpsIdx;
         if (idx > 0) {
             String rest = t.substring(idx);
             int end = rest.length();
             for (int i = 0; i < rest.length(); i++) {
                 char c = rest.charAt(i);
-                if (Character.isWhitespace(c) || c == '，' || c == '。' || c == '”' || c == '"') {
+                if (Character.isWhitespace(c) || c == '，' || c == '。' || c == '；' || c == '、'
+                        || c == '”' || c == '“' || c == '"' || c == '\'' || c == '）' || c == '）'
+                        || c == '】' || c == '》' || c == '>' || c == '<') {
                     end = i;
                     break;
                 }
             }
             t = rest.substring(0, end);
+        }
+        // 去掉复制时常见的尾部标点 / 右括号 / 中文句号
+        while (t.length() > 0) {
+            char c = t.charAt(t.length() - 1);
+            if (c == ')' || c == ']' || c == '}' || c == ',' || c == ';' || c == '.' || c == '。' || c == '，' || c == '；' || c == '）' || c == '】' || c == '"' || c == '\'') {
+                t = t.substring(0, t.length() - 1);
+            } else {
+                break;
+            }
         }
         return t;
     }
